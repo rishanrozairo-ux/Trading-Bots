@@ -1,0 +1,29 @@
+{
+ "id": "./5m-bot.html",
+ "name": "5m 10-Vote Session Bot",
+ "short_name": "5m Bot",
+ "start_url": "./5m-bot.html",
+ "scope": "./",
+ "display": "standalone",
+ "orientation": "portrait",
+ "background_color": "#0c0a06",
+ "theme_color": "#0c0a06",
+ "icons": [
+  {
+   "src": "bot5m-192.png",
+   "sizes": "192x192",
+   "type": "image/png"
+  },
+  {
+   "src": "bot5m-512.png",
+   "sizes": "512x512",
+   "type": "image/png"
+  },
+  {
+   "src": "bot5m-maskable.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "maskable"
+  }
+ ]
+}
