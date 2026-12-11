@@ -1,8 +1,10 @@
 const {chromium}=require('playwright');const assert=require('assert');
-const FILE='file://'+require('path').join(__dirname,'..','gold-signal-alert-bot.html');
-(async()=>{const br=await chromium.launch();const pg=await br.newPage({viewport:{width:420,height:900}});const errs=[];let ok=0;
+// served over http://127.0.0.1 (headless Chromium can drop file:// localStorage across a reload)
+const http=require('http'),fs=require('fs'),path=require('path');let FILE;
+const srv=http.createServer((q,r)=>{r.writeHead(200,{'content-type':'text/html; charset=utf-8'});r.end(fs.readFileSync(path.join(__dirname,'..','gold-signal-alert-bot.html')))});
+(async()=>{await new Promise(r=>srv.listen(0,'127.0.0.1',r));FILE='http://127.0.0.1:'+srv.address().port+'/';const br=await chromium.launch();const pg=await br.newPage({viewport:{width:420,height:900}});const errs=[];let ok=0;
  pg.on('pageerror',e=>errs.push(e.message));
- await pg.route('**/*',r=>r.request().url().startsWith('file:')?r.continue():r.abort());
+ await pg.route('**/*',r=>r.request().url().startsWith(FILE)?r.continue():r.abort());
  const t0=Math.floor(Date.now()/1000)-600;
  await pg.addInitScript(([t0])=>{if(!localStorage.g_seed){localStorage.g_seed='1';
    localStorage.g_chscan=JSON.stringify({'-1':{id:'-1',title:'Alpha Gold',found:20,n:18,w:13,l:5,wr:13/18,ue:0.02,ts:Date.now(),status:'ok'},'-2':{id:'-2',title:'Beta FX',found:6,n:5,w:2,l:3,wr:.4,ue:-0.01,ts:Date.now(),status:'ok'},'-3':{id:'-3',title:'Quiet Room',found:0,n:0,w:0,l:0,ts:Date.now(),status:'not enough history'}});
@@ -37,4 +39,4 @@ const FILE='file://'+require('path').join(__dirname,'..','gold-signal-alert-bot.
  assert.match(await pg.textContent('#stpm'),/Consensus mode ON/);ok++;
  assert.equal(await pg.isVisible('#kill'),false);
  assert.deepEqual(errs,[],'page errors: '+errs.join(' | '));ok++;
- console.log('playwright: '+ok+' checks passed, page errors: '+errs.length);await br.close()})().catch(e=>{console.error('FAIL',e);process.exit(1)});
+ console.log('playwright: '+ok+' checks passed, page errors: '+errs.length);await br.close();srv.close()})().catch(e=>{console.error('FAIL',e);process.exit(1)});
