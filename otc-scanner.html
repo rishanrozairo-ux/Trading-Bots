@@ -22,7 +22,7 @@ h1{font-size:32px;margin:6px 0 0;line-height:1.1;font-weight:800}
 .seg button{flex:1;padding:10px 6px;border-radius:999px;font-weight:600;color:var(--mut);min-height:42px}
 .seg button.on{background:linear-gradient(180deg,#ffd84a,var(--gold2));color:#1a1400;font-weight:700}
 .exp{display:flex;gap:2px;margin:10px 0;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:4px}
-.exp button{flex:1;padding:8px 0;border-radius:999px;color:var(--mut);font-weight:600;font-size:14px;min-height:38px}
+.exp button{flex:1;padding:8px 0;border-radius:999px;color:var(--mut);font-weight:600;font-size:13px;min-height:38px}
 .exp button.on{background:linear-gradient(180deg,#ffd84a,var(--gold2));color:#1a1400;font-weight:700}
 .card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:18px;padding:14px;margin:10px 0}
 .row{display:flex;align-items:center;gap:12px}
@@ -112,9 +112,9 @@ const FX=['EURUSD','GBPUSD','USDJPY','AUDUSD','USDCAD','USDCHF','NZDUSD','EURGBP
 const OTC_SEED=['EURUSD','AUDUSD','NZDUSD','USDJPY','GBPUSD','USDCAD','USDCHF','EURJPY','AUDCHF','CHFJPY','USDSGD','EURAUD','GBPCHF','USDTHB','USDMXN','EURCHF'];
 /* payout % per OTC pair as seen on Binodex; edit any of them in the pair's detail screen */
 const PAY={EURUSD:96,AUDUSD:96,NZDUSD:96,USDJPY:95,GBPUSD:94,USDCAD:94,USDCHF:94,CHFJPY:82,EURJPY:82,AUDCHF:86,USDSGD:65,EURAUD:83,GBPCHF:82,USDTHB:60,USDMXN:64,EURCHF:81};
-const EXP=[15,30,60,120,180,240,300];
+const EXP=[15,30,60,120,180,240,300,900];
 /* expiry -> analysis candle (b) and the two nearby timeframes that must agree (tf), in seconds */
-const CFG={15:{b:5,tf:[15,60]},30:{b:5,tf:[30,60]},60:{b:15,tf:[60,300]},120:{b:30,tf:[120,300]},180:{b:60,tf:[180,900]},240:{b:60,tf:[240,900]},300:{b:60,tf:[300,900]}};
+const CFG={15:{b:5,tf:[15,60]},30:{b:5,tf:[30,60]},60:{b:15,tf:[60,300]},120:{b:30,tf:[120,300]},180:{b:60,tf:[180,900]},240:{b:60,tf:[240,900]},300:{b:60,tf:[300,900]},900:{b:300,tf:[900,3600]}};
 const MIN_C=60;
 const $=s=>document.querySelector(s);
 const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -143,7 +143,7 @@ function addTick(p,t,px,live=true){
   if(!(px>0)||!(t>0)||(p.lt&&t<p.lt))return;
   p.ticks.push({t,p:px});if(p.ticks.length>5000)p.ticks.splice(0,1000);
   if(p.first==null)p.first=px;p.px=px;p.lt=t;
-  put(p.s5,t,px,5,1000);put(p.m1,t,px,60,700);
+  put(p.s5,t,px,5,1000);put(p.m1,t,px,60,2100);
   if(!live)return;
   const b=CFG[S.exp].b,bt=Math.floor(t/b)*b;
   if(p.lastB!==bt){const had=p.lastB!=null;p.lastB=bt;if(had){analyze(p);maybeSignal(p)}}
@@ -168,8 +168,8 @@ function levels(cs,px,atr){
 }
 
 /* 5-point score: EMA 20/50 trend, RSI (14), MACD vs signal, Bollinger %B side, nearby timeframes agree */
-function analyze(p){
-  const cf=CFG[S.exp],cs=closed(p,cf.b);updatedAt=Date.now();
+function analyze(p,exp=S.exp){
+  const cf=CFG[exp],cs=closed(p,cf.b);if(!p.bt)updatedAt=Date.now();
   if(cs.length<MIN_C){p.an={wait:true,have:cs.length,need:MIN_C};return}
   const c=cs.map(x=>x.c),h=cs.map(x=>x.h),l=cs.map(x=>x.l),n=c.length,px=c[n-1],pt=Math.pow(10,-p.dp),f=v=>v.toFixed(p.dp);
   const E20=ema(c,20).at(-1),E50=ema(c,50).at(-1),rs=rsiA(c).at(-1);
@@ -203,7 +203,7 @@ function analyze(p){
   else if(dir==='up'&&atSup)why.push(`Price is at support ${f(sup)} and bouncing off it.`);
   if(nearOpp)why.push(dir==='down'?`Caution: support ${f(sup)} is close below.`:`Caution: resistance ${f(res)} is close above.`);
   if(dir&&!tfOk)why.push('Nearby timeframes do not all agree.');
-  p.an={dir,score,C,caution,why:why.join(' '),rs,ML,SG,pb,emaP:(px-E20)/pt,E20,E50,res,sup,atr,tfT,tf:cf.b,exp:S.exp};
+  p.an={dir,score,C,caution,why:why.join(' '),rs,ML,SG,pb,emaP:(px-E20)/pt,E20,E50,res,sup,atr,tfT,tf:cf.b,exp};
 }
 function analyzeAll(){for(const k in pairs){const p=pairs[k];if(p.lt){p.lastB=Math.floor(p.lt/CFG[S.exp].b)*CFG[S.exp].b;analyze(p)}}}
 
@@ -243,22 +243,73 @@ function connectFx(){
   ws.onopen=()=>{ws.send(JSON.stringify({active_symbols:'brief'}));clearInterval(pingT);pingT=setInterval(()=>ws.readyState===1&&ws.send('{"ping":1}'),25000)};
   ws.onclose=()=>{fxOn=false;if(!gotMsg)ui=(ui+1)%URLS.length;fxState='Reconnecting…';setTimeout(connectFx,3000)};
   ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch(x){return}gotMsg=true;fxOn=true;fxState='Live';
+    if(m.req_id&&REQ[m.req_id]){const r=REQ[m.req_id];delete REQ[m.req_id];m.error?r.rej(new Error(m.error.message)):r.res(m);return}
     if(m.error){if(m.msg_type!=='ping'&&m.msg_type!=='forget')console.warn(m.error.message);return}
     if(m.msg_type==='active_symbols'){
       const all=m.active_symbols.map(a=>({symbol:a.underlying_symbol||a.symbol,pip:a.pip_size||a.pip||0.0001,open:a.exchange_is_open&&!a.is_trading_suspended}));
       const list=FX.map(c=>all.find(a=>a.symbol==='frx'+c)).filter(a=>a&&a.open);
       fxClosed=list.length?'':'The real currency market is closed right now (weekend or holiday). Use the OTC tab.';
       list.forEach((a,i)=>{const pv=Number(a.pip),dp=pv>=1?0:Math.min(6,Math.max(0,Math.round(-Math.log10(pv))));const p=mkPair('fx',a.symbol.slice(3),dp);p.dp=dp;
-        setTimeout(()=>{if(ws.readyState!==1)return;ws.send(JSON.stringify({ticks_history:a.symbol,style:'candles',granularity:60,count:600,end:'latest'}));ws.send(JSON.stringify({ticks_history:a.symbol,style:'ticks',count:2500,end:'latest',subscribe:1}))},i*150)});
+        setTimeout(()=>{if(ws.readyState!==1)return;ws.send(JSON.stringify({ticks_history:a.symbol,style:'candles',granularity:60,count:2000,end:'latest'}));ws.send(JSON.stringify({ticks_history:a.symbol,style:'ticks',count:2500,end:'latest',subscribe:1}))},i*150)});
     }
     if(m.msg_type==='candles'){const p=pairs['fx:'+String(m.echo_req.ticks_history).slice(3)];if(!p)return;
       const hist=m.candles.map(x=>({t:+x.epoch,o:+x.open,h:+x.high,l:+x.low,c:+x.close})),mp=new Map(hist.map(x=>[x.t,x]));
       const cur=p.lt?Math.floor(p.lt/60)*60:Infinity;for(const x of p.m1)if(!mp.has(x.t)||x.t>=cur)mp.set(x.t,x);
-      p.m1=[...mp.values()].sort((a,b)=>a.t-b.t).slice(-700);if(p.first==null&&hist.length)p.first=hist[0].o;if(p.lt)analyze(p)}
+      p.m1=[...mp.values()].sort((a,b)=>a.t-b.t).slice(-2100);if(p.first==null&&hist.length)p.first=hist[0].o;if(p.lt)analyze(p)}
     if(m.msg_type==='history'){const p=pairs['fx:'+String(m.echo_req.ticks_history).slice(3)];if(!p)return;const H=m.history;
       for(let i=0;i<H.times.length;i++)addTick(p,+H.times[i],+H.prices[i],false);if(p.lt){offFx=p.lt-nowL();p.lastB=Math.floor(p.lt/CFG[S.exp].b)*CFG[S.exp].b;analyze(p)}}
     if(m.msg_type==='tick'){const t=m.tick,p=pairs['fx:'+String(t.symbol||t.underlying_symbol||'').slice(3)];if(!p)return;offFx=+t.epoch-nowL();addTick(p,+t.epoch,+t.quote)}
   };
+}
+
+/* ---------- backtest on Deriv 1m history (same score, same rules as live) ---------- */
+let BT=null,btRun=false,reqN=1;const REQ={};
+function req(o){return new Promise((res,rej)=>{if(!ws||ws.readyState!==1)return rej(new Error('Not connected to the Currencies feed'));const id=reqN++;REQ[id]={res,rej};ws.send(JSON.stringify(Object.assign({},o,{req_id:id})));setTimeout(()=>{if(REQ[id]){delete REQ[id];rej(new Error('The price server did not answer'))}},25000)})}
+async function runBT(){
+  if(btRun)return;const E=S.exp,cf=CFG[E];
+  if(cf.b<60){toast('Backtest works for 3m expiry and longer');return}
+  const list=Object.values(pairs).filter(p=>p.mk==='fx');if(!list.length){toast(fxClosed||'The Currencies feed is not connected yet');return}
+  btRun=true;BT={E,min:S.minScore,pay:S.fxPay,done:0,total:list.length,rows:[],err:'',from:0,to:0};render();
+  const W=Math.max(MIN_C*cf.b/60,24*cf.tf[1]/60)+cf.tf[1]/60; /* 1m candles needed: 60 analysis candles and 22+ whole candles of the slowest timeframe */
+  for(const p of list){
+    try{
+      const m=await req({ticks_history:'frx'+p.code,style:'candles',granularity:60,count:5000,end:'latest'});
+      const h=m.candles.map(x=>({t:+x.epoch,o:+x.open,h:+x.high,l:+x.low,c:+x.close})),idx=new Map(h.map((x,i)=>[x.t,i]));
+      const row={name:p.name,w:0,l:0,d:0,s:[]},fp={bt:true,mk:'fx',dp:p.dp,s5:[],m1:[],lt:0};let busy=0;
+      if(h.length>W){BT.from=BT.from?Math.min(BT.from,h[W].t):h[W].t;BT.to=Math.max(BT.to,h.at(-1).t)}
+      for(let i=W;i<h.length;i++){
+        const T=h[i].t+60;if(T%cf.b||T<busy)continue;            /* only when an analysis candle closes, one trade at a time */
+        fp.m1=h.slice(i-W+1,i+1);fp.lt=T;analyze(fp,E);const a=fp.an;
+        if(a&&!a.wait)(BT.sc=BT.sc||[0,0,0,0,0,0])[a.score]++;
+        if(!a||a.wait||!a.dir||a.score<S.minScore)continue;
+        const j=idx.get(T+E-60);if(j==null)continue;               /* no price at expiry (market gap): skip */
+        const d=h[j].c-h[i].c,r=Math.abs(d)<1e-12?'D':((d>0)===(a.dir==='up')?'W':'L');
+        row[r==='W'?'w':r==='L'?'l':'d']++;row.s.push(r);busy=T+E;
+      }
+      BT.rows.push(row);
+    }catch(e){BT.err=e.message}
+    BT.done++;render();await new Promise(r=>setTimeout(r,20));
+  }
+  btRun=false;render();
+}
+function btHTML(){
+  const E=S.exp,ok=CFG[E].b>=60;
+  let h=`<div class="lbl">BACKTEST ON DERIV HISTORY</div><div class="card"><p class="mut" style="font-size:13px;margin:0">Replays the same 5-point score on about 3.5 days of real 1-minute prices for every Currencies pair. Signal at ${S.minScore}/5, ${fmtTf(E)} expiry, one trade per pair at a time, no gale.</p>`;
+  if(!ok)return h+`<p class="mut" style="font-size:13px;margin:8px 0 0">Pick a <b>3m, 4m, 5m or 15m</b> expiry on the Scanner tab to backtest. Shorter expiries use second-level candles that Deriv only keeps for a short time.</p></div>`;
+  h+=`<button class="btn" id="btGo" ${btRun?'disabled style="opacity:.6"':''}>${btRun?`Testing… ${BT.done}/${BT.total} pairs`:`Run backtest · ${fmtTf(E)} expiry`}</button>`;
+  if(BT&&!btRun&&BT.rows.length){
+    const w=BT.rows.reduce((a,r)=>a+r.w,0),l=BT.rows.reduce((a,r)=>a+r.l,0),d=BT.rows.reduce((a,r)=>a+r.d,0),n=w+l,wr=n?w/n*100:0,be=100/(1+BT.pay/100),pl=w*BT.pay/100-l;
+    let st=0,worst=0;for(const r of BT.rows)for(const x of r.s){if(x==='L'){st++;worst=Math.max(worst,st)}else if(x==='W')st=0}
+    const v=n<100?['Too few trades to judge','mut',`Only ${n} trades. Anything under about 100 can look good or bad by luck.`]:wr>be+3?['Possible edge','grn-t',`Win rate is above the ${be.toFixed(1)}% break-even by more than 3 points. Confirm it live on a demo account before using real money.`]:wr>be?['Thin edge','up-t','Just above break-even. Small changes in entry price or payout can wipe this out.']:['No edge','dn-t',`Win rate is below the ${be.toFixed(1)}% break-even at ${BT.pay}% payout. Trading this would lose money over time.`];
+    const fd=t=>new Date(t*1000).toLocaleString([],{weekday:'short',hour:'2-digit',minute:'2-digit'});
+    h+=`<div style="margin-top:14px"><div class="${v[1]}" style="font-size:20px;font-weight:800">${v[0]}</div><p class="mut" style="font-size:13px;margin:4px 0 10px">${v[2]}</p>
+    <div class="stats"><div><b class="grn-t">${w}</b><small class="mut">Wins</small></div><div><b class="dn-t">${l}</b><small class="mut">Losses</small></div><div><b>${wr.toFixed(1)}%</b><small class="mut">Win rate</small></div><div><b class="${pl>=0?'grn-t':'dn-t'}">${pl>=0?'+':''}${pl.toFixed(1)}</b><small class="mut">P/L $1</small></div></div>
+    <p class="mut" style="font-size:12px;margin:10px 0 0">${fmtTf(BT.E)} expiry · ${BT.min}/5 · payout ${BT.pay}% (change it in Profile) · ${d} draws · worst losing streak ${worst}${BT.sc?` · scores seen: ${[5,4,3].map(k=>k+'/5 ×'+BT.sc[k]).join(', ')}`:''} · ${BT.from?fd(BT.from)+' → '+fd(BT.to):''}</p>
+    <div class="lbl">BY PAIR</div>${BT.rows.filter(r=>r.w+r.l).sort((a,b)=>(b.w+b.l)-(a.w+a.l)).map(r=>{const m=r.w+r.l,x=r.w/m*100;return`<div class="set" style="padding:8px 0"><span>${esc(r.name)}</span><span class="mut" style="font-size:13px">${r.w}W ${r.l}L · <b class="${x>be?'grn-t':'dn-t'}">${x.toFixed(0)}%</b></span></div>`}).join('')||'<p class="mut" style="font-size:13px">No signals in this period.</p>'}
+    <p class="mut" style="font-size:12px;margin:10px 0 0">Entry is the close of the signal candle; a real entry a few seconds later can be slightly different. Past results do not guarantee future results.</p></div>`;
+  }
+  if(BT&&BT.err&&!btRun)h+=`<p class="dn-t" style="font-size:13px;margin:8px 0 0">Some pairs could not be tested: ${esc(BT.err)}</p>`;
+  return h+'</div>';
 }
 
 /* ---------- OTC feed: Binodex bridge (userscript) or a custom websocket ---------- */
@@ -374,7 +425,7 @@ function sessionHTML(){
   const verdict=bw+bl<50?['Collecting data','mut',`Wait for at least 50 finished signals (${bw+bl} so far) before judging.`]:bwr>be?['Base edge looks real','grn-t','The win rate without gale is above break-even. Gale is optional on top.']:['No base edge','dn-t','Without gale, the win rate is below break-even. Gale only changes when you lose, not whether you lose.'];
   const hist=x=>{const lab=x.out==='W'?(x.steps.length>1?`WIN G${x.steps.length-1}`:'WIN'):x.out==='L'?'LOSS':x.out==='D'?'DRAW':'STOPPED';const col=x.out==='W'?(x.steps.length>1?'#ff7a1a':'var(--grn)'):x.out==='L'?'var(--dn)':'var(--mut)';
     return`<div class="card row">${arrow(x.dir)}<div style="flex:1"><div class="pair">${esc(x.name)} ${x.mk==='otc'?'<span class="otc">OTC</span>':''}</div><div class="mut" style="font-size:12px">${new Date((x.t0-(x.mk==='fx'?offFx:offOtc))*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'})} · ${fmtTf(x.E)} · ${x.score}/5 · ${x.steps.map(y=>y.r).join(' → ')} · ${x.pnl>=0?'+':''}${x.manual?'$':''}${x.pnl.toFixed(2)}</div></div><span class="status" style="background:#241e10;color:${col}">${lab}</span></div>`};
-  return`<h1>Session</h1><div class="sub"><span>Every signal is checked automatically, with and without gale</span></div>
+  return`<h1>Session</h1><div class="sub"><span>Every signal is checked automatically, with and without gale</span></div>${btHTML()}
   <div class="card"><div class="${verdict[1]}" style="font-size:20px;font-weight:800">${verdict[0]}</div><p class="mut" style="font-size:13px;margin:4px 0 0">${verdict[2]}</p></div>
   <div class="lbl">WITHOUT GALE (THE TRUE EDGE TEST)</div>
   <div class="card"><div class="stats"><div><b class="grn-t">${bw}</b><small class="mut">Wins</small></div><div><b class="dn-t">${bl}</b><small class="mut">Losses</small></div><div><b>${bwr.toFixed(1)}%</b><small class="mut">Win rate</small></div><div><b class="${bp>=0?'grn-t':'dn-t'}">${bp>=0?'+':''}${bp.toFixed(1)}</b><small class="mut">P/L $1</small></div></div>
@@ -496,6 +547,7 @@ document.addEventListener('click',e=>{
   if(T.closest('#refresh')){const p=pairs[detK];if(p&&p.lt){analyze(p);renderDet();toast('Analysis refreshed')}return}
   if(T.closest('#payEd')){const p=pairs[detK];const v=prompt(`Payout % for ${p.name}${p.mk==='otc'?' OTC':''} on Binodex`,payOf(p));if(v!=null&&+v>0&&+v<=100){S.pay[p.k]=Math.round(+v);save();$('#det').innerHTML='';renderDet()}return}
   if(T.id==='feedSave'){S.feedUrl=$('#feedUrl').value.trim();save();connectCustom();toast(S.feedUrl?'Connecting custom feed…':'Custom feed off');return}
+  if(T.closest('#btGo')){runBT();return}
   if(T.id==='clr'){if(confirm('Clear all history?')){LOG=[];save();render()}return}
   if(T.id==='copyLog'){navigator.clipboard.writeText(summary()).then(()=>toast('Copied')).catch(()=>toast('Copy not allowed here'))}
 });
