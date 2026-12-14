@@ -101,6 +101,7 @@ ol.how{padding-left:20px;margin:6px 0;font-size:13px;color:var(--mut)}ol.how li{
   <button data-v="pairs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>Pairs</button>
   <button data-v="scan" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="M12 12l6-6"/></svg>Scanner</button>
   <button data-v="session"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h13l-3-3M20 17H7l3 3"/></svg>Session</button>
+  <button data-v="auto"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>Auto</button>
   <button data-v="profile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>Profile</button>
 </nav>
 
@@ -213,13 +214,13 @@ function beep(dir,times=1){if(!S.sound||!actx)return;try{for(let k=0;k<times;k++
 function toast(t){const el=$('#toast');el.textContent=t;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),4500)}
 const sigOf=k=>active.find(s=>s.k===k);
 function startScan(){scan={on:true,id:Date.now(),pnl:0,n:0,w:0,l:0,msg:''};render()}
-function stopScan(msg){scan.on=false;scan.msg=msg||'';if(msg){beep('down',3);toast(msg)}render()}
-function checkLimits(){if(!scan.on)return;if(S.tp>0&&scan.pnl>=S.tp)stopScan(`Take profit reached: +$${scan.pnl.toFixed(2)}. Scan stopped.`);else if(S.sl>0&&scan.pnl<=-S.sl)stopScan(`Stop loss reached: -$${Math.abs(scan.pnl).toFixed(2)}. Scan stopped.`)}
+function stopScan(msg){scan.on=false;scan.msg=msg||'';if(AT.running){AT.running=false;alog('Auto-trading stopped'+(msg?': '+msg:' with the scan.'))}if(msg){beep('down',3);toast(msg)}render()}
+function checkLimits(){if(!scan.on||AT.running)return; /* when auto-trading, the limits use real Deriv P/L instead */if(S.tp>0&&scan.pnl>=S.tp)stopScan(`Take profit reached: +$${scan.pnl.toFixed(2)}. Scan stopped.`);else if(S.sl>0&&scan.pnl<=-S.sl)stopScan(`Stop loss reached: -$${Math.abs(scan.pnl).toFixed(2)}. Scan stopped.`)}
 function newSig(p,dir,o){const pay=payOf(p);return Object.assign({id:p.lt+p.k+Math.random().toString(36).slice(2,6),k:p.k,mk:p.mk,name:p.name,dir,score:p.an?p.an.score:0,sid:scan.id,t0:nowOf(p),E:S.exp,g:0,maxG:S.gales,mult:galeMult(pay),pay,steps:[],entry:p.px,dp:p.dp,stake:1},o)}
 function maybeSignal(p){
   const a=p.an;if(!scan.on||!a||!a.dir||a.score<S.minScore||p.mk!==S.mk||sigOf(p.k))return;
   if(nowOf(p)-p.lt>10)return;
-  const s=newSig(p,a.dir,{t0:p.lt});active.push(s);beep(a.dir);
+  const s=newSig(p,a.dir,{t0:p.lt});active.push(s);beep(a.dir);autoOnSignal(p,s);
   toast(`${p.name}${p.mk==='otc'?' OTC':''}: ${a.dir==='up'?'UP ▲':'DOWN ▼'} · ${fmtTf(S.exp)} · $${S.stake} · ${a.score}/5`);
 }
 function finish(s){let stake=s.stake,pnl=0;for(const st of s.steps){st.stake=stake;if(st.r==='W')pnl+=stake*s.pay/100;else if(st.r==='L'){pnl-=stake;stake*=s.mult}}s.pnl=pnl;s.base=s.steps[0]?s.steps[0].r:'X';const{why,...keep}=s;LOG.unshift(keep);save();
@@ -266,6 +267,142 @@ function connectFx(){
       for(let i=0;i<H.times.length;i++)addTick(p,+H.times[i],+H.prices[i],false);if(p.lt){offFx=p.lt-nowL();p.lastB=Math.floor(p.lt/CFG[S.exp].b)*CFG[S.exp].b;analyze(p)}}
     if(m.msg_type==='tick'){const t=m.tick,p=pairs[DS[t.symbol||t.underlying_symbol]];if(!p)return;offFx=+t.epoch-nowL();addTick(p,+t.epoch,+t.quote)}
   };
+}
+
+/* ---------- Deriv auto-trading: classic API token, or personal access token (PAT) + App ID ---------- */
+const API='https://api.derivws.com',AUTH_URLS=['wss://ws.derivws.com/websockets/v3?app_id=1089','wss://ws.binaryws.com/websockets/v3?app_id=1089'];
+let A={token:'',appId:'',acct:'',remember:false,maxOpen:3};
+try{Object.assign(A,JSON.parse(localStorage.getItem('otcs_auto')||'{}'))}catch(e){}
+const saveA=()=>{try{const a={...A};if(!A.remember)a.token='';localStorage.setItem('otcs_auto',JSON.stringify(a))}catch(e){}};
+let AT={ws:null,want:false,running:false,connecting:false,bal:null,cur:'USD',type:'',acct:'',mode:'',open:[],busy:new Set(),trades:[],log:[],rid:1,pend:{},pnl:0,n:0,w:0,l:0,accts:null,retry:0};
+try{AT.trades=JSON.parse(localStorage.getItem('otcs_trades')||'[]')}catch(e){}
+const saveTr=()=>{try{localStorage.setItem('otcs_trades',JSON.stringify(AT.trades.slice(0,300)))}catch(e){}};
+function alog(t){AT.log.unshift(new Date().toLocaleTimeString()+'  '+t);if(AT.log.length>150)AT.log.length=150}
+const hdr=()=>({'Authorization':'Bearer '+A.token.trim(),'Deriv-App-ID':A.appId.trim(),'Content-Type':'application/json'});
+const apiErr=(j,r)=>(j.errors&&j.errors[0]&&j.errors[0].message)||(j.error&&j.error.message)||('HTTP '+r.status);
+async function findAccts(){
+  if(!A.appId||!A.token){toast('Enter your App ID and token first');return}
+  try{const r=await fetch(`${API}/trading/v1/options/accounts`,{headers:hdr()});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(apiErr(j,r));
+    const arr=Array.isArray(j)?j:Array.isArray(j.data)?j.data:Array.isArray(j.accounts)?j.accounts:(j.data&&Array.isArray(j.data.accounts))?j.data.accounts:[];
+    AT.accts=arr.map(x=>({id:String(x.account_id||x.id||x.loginid||x.accountId),type:x.account_type||x.type||(x.is_virtual?'demo':x.is_virtual===0?'real':''),cur:x.currency||''}));
+    if(!AT.accts.length)alog('No accounts in the reply. Type your account ID by hand.');else{alog(`Found ${AT.accts.length} account(s).`);if(!A.acct){const d=AT.accts.find(a=>/demo|virtual/i.test(a.type))||AT.accts[0];A.acct=d.id;saveA()}}
+  }catch(e){alog('Account list failed: '+e.message)}
+  $('#view').innerHTML='';render();
+}
+function atClose(){const w=AT.ws;AT.ws=null;clearInterval(AT.ping);if(w){w.onclose=null;w.onmessage=null;try{w.close()}catch(e){}}}
+function atDisconnect(){AT.want=false;if(AT.running){AT.running=false;alog('Auto-trading stopped.')}clearTimeout(AT.retryT);atClose();AT.type='';alog('Disconnected by you.')}
+function atRetry(){if(!AT.want)return;AT.retry++;const wait=[2,5,10,20][AT.retry-1]||30;alog(`Reconnecting in ${wait}s${AT.running?', auto-trading stays on':''}.`);AT.retryT=setTimeout(()=>atConnect(true),wait*1000)}
+async function atConnect(auto){
+  if(!A.token.trim()){toast('Paste your Deriv token first');return}
+  if(AT.connecting)return;AT.connecting=true;AT.want=true;clearTimeout(AT.retryT);if(!auto)AT.retry=0;
+  try{
+    let url;
+    if(A.appId.trim()){
+      if(!A.acct.trim())throw new Error('With an App ID, an account ID is needed (tap "Find my accounts")');
+      alog('Requesting a one-time login link…');
+      const r=await fetch(`${API}/trading/v1/options/accounts/${encodeURIComponent(A.acct.trim())}/otp`,{method:'POST',headers:hdr()});const j=await r.json().catch(()=>({}));
+      if(!r.ok)throw new Error(apiErr(j,r));url=(j.data&&j.data.url)||j.url;if(!url)throw new Error('No login link in the reply');AT.mode='pat';
+    }else{url=AUTH_URLS[AT.retry%AUTH_URLS.length];AT.mode='token';alog('Logging in with your API token…')}
+    atClose();const w=new WebSocket(url);AT.ws=w;
+    w.onopen=()=>{if(AT.ws!==w)return;AT.last=Date.now();
+      if(AT.mode==='token')w.send(JSON.stringify({authorize:A.token.trim()}));
+      else{AT.type=/\/demo/.test(url)?'DEMO':/\/real/.test(url)?'REAL':'UNKNOWN';AT.acct=A.acct.trim();onAuthed()}
+      clearInterval(AT.ping);AT.ping=setInterval(()=>{if(w.readyState!==1)return;w.send('{"ping":1}');if(Date.now()-AT.last>50000){alog('No reply from Deriv for 50s.');try{w.close()}catch(e){}}},15000)};
+    w.onclose=e=>{if(AT.ws!==w)return;AT.ws=null;AT.type='';clearInterval(AT.ping);alog(`Connection closed (code ${e.code}).`);atRetry()};
+    w.onerror=()=>{};
+    w.onmessage=e=>{if(AT.ws!==w)return;AT.last=Date.now();let m;try{m=JSON.parse(e.data)}catch(x){return}
+      if(m.msg_type==='authorize'){
+        if(m.error){alog('Login failed: '+m.error.message+'. Check the token and that it has the Read and Trade scopes.');AT.want=false;atClose();return}
+        const a=m.authorize;AT.type=a.is_virtual?'DEMO':'REAL';AT.acct=a.loginid;AT.cur=a.currency||'USD';AT.bal=+a.balance;onAuthed();return}
+      if(m.req_id&&AT.pend[m.req_id]){const f=AT.pend[m.req_id];delete AT.pend[m.req_id];f(m);return}
+      if(m.msg_type==='balance'&&m.balance){AT.bal=+m.balance.balance;AT.cur=m.balance.currency||AT.cur}
+      if(m.msg_type==='proposal_open_contract'&&m.proposal_open_contract)onPOC(m.proposal_open_contract,m.subscription&&m.subscription.id);
+      if(m.error&&m.msg_type!=='ping'&&m.msg_type!=='forget')alog('Deriv: '+m.error.message);
+    };
+  }catch(e){alog('Login failed: '+e.message+(e.message==='Failed to fetch'?' (no internet, or the browser blocked it)':''));if(auto)atRetry();else AT.want=false}
+  finally{AT.connecting=false}
+}
+function onAuthed(){AT.retry=0;alog(`Connected to ${AT.type} account ${AT.acct}${AT.running?'. Auto-trading continues.':'.'}`);
+  AT.ws.send(JSON.stringify({balance:1,subscribe:1}));for(const ch of AT.open)if(ch.cid)AT.ws.send(JSON.stringify({proposal_open_contract:1,contract_id:ch.cid,subscribe:1}))}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&AT.want&&!AT.ws&&!AT.connecting){AT.retry=0;atConnect(true)}});
+function atReq(o){return new Promise((res,rej)=>{if(!AT.ws||AT.ws.readyState!==1)return rej(new Error('Not connected'));const id=AT.rid++;const to=setTimeout(()=>{delete AT.pend[id];rej(new Error('Timed out'))},20000);AT.pend[id]=m=>{clearTimeout(to);m.error?rej(new Error(m.error.message)):res(m)};AT.ws.send(JSON.stringify(Object.assign({},o,{req_id:id})))})}
+const ready=()=>AT.ws&&AT.ws.readyState===1&&AT.type;
+function autoOnSignal(p,s){
+  if(!AT.running||p.mk==='otc'||!p.dsym)return;
+  if(!ready()){alog(`${p.name} ${s.dir==='up'?'▲':'▼'} missed: not connected to Deriv.`);return}
+  if(AT.busy.has(p.k)){alog(`${p.name} skipped: a trade is already running on it.`);return}
+  if(AT.busy.size>=A.maxOpen){alog(`${p.name} skipped: ${A.maxOpen} trades already running.`);return}
+  AT.busy.add(p.k);place({k:p.k,dsym:p.dsym,name:p.name,dir:s.dir,step:0,stake:Math.max(0.35,+S.stake),E:s.E,maxG:S.gales});
+}
+async function place(ch){
+  const dur=ch.E<60?{duration:ch.E,duration_unit:'s'}:{duration:ch.E/60,duration_unit:'m'};
+  const base=Object.assign({proposal:1,amount:+(+ch.stake).toFixed(2),basis:'stake',contract_type:ch.dir==='up'?'CALL':'PUT',currency:AT.cur},dur);
+  const k1=AT.mode==='pat'?'underlying_symbol':'symbol',k2=AT.mode==='pat'?'symbol':'underlying_symbol';
+  try{
+    let pr;try{pr=await atReq(Object.assign({},base,{[k1]:ch.dsym}))}catch(e){if(/symbol|input validation|unrecogni[sz]ed|not allowed/i.test(e.message))pr=await atReq(Object.assign({},base,{[k2]:ch.dsym}));else throw e}
+    const b=await atReq({buy:pr.proposal.id,price:pr.proposal.ask_price});
+    ch.cid=b.buy.contract_id;ch.buy=+b.buy.buy_price;ch.pay=+b.buy.payout;ch.t=Date.now();AT.open.push(ch);
+    alog(`BUY ${ch.dir==='up'?'RISE ▲':'FALL ▼'} ${ch.name} ${fmtTf(ch.E)} · stake ${ch.buy.toFixed(2)}${ch.test?' · TEST':ch.step?' · GALE '+ch.step:''} · #${ch.cid}`);
+    AT.ws.send(JSON.stringify({proposal_open_contract:1,contract_id:ch.cid,subscribe:1}));
+    ch.chk=setTimeout(()=>{if(AT.open.includes(ch)&&ready())AT.ws.send(JSON.stringify({proposal_open_contract:1,contract_id:ch.cid}))},ch.E*1000+20000);
+  }catch(e){alog(`Trade failed on ${ch.name}: ${e.message}${/duration/i.test(e.message)?' (Deriv does not offer this expiry here. Try a longer one.)':''}`);chainDone(ch,'X')}
+}
+function chainDone(ch,r){AT.busy.delete(ch.k);if(ch.test||r==='X')return;AT.n++;if(r==='W')AT.w++;else AT.l++}
+function onPOC(c,sub){
+  const ch=AT.open.find(x=>x.cid===c.contract_id);if(!ch)return;
+  if(!(c.is_sold||c.status==='won'||c.status==='lost'))return;
+  clearTimeout(ch.chk);AT.open=AT.open.filter(x=>x!==ch);if(sub&&ready())AT.ws.send(JSON.stringify({forget:sub}));
+  const profit=c.profit!=null&&c.profit!==''?+c.profit:(c.status==='won'?+c.payout-ch.buy:-ch.buy);
+  if(!ch.test)AT.pnl+=profit;
+  AT.trades.unshift({t:ch.t,name:ch.name,dir:ch.dir,step:ch.step,stake:ch.buy,profit,cid:ch.cid,type:AT.type,E:ch.E,test:!!ch.test});saveTr();
+  alog(`${profit>0?'WIN':profit<0?'LOSS':'DRAW'} ${ch.name}${ch.step?' (gale '+ch.step+')':''} ${profit>=0?'+':''}${profit.toFixed(2)} · session ${AT.pnl>=0?'+':''}${AT.pnl.toFixed(2)}`);
+  if(profit<=0&&!ch.test&&ch.step<ch.maxG&&AT.running){
+    const r=ch.pay>ch.buy?(ch.pay-ch.buy)/ch.buy:0.9,m=S.mult||(1+r)/r,next=+(ch.buy*m).toFixed(2);
+    if(S.sl>0&&AT.pnl-next<-S.sl){alog(`Gale ${ch.step+1} skipped: losing it would go past your stop loss.`);chainDone(ch,'L')}
+    else{beep(ch.dir,2);place(Object.assign({},ch,{step:ch.step+1,stake:next,cid:null}))}
+  }else chainDone(ch,profit>0?'W':'L');
+  if(AT.running&&!ch.test){if(S.tp>0&&AT.pnl>=S.tp)stopScan(`Take profit reached on Deriv: +${AT.pnl.toFixed(2)} ${AT.cur}. Scan and auto-trading stopped.`);else if(S.sl>0&&AT.pnl<=-S.sl)stopScan(`Stop loss reached on Deriv: ${AT.pnl.toFixed(2)} ${AT.cur}. Scan and auto-trading stopped.`)}
+}
+function atStart(){
+  if(!ready()){toast('Connect to Deriv first');return}
+  if(S.mk==='otc'){toast('Auto-trading works on the Currencies and Volatility tabs. Switch the Scanner tab first.');return}
+  if(AT.type!=='DEMO'&&!confirm(`This is a REAL money account (${AT.acct}).\n\nTrades of ${S.stake} ${AT.cur} with gale up to ${S.gales} will be placed automatically on every ${S.minScore}/5 signal.\nTake profit: ${S.tp||'off'} · Stop loss: ${S.sl||'off'}\n\nStart real-money auto-trading?`))return;
+  if(!S.sl&&AT.type!=='DEMO'&&!confirm('No stop loss is set. Continue without one?'))return;
+  AT.running=true;AT.pnl=0;AT.n=0;AT.w=0;AT.l=0;
+  alog(`Auto-trading started on ${AT.type} · ${S.mk==='vol'?'Volatility':'Currencies'} · ${fmtTf(S.exp)} · stake ${S.stake} · gale ${S.gales} · TP ${S.tp||'off'} · SL ${S.sl||'off'}`);
+  if(!scan.on)startScan();
+}
+function atTest(){
+  if(!ready()){toast('Connect to Deriv first');return}
+  const p=Object.values(pairs).find(p=>p.mk===(S.mk==='otc'?'vol':S.mk)&&p.dsym);if(!p){toast('No Deriv market loaded yet');return}
+  if(AT.type!=='DEMO'&&!confirm(`Place one REAL test trade: RISE on ${p.name}, ${fmtTf(S.exp)}, 0.35 ${AT.cur}?`))return;
+  if(AT.busy.has(p.k)){toast('A trade is already running on '+p.name);return}
+  AT.busy.add(p.k);place({k:p.k,dsym:p.dsym,name:p.name,dir:'up',step:0,stake:0.35,E:S.exp,maxG:0,test:true});
+}
+function autoHTML(){
+  return`<div id="autov"><h1>Auto-trading</h1><div class="sub"><span>Places Deriv Rise/Fall trades on every signal from the Currencies or Volatility tab</span></div>
+  <div class="card" style="border-color:#7a1f2c;background:#2a1216;font-size:13px">Start on a <b>demo</b> account. The backtest showed no edge so far, and gale makes losses rare but large. Your token stays in this browser and is only sent to Deriv. It is saved only if you turn on "Remember".</div>
+  <div class="lbl">DERIV LOGIN</div><div class="card">
+   <div class="set" style="display:block"><span>API token<br><small class="mut">Deriv → Settings → API token, with <b>Read</b> and <b>Trade</b> ticked. A personal access token (PAT) also works, together with an App ID below.</small></span><input class="txt" id="aTok" type="password" value="${esc(A.token)}" placeholder="Paste your token" autocomplete="off"></div>
+   <div class="set" style="display:block"><span>App ID (only for a PAT)<br><small class="mut">Leave empty for a normal API token</small></span><input class="txt" id="aApp" value="${esc(A.appId)}" placeholder="Optional" autocomplete="off"></div>
+   <div id="aPatBox" style="display:${A.appId?'block':'none'}"><div class="set" style="display:block"><span>Account ID</span><input class="txt" id="aAcct" value="${esc(A.acct)}" placeholder="Demo account ID" autocomplete="off">${AT.accts&&AT.accts.length?`<div class="chips" style="margin-top:8px">${AT.accts.map(a=>`<button data-acct="${esc(a.id)}" class="${a.id===A.acct?'on':''}">${esc(a.id)} ${esc(a.type)}</button>`).join('')}</div>`:''}<button class="btn ghost" id="aFind" style="margin-top:8px">Find my accounts</button></div></div>
+   <div class="set"><span>Remember token on this device</span><button class="status toggle ${A.remember?'st-sig':'st-w'}" id="aRem">${A.remember?'ON':'OFF'}</button></div>
+   <div class="set"><span>Max trades running at once</span><input type="number" class="txt" style="width:90px;margin:0" min="1" max="10" step="1" value="${A.maxOpen}" id="aMax"></div>
+   <div class="row" style="gap:8px"><button class="btn" id="aConn">Connect</button><button class="btn ghost" id="aDisc">Disconnect</button></div>
+  </div><div id="atDyn"></div></div>`;
+}
+function atDynHTML(){
+  const on=ready(),pl=AT.pnl;
+  const badge=on?`<span class="status" style="background:${AT.type==='DEMO'?'#123a22;color:var(--grn)':'#3a1218;color:#ff8a98'}">${AT.type}</span>`:'';
+  return`<div class="lbl">ACCOUNT</div><div class="card"><div class="row"><div style="flex:1"><b>${on?esc(AT.acct):AT.connecting?'Connecting…':AT.want?'Reconnecting…':'Not connected'}</b> ${badge}<div class="mut" style="font-size:13px">${on&&AT.bal!=null?`Balance ${AT.bal.toFixed(2)} ${esc(AT.cur)}`:'Connect to see your balance'}</div></div></div>
+   <div class="mut" style="font-size:13px;margin-top:10px">Market <b style="color:var(--ink)">${S.mk==='vol'?'Volatility':S.mk==='fx'?'Currencies':'OTC (not tradable on Deriv)'}</b> · expiry ${fmtTf(S.exp)} · signal ${S.minScore}/5 · stake ${S.stake} · gale ${S.gales||'off'} · TP ${S.tp||'off'} · SL ${S.sl||'off'} <span style="opacity:.8">(change on the Scanner and Profile tabs)</span></div>
+   <button class="btn" id="aRun" style="${AT.running?'background:#3a1218;color:#ff8a98':''}">${AT.running?'■ Stop auto-trading':'▶ Start auto-trading'}</button>
+   <button class="btn ghost" id="aTest">Place one test trade (0.35, ${fmtTf(S.exp)})</button></div>
+  <div class="lbl">THIS SESSION</div><div class="card"><div class="stats"><div><b class="grn-t">${AT.w}</b><small class="mut">Wins</small></div><div><b class="dn-t">${AT.l}</b><small class="mut">Losses</small></div><div><b>${AT.open.length}</b><small class="mut">Open</small></div><div><b class="${pl>=0?'grn-t':'dn-t'}">${pl>=0?'+':'-'}${Math.abs(pl).toFixed(2)}</b><small class="mut">P/L ${esc(AT.cur)}</small></div></div>
+   <p class="mut" style="font-size:12px;margin:8px 0 0">Wins and losses count each signal once, after any gale steps. P/L is what Deriv reports.</p></div>
+  <div class="lbl">LOG</div><div class="card" style="font:12px/1.5 ui-monospace,Menlo,monospace;max-height:260px;overflow:auto;white-space:pre-wrap">${AT.log.length?AT.log.slice(0,60).map(esc).join('\n'):'<span class="mut">Nothing yet.</span>'}</div>
+  <div class="lbl">DERIV TRADES</div>${AT.trades.length?AT.trades.slice(0,30).map(x=>`<div class="card row" style="padding:10px 12px">${arrow(x.dir)}<div style="flex:1"><div class="pair" style="font-size:15px">${esc(x.name)} <span class="otc">${esc(x.type||'')}</span></div><div class="mut" style="font-size:12px">${new Date(x.t).toLocaleTimeString()} · ${fmtTf(x.E||0)} · stake ${(+x.stake).toFixed(2)}${x.test?' · test':x.step?' · gale '+x.step:''}</div></div><b class="${x.profit>0?'grn-t':'dn-t'}">${x.profit>=0?'+':''}${(+x.profit).toFixed(2)}</b></div>`).join(''):'<div class="card empty">No Deriv trades yet.</div>'}
+  ${AT.trades.length?'<button class="btn ghost" id="aClr">Clear trade list</button>':''}`;
 }
 
 /* ---------- backtest: replays the live score, one-trade-per-pair and gale rules on Deriv history ---------- */
@@ -422,7 +559,7 @@ function feedLine(){
   return otcLive()?`<div class="feed"><span class="dot on"></span>Binodex OTC feed · ${n} pair${n===1?'':'s'} live</div>`:`<div class="feed"><span class="dot ${bridgeAt?'warn':''}"></span>${bridgeAt?'OTC feed paused (Binodex tab closed?)':'OTC feed not connected'}${cwsState?' · custom feed: '+esc(cwsState):''}</div>`;
 }
 const segHTML=()=>`<div class="seg"><button data-mk="fx" class="${S.mk==='fx'?'on':''}">Currencies</button><button data-mk="otc" class="${S.mk==='otc'?'on':''}">OTC</button><button data-mk="vol" class="${S.mk==='vol'?'on':''}">Volatility</button></div>`;
-function scanBar(){const pl=scan.pnl;return`<div class="card row" style="padding:10px 12px;margin-top:8px"><div style="flex:1"><b class="${scan.on?'grn-t':'mut'}">${scan.on?'● Scanning':'■ Stopped'}</b><div class="mut" style="font-size:12px">${scan.n?`${scan.w}W ${scan.l}L · P/L <b class="${pl>=0?'grn-t':'dn-t'}">${pl>=0?'+':'-'}$${Math.abs(pl).toFixed(2)}</b> · `:''}stake $${S.stake} · TP ${S.tp?'$'+S.tp:'off'} · SL ${S.sl?'$'+S.sl:'off'}</div>${scan.msg?`<div class="caut" style="font-size:12px">${esc(scan.msg)}</div>`:''}</div><button class="status toggle" id="scanBtn" style="font-size:14px;padding:10px 16px;${scan.on?'background:#3a1218;color:#ff8a98':'background:var(--gold);color:#1a1400'}">${scan.on?'■ Stop':'▶ Start'}</button></div>`}
+function scanBar(){const pl=AT.running?AT.pnl:scan.pnl;return`<div class="card row" style="padding:10px 12px;margin-top:8px"><div style="flex:1"><b class="${scan.on?'grn-t':'mut'}">${scan.on?'● Scanning':'■ Stopped'}</b>${AT.running?` <span class="status" style="background:${AT.type==='DEMO'?'#123a22;color:var(--grn)':'#3a1218;color:#ff8a98'}">AUTO ${AT.type}</span>`:''}<div class="mut" style="font-size:12px">${scan.n?`${scan.w}W ${scan.l}L · P/L <b class="${pl>=0?'grn-t':'dn-t'}">${pl>=0?'+':'-'}$${Math.abs(pl).toFixed(2)}</b> · `:''}stake $${S.stake} · TP ${S.tp?'$'+S.tp:'off'} · SL ${S.sl?'$'+S.sl:'off'}</div>${scan.msg?`<div class="caut" style="font-size:12px">${esc(scan.msg)}</div>`:''}</div><button class="status toggle" id="scanBtn" style="font-size:14px;padding:10px 16px;${scan.on?'background:#3a1218;color:#ff8a98':'background:var(--gold);color:#1a1400'}">${scan.on?'■ Stop':'▶ Start'}</button></div>`}
 const expHTML=()=>`<div class="exp">${EXP.map(e=>`<button data-e="${e}" class="${S.exp===e?'on':''}">${fmtTf(e)}</button>`).join('')}</div>`;
 function setupHTML(){return`<div class="card"><b>Connect the Binodex OTC feed</b><p class="mut" style="font-size:13px;margin:6px 0 4px">OTC prices are made by Binodex itself and are not public, so this scanner reads them from your open Binodex web terminal through a small browser userscript.</p>
 <p class="mut" style="font-size:13px;margin:6px 0 4px">The Binodex phone app and Telegram mini-app cannot be connected. Use the Binodex website in your phone's browser instead:</p>
@@ -435,6 +572,7 @@ function render(){
   else if(view==='pairs'){if(!v.querySelector('#pq')){v.innerHTML=`<h1>Pairs</h1><div class="sub"><span>Pick a pair to analyze</span></div>${'<div id="pseg"></div>'}<input class="search" id="pq" placeholder="Search pair" value="${esc(q)}"><div id="plist"></div>`;$('#pq').oninput=e=>{q=e.target.value;render()}}$('#pseg').innerHTML=segHTML()+feedLine();$('#plist').innerHTML=pairsHTML()}
   else if(view==='session')v.innerHTML=sessionHTML();
   else if(view==='profile'&&!v.querySelector('#setv'))v.innerHTML=profileHTML();
+  else if(view==='auto'){if(!v.querySelector('#autov'))v.innerHTML=autoHTML();$('#atDyn').innerHTML=atDynHTML()}
   if(detK)renderDet();
 }
 function mkList(){return Object.values(pairs).filter(p=>p.mk===S.mk)}
@@ -605,11 +743,19 @@ document.addEventListener('click',e=>{
   if(T.id==='feedSave'){S.feedUrl=$('#feedUrl').value.trim();save();connectCustom();toast(S.feedUrl?'Connecting custom feed…':'Custom feed off');return}
   if(T.closest('#btGo')){runBT();return}
   if(T.closest('#scanBtn')){scan.on?stopScan():startScan();return}
+  if(T.id==='aConn'){A.token=$('#aTok').value.trim();A.appId=$('#aApp').value.trim();const ac=$('#aAcct');if(ac)A.acct=ac.value.trim();saveA();atConnect(false);render();return}
+  if(T.id==='aDisc'){atDisconnect();render();return}
+  if(T.id==='aFind'){A.token=$('#aTok').value.trim();A.appId=$('#aApp').value.trim();saveA();findAccts();return}
+  const acb=T.closest('[data-acct]');if(acb){A.acct=acb.dataset.acct;saveA();$('#view').innerHTML='';render();return}
+  if(T.id==='aRem'){A.remember=!A.remember;saveA();T.textContent=A.remember?'ON':'OFF';T.className='status toggle '+(A.remember?'st-sig':'st-w');return}
+  if(T.id==='aRun'){AT.running?stopScan():atStart();render();return}
+  if(T.id==='aTest'){atTest();render();return}
+  if(T.id==='aClr'){if(confirm('Clear the Deriv trade list on this device? Your Deriv account history is not affected.')){AT.trades=[];saveTr();render()}return}
   const bp=T.closest('[data-bp]');if(bp){S.btPages=+bp.dataset.bp;save();$('#view').innerHTML='';render();return}
   if(T.id==='clr'){if(confirm('Clear all history?')){LOG=[];save();render()}return}
   if(T.id==='copyLog'){navigator.clipboard.writeText(summary()).then(()=>toast('Copied')).catch(()=>toast('Copy not allowed here'))}
 });
-document.addEventListener('input',e=>{const k=e.target.dataset.k;if(k){const v=+e.target.value;if(!isFinite(v)||v<0)return;S[k]=v;const o=$('#v_'+k);if(o)o.textContent=e.target.value;save()}});
+document.addEventListener('input',e=>{if(e.target.id==='aMax'){A.maxOpen=Math.max(1,Math.min(10,Math.round(+e.target.value)||1));saveA();return}if(e.target.id==='aApp'){A.appId=e.target.value.trim();saveA();const b=$('#aPatBox');if(b)b.style.display=A.appId?'block':'none';return}const k=e.target.dataset.k;if(k){const v=+e.target.value;if(!isFinite(v)||v<0)return;S[k]=v;const o=$('#v_'+k);if(o)o.textContent=e.target.value;save()}});
 $('#startBtn').onclick=()=>{try{actx=new(window.AudioContext||window.webkitAudioContext)()}catch(x){}$('#gate').remove();connectFx();connectCustom();startScan()};
 for(const c of OTC_SEED)mkPair('otc',c);
 {const host=parent!==window?parent:window.opener;if(host){try{host.postMessage({type:'otc-scanner-ready'},'*')}catch(x){}}}
