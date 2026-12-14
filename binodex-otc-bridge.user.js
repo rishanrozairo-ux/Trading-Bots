@@ -1,13 +1,14 @@
 // ==UserScript==
 // @name         Binodex OTC Bridge for OTC Signal Scanner
 // @namespace    trading-bots
-// @version      1.0
+// @version      1.1
 // @description  Reads the OTC prices your Binodex web terminal already receives and passes them to the OTC Signal Scanner. Read-only: it never places trades.
 // @match        *://binodex.com/*
 // @match        *://*.binodex.com/*
 // @match        *://binodex.io/*
 // @match        *://*.binodex.io/*
 // @run-at       document-start
+// @inject-into  page
 // @grant        none
 // ==/UserScript==
 /*
@@ -57,6 +58,9 @@
 
   /* ---------- collect ---------- */
   const latest = new Map();       // symbol -> last tick
+  const buf = new Map();          // symbol -> recent ticks (history for a scanner that opens later)
+  let pending = [];               // ticks not yet sent
+  const BUF_MAX = 3000;
   const samples = [];             // first raw frames, for troubleshooting
   let frames = 0;
   const dec = new TextDecoder();
@@ -64,7 +68,13 @@
     frames++;
     const go = txt => {
       if (samples.length < 40) samples.push(txt.slice(0, 600));
-      for (const k of parseText(txt)) latest.set(String(k.s).toUpperCase(), k);
+      for (const k of parseText(txt)) {
+        const sym = String(k.s).toUpperCase();
+        latest.set(sym, k);
+        let a = buf.get(sym); if (!a) buf.set(sym, a = []);
+        a.push(k); if (a.length > BUF_MAX) a.splice(0, a.length - BUF_MAX);
+        pending.push(k); if (pending.length > 20000) pending.splice(0, pending.length - 20000);
+      }
     };
     try {
       if (typeof data === 'string') go(data);
@@ -73,9 +83,25 @@
     } catch (e) {}
   }
   const NativeWS = window.WebSocket;
+  /* Read every websocket message the page reads, including sockets opened before this
+     script started (phone browsers sometimes inject userscripts late). */
+  const seen = new WeakSet();
+  const dataDesc = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data');
+  if (dataDesc && dataDesc.get) {
+    try {
+      Object.defineProperty(MessageEvent.prototype, 'data', {
+        configurable: true, enumerable: dataDesc.enumerable,
+        get() {
+          const v = dataDesc.get.call(this);
+          try { if (!seen.has(this) && this.target instanceof NativeWS) { seen.add(this); handle(v); } } catch (e) {}
+          return v;
+        }
+      });
+    } catch (e) {}
+  }
   function HookedWS(url, protocols) {
     const ws = protocols === undefined ? new NativeWS(url) : new NativeWS(url, protocols);
-    ws.addEventListener('message', ev => handle(ev.data));
+    ws.addEventListener('message', ev => { void ev.data; }); /* the getter above does the reading */
     return ws;
   }
   HookedWS.prototype = NativeWS.prototype;
@@ -83,24 +109,36 @@
   window.WebSocket = HookedWS;
 
   /* ---------- send to the scanner ---------- */
-  let frame = null, popup = null;
+  let frame = null, popup = null, frameReady = false, frameBlocked = false;
+  const sendAll = w => {
+    const all = [].concat(...buf.values()).sort((a, b) => (+a.t || 0) - (+b.t || 0));
+    for (let i = 0; i < all.length; i += 5000) { try { w.postMessage({ type: 'otc-ticks', ticks: all.slice(i, i + 5000) }, '*'); } catch (e) {} }
+  };
+  window.addEventListener('message', e => {
+    if (!e.data || e.data.type !== 'otc-scanner-ready') return;
+    if (frame && e.source === frame.contentWindow) { frameReady = true; frameBlocked = false; sendAll(e.source); }
+    else if (popup && e.source === popup) sendAll(e.source);
+  });
   const targets = () => [frame && frame.contentWindow, popup && !popup.closed && popup].filter(Boolean);
   setInterval(() => {
     const ts = targets();
-    if (ts.length && latest.size) {
-      const ticks = [...latest.values()];
+    if (pending.length) {
+      const ticks = pending; pending = [];
       for (const w of ts) { try { w.postMessage({ type: 'otc-ticks', ticks }, '*'); } catch (e) {} }
     }
-    if (badge) badge.textContent = latest.size ? latest.size + ' pairs' : frames ? 'no prices found' : 'waiting';
+    if (badge) badge.textContent = frameBlocked ? 'scanner blocked: tap ↗' : latest.size ? latest.size + ' pairs' : frames ? 'no prices found' : 'no feed: reload page';
   }, 500);
 
   /* ---------- small panel on the Binodex page ---------- */
   let badge = null;
   function ui() {
     if (!document.body) return setTimeout(ui, 300);
+    const phone = Math.min(screen.width, screen.height) < 600 || Math.min(window.innerWidth, window.innerHeight) < 600;
     const css = 'position:fixed;z-index:2147483646;font:600 13px system-ui,sans-serif;';
     const bar = document.createElement('div');
-    bar.style.cssText = css + 'right:14px;bottom:14px;display:flex;gap:6px;align-items:center';
+    bar.style.cssText = css + (phone
+      ? 'right:8px;bottom:calc(8px + env(safe-area-inset-bottom));display:flex;gap:6px;align-items:center'
+      : 'right:14px;bottom:14px;display:flex;gap:6px;align-items:center');
     const btn = (label, title) => { const b = document.createElement('button'); b.textContent = label; b.title = title; b.style.cssText = 'border:0;border-radius:999px;padding:10px 14px;cursor:pointer;background:linear-gradient(180deg,#ffd84a,#c99a06);color:#1a1400;font:inherit;box-shadow:0 4px 18px rgba(0,0,0,.4)'; bar.appendChild(b); return b; };
     const main = btn('OTC scanner', 'Show or hide the scanner');
     badge = document.createElement('span');
@@ -112,7 +150,10 @@
     document.body.appendChild(bar);
 
     const panel = document.createElement('div');
-    panel.style.cssText = css + 'right:14px;bottom:64px;width:min(430px,calc(100vw - 28px));height:min(860px,calc(100vh - 90px));border-radius:22px;overflow:hidden;border:1px solid #5a4710;box-shadow:0 10px 40px rgba(0,0,0,.6);display:none;background:#0c0a06';
+    /* phone: scanner covers the screen above the button row; tap the button again to go back to Binodex */
+    panel.style.cssText = css + (phone
+      ? 'left:0;right:0;top:0;bottom:calc(58px + env(safe-area-inset-bottom));border-bottom:1px solid #5a4710;display:none;background:#0c0a06'
+      : 'right:14px;bottom:64px;width:min(430px,calc(100vw - 28px));height:min(860px,calc(100vh - 90px));border-radius:22px;overflow:hidden;border:1px solid #5a4710;box-shadow:0 10px 40px rgba(0,0,0,.6);display:none;background:#0c0a06');
     document.body.appendChild(panel);
 
     main.onclick = () => {
@@ -122,8 +163,12 @@
         frame.allow = 'clipboard-write; screen-wake-lock';
         frame.style.cssText = 'width:100%;height:100%;border:0';
         panel.appendChild(frame);
+        /* if Binodex blocks embedded pages, say so and offer the ↗ button instead */
+        setTimeout(() => { if (frame && !frameReady) frameBlocked = true; }, 10000);
       }
-      panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
+      const open = panel.style.display === 'none';
+      panel.style.display = open ? 'block' : 'none';
+      main.textContent = open ? (phone ? '← Binodex' : 'Hide scanner') : 'OTC scanner';
     };
     pop.onclick = () => { popup = window.open(scannerUrl(), 'otcScanner', 'width=440,height=900'); };
     gear.onclick = () => {

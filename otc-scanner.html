@@ -274,6 +274,7 @@ function ingest(o){
   const ds=typeof raw==='string'?raw:String(raw),dec=ds.includes('.')?ds.split('.')[1].replace(/[^0-9]/g,'').length:0;
   if(dec>p.dec){p.dec=Math.min(6,dec);p.dp=p.dec}
   if(o.pay>0&&o.pay<=100)p.bpay=Math.round(o.pay);
+  if(p.lt&&t<p.lt-0.5)return; /* older than what we have (repeat or history overlap) */
   if(p.lt&&t<=p.lt)t=p.lt+0.001;
   addTick(p,t,px);bridgeAt=Date.now();
 }
@@ -294,7 +295,7 @@ function extract(v,out,d=0){
   for(const k of keys){const x=v[k];if(x&&typeof x==='object')extract(x,out,d+1)}
 }
 function parseFrame(data){let txt=data;if(typeof txt!=='string')return[];const i=txt.search(/[\[{]/);if(i<0)return[];try{const out=[];extract(JSON.parse(txt.slice(i)),out);return out}catch(e){return[]}}
-addEventListener('message',e=>{const d=e.data;if(!d||typeof d!=='object'||d.type!=='otc-ticks'||!Array.isArray(d.ticks))return;bridgeN=d.ticks.length;for(const k of d.ticks.slice(0,600))if(k&&typeof k==='object')ingest(k)});
+addEventListener('message',e=>{const d=e.data;if(!d||typeof d!=='object'||d.type!=='otc-ticks'||!Array.isArray(d.ticks))return;bridgeN=d.ticks.length;for(const k of d.ticks.slice(0,20000))if(k&&typeof k==='object')ingest(k)});
 function connectCustom(){
   if(cws){cws.onclose=null;try{cws.close()}catch(e){}cws=null}
   if(!S.feedUrl){cwsState='';return}
@@ -322,7 +323,8 @@ function feedLine(){
 const segHTML=()=>`<div class="seg"><button data-mk="fx" class="${S.mk==='fx'?'on':''}">Currencies</button><button data-mk="otc" class="${S.mk==='otc'?'on':''}">OTC</button></div>`;
 const expHTML=()=>`<div class="exp">${EXP.map(e=>`<button data-e="${e}" class="${S.exp===e?'on':''}">${fmtTf(e)}</button>`).join('')}</div>`;
 function setupHTML(){return`<div class="card"><b>Connect the Binodex OTC feed</b><p class="mut" style="font-size:13px;margin:6px 0 4px">OTC prices are made by Binodex itself and are not public, so this scanner reads them from your open Binodex web terminal through a small browser userscript.</p>
-<ol class="how"><li>On a computer, install <b>Tampermonkey</b> (Chrome, Edge, Firefox) or <b>Userscripts</b> (Safari).</li><li>Add <code>binodex-otc-bridge.user.js</code> from the same folder as this page.</li><li>Open the Binodex web terminal and log in. A gold <b>OTC scanner</b> button appears at the bottom-right.</li><li>Tap it. This scanner opens on top of Binodex and fills up with live OTC pairs.</li></ol>
+<p class="mut" style="font-size:13px;margin:6px 0 4px">The Binodex phone app and Telegram mini-app cannot be connected. Use the Binodex website in your phone's browser instead:</p>
+<ol class="how"><li><b>iPhone:</b> install the free <b>Userscripts</b> app from the App Store, then turn it on in Settings → Apps → Safari → Extensions (allow it on all websites).<br><b>Android:</b> install <b>Firefox</b>, then add the <b>Tampermonkey</b> add-on.<br><b>Computer:</b> Tampermonkey in Chrome, Edge or Firefox.</li><li>Add <code>binodex-otc-bridge.user.js</code> to it.</li><li>Open the Binodex website in that browser and log in. A gold <b>OTC scanner</b> button appears at the bottom-right.</li><li>Tap it: this scanner fills the screen with live OTC pairs. Tap <b>← Binodex</b> to switch back and place the trade.</li></ol>
 <p class="mut" style="font-size:12px;margin:6px 0 0">The bridge only reads prices. It never places trades. Indicators need about 5 minutes of prices before the first scores show, and about 20 minutes before the 1m timeframe check can pass.</p></div>`}
 function render(){
   document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===view));
@@ -500,6 +502,7 @@ document.addEventListener('click',e=>{
 document.addEventListener('input',e=>{const k=e.target.dataset.k;if(k){S[k]=+e.target.value;$('#v_'+k).textContent=e.target.value;save()}});
 $('#startBtn').onclick=()=>{try{actx=new(window.AudioContext||window.webkitAudioContext)()}catch(x){}$('#gate').remove();connectFx();connectCustom();render()};
 for(const c of OTC_SEED)mkPair('otc',c);
+{const host=parent!==window?parent:window.opener;if(host){try{host.postMessage({type:'otc-scanner-ready'},'*')}catch(x){}}}
 setInterval(()=>{settleAll();if(!$('#cf').classList.contains('open'))render();const b=$('#brs');if(b)b.textContent=otcLive()?'Receiving prices now':'Not receiving prices'},1000);
 render();
 /* keep the screen awake while scanning */
