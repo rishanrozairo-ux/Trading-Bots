@@ -109,6 +109,7 @@ ol.how{padding-left:20px;margin:6px 0;font-size:13px;color:var(--mut)}ol.how li{
 /* ---------- constants ---------- */
 const URLS=['wss://api.derivws.com/trading/v1/options/ws/public','wss://ws.derivws.com/websockets/v3?app_id=1089','wss://ws.binaryws.com/websockets/v3?app_id=1089'];
 const FX=['EURUSD','GBPUSD','USDJPY','AUDUSD','USDCAD','USDCHF','NZDUSD','EURGBP','EURJPY','GBPJPY','AUDJPY','EURCHF','NZDJPY','AUDCHF','GBPCHF','EURAUD','AUDCAD','EURCAD','GBPAUD','CHFJPY','USDMXN'];
+const VOL=[['R_10','Volatility 10'],['R_25','Volatility 25'],['R_50','Volatility 50'],['R_75','Volatility 75'],['R_100','Volatility 100'],['1HZ10V','Volatility 10 (1s)'],['1HZ25V','Volatility 25 (1s)'],['1HZ50V','Volatility 50 (1s)'],['1HZ75V','Volatility 75 (1s)'],['1HZ100V','Volatility 100 (1s)']];
 const OTC_SEED=['EURUSD','AUDUSD','NZDUSD','USDJPY','GBPUSD','USDCAD','USDCHF','EURJPY','AUDCHF','CHFJPY','USDSGD','EURAUD','GBPCHF','USDTHB','USDMXN','EURCHF'];
 /* payout % per OTC pair as seen on Binodex; edit any of them in the pair's detail screen */
 const PAY={EURUSD:96,AUDUSD:96,NZDUSD:96,USDJPY:95,GBPUSD:94,USDCAD:94,USDCHF:94,CHFJPY:82,EURJPY:82,AUDCHF:86,USDSGD:65,EURAUD:83,GBPCHF:82,USDTHB:60,USDMXN:64,EURCHF:81};
@@ -120,30 +121,30 @@ const $=s=>document.querySelector(s);
 const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ICON={up:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',down:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 5v14M5 12l7 7 7-7"/></svg>',none:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 12h12"/></svg>'};
 
-let S={mk:'otc',exp:15,minScore:5,gales:0,mult:0,sound:true,auto:true,fav:[],pay:{},fxPay:82,feedUrl:'',amt:10,strictOtc:true};
+let S={mk:'otc',exp:15,minScore:5,gales:0,mult:0,sound:true,fav:[],pay:{},fxPay:82,volPay:95,feedUrl:'',amt:10,strictOtc:true,stake:1,tp:0,sl:0,btPages:6};
 try{Object.assign(S,JSON.parse(localStorage.getItem('otcs_set')||'{}'))}catch(e){}
 if(!EXP.includes(S.exp))S.exp=15;
 let LOG=[];try{LOG=JSON.parse(localStorage.getItem('otcs_log')||'[]')}catch(e){}
 const save=()=>{try{localStorage.setItem('otcs_set',JSON.stringify(S));localStorage.setItem('otcs_log',JSON.stringify(LOG.slice(0,600)))}catch(e){}};
 
-let pairs={},active=[],lastDone={},view='scan',detK=null,q='',offFx=0,offOtc=0,actx=null;
+let scan={on:false,id:0,pnl:0,n:0,w:0,l:0,msg:''},DS={},pairs={},active=[],lastDone={},view='scan',detK=null,q='',offFx=0,offOtc=0,actx=null;
 let ws=null,ui=0,gotMsg=false,openT=null,pingT=null,fxState='Connecting…',fxOn=false,fxClosed='';
 let bridgeAt=0,bridgeN=0,sawOtcTag=false,cws=null,cwsState='',skelUntil=0,updatedAt=0;
 const nowL=()=>Date.now()/1000;
-const nowOf=p=>nowL()+(p&&p.mk==='fx'?offFx:offOtc);
-const payOf=p=>S.pay[p.k]??(p.mk==='otc'?(p.bpay??PAY[p.code]??80):S.fxPay);
+const nowOf=p=>nowL()+(p&&p.mk==='otc'?offOtc:offFx);
+const payOf=p=>S.pay[p.k]??(p.mk==='otc'?(p.bpay??PAY[p.code]??80):p.mk==='vol'?S.volPay:S.fxPay);
 const galeMult=pay=>S.mult||+((1+pay/100)/(pay/100)).toFixed(2);
 const fmtTf=s=>s<60?s+'s':s/60+'m';
 const mmss=s=>{s=Math.max(0,Math.ceil(s));const h=Math.floor(s/3600);return(h?h+':':'')+String(Math.floor(s%3600/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')};
 
 /* ---------- pairs and candles ---------- */
-function mkPair(mk,code,dp){const k=mk+':'+code;if(!pairs[k])pairs[k]={k,mk,code,name:code.slice(0,3)+'/'+code.slice(3),dp:dp??5,dec:0,ticks:[],s5:[],m1:[],px:null,lt:0,first:null,an:null,lastB:null};return pairs[k]}
+function mkPair(mk,code,dp,name){const k=mk+':'+code;if(!pairs[k])pairs[k]={k,mk,code,name:name||code.slice(0,3)+'/'+code.slice(3),dp:dp??5,dec:0,ticks:[],s5:[],m1:[],px:null,lt:0,first:null,an:null,lastB:null};return pairs[k]}
 function put(a,t,px,sec,max){const b=Math.floor(t/sec)*sec,x=a.at(-1);if(x&&x.t===b){if(px>x.h)x.h=px;if(px<x.l)x.l=px;x.c=px;return false}if(x&&b<x.t)return false;a.push({t:b,o:px,h:px,l:px,c:px});if(a.length>max)a.shift();return true}
 function addTick(p,t,px,live=true){
   if(!(px>0)||!(t>0)||(p.lt&&t<p.lt))return;
   p.ticks.push({t,p:px});if(p.ticks.length>5000)p.ticks.splice(0,1000);
   if(p.first==null)p.first=px;p.px=px;p.lt=t;
-  put(p.s5,t,px,5,1000);put(p.m1,t,px,60,2100);
+  put(p.s5,t,px,5,p.c5||1000);put(p.m1,t,px,60,p.c1||2100);
   if(!live)return;
   const b=CFG[S.exp].b,bt=Math.floor(t/b)*b;
   if(p.lastB!==bt){const had=p.lastB!=null;p.lastB=bt;if(had){analyze(p);maybeSignal(p)}}
@@ -211,14 +212,18 @@ function analyzeAll(){for(const k in pairs){const p=pairs[k];if(p.lt){p.lastB=Ma
 function beep(dir,times=1){if(!S.sound||!actx)return;try{for(let k=0;k<times;k++){const o=actx.createOscillator(),g=actx.createGain(),t0=actx.currentTime+k*.35;o.frequency.value=dir==='up'?880:520;o.connect(g);g.connect(actx.destination);g.gain.setValueAtTime(.25,t0);g.gain.exponentialRampToValueAtTime(.001,t0+.3);o.start(t0);o.stop(t0+.3)}}catch(e){}try{navigator.vibrate&&navigator.vibrate(times>1?[150,100,150]:200)}catch(e){}}
 function toast(t){const el=$('#toast');el.textContent=t;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),4500)}
 const sigOf=k=>active.find(s=>s.k===k);
-function newSig(p,dir,o){const pay=payOf(p);return Object.assign({id:p.lt+p.k+Math.random().toString(36).slice(2,6),k:p.k,mk:p.mk,name:p.name,dir,score:p.an?p.an.score:0,t0:nowOf(p),E:S.exp,g:0,maxG:S.gales,mult:galeMult(pay),pay,steps:[],entry:p.px,dp:p.dp,stake:1},o)}
+function startScan(){scan={on:true,id:Date.now(),pnl:0,n:0,w:0,l:0,msg:''};render()}
+function stopScan(msg){scan.on=false;scan.msg=msg||'';if(msg){beep('down',3);toast(msg)}render()}
+function checkLimits(){if(!scan.on)return;if(S.tp>0&&scan.pnl>=S.tp)stopScan(`Take profit reached: +$${scan.pnl.toFixed(2)}. Scan stopped.`);else if(S.sl>0&&scan.pnl<=-S.sl)stopScan(`Stop loss reached: -$${Math.abs(scan.pnl).toFixed(2)}. Scan stopped.`)}
+function newSig(p,dir,o){const pay=payOf(p);return Object.assign({id:p.lt+p.k+Math.random().toString(36).slice(2,6),k:p.k,mk:p.mk,name:p.name,dir,score:p.an?p.an.score:0,sid:scan.id,t0:nowOf(p),E:S.exp,g:0,maxG:S.gales,mult:galeMult(pay),pay,steps:[],entry:p.px,dp:p.dp,stake:1},o)}
 function maybeSignal(p){
-  const a=p.an;if(!S.auto||!a||!a.dir||a.score<S.minScore||p.mk!==S.mk||sigOf(p.k))return;
+  const a=p.an;if(!scan.on||!a||!a.dir||a.score<S.minScore||p.mk!==S.mk||sigOf(p.k))return;
   if(nowOf(p)-p.lt>10)return;
   const s=newSig(p,a.dir,{t0:p.lt});active.push(s);beep(a.dir);
-  toast(`${p.name}${p.mk==='otc'?' OTC':''}: ${a.dir==='up'?'UP ▲':'DOWN ▼'} · ${fmtTf(S.exp)} · ${a.score}/5`);
+  toast(`${p.name}${p.mk==='otc'?' OTC':''}: ${a.dir==='up'?'UP ▲':'DOWN ▼'} · ${fmtTf(S.exp)} · $${S.stake} · ${a.score}/5`);
 }
-function finish(s){let stake=s.stake,pnl=0;for(const st of s.steps){st.stake=stake;if(st.r==='W')pnl+=stake*s.pay/100;else if(st.r==='L'){pnl-=stake;stake*=s.mult}}s.pnl=pnl;s.base=s.steps[0]?s.steps[0].r:'X';const{why,...keep}=s;LOG.unshift(keep);save()}
+function finish(s){let stake=s.stake,pnl=0;for(const st of s.steps){st.stake=stake;if(st.r==='W')pnl+=stake*s.pay/100;else if(st.r==='L'){pnl-=stake;stake*=s.mult}}s.pnl=pnl;s.base=s.steps[0]?s.steps[0].r:'X';const{why,...keep}=s;LOG.unshift(keep);save();
+  if(!s.manual&&s.sid&&s.sid===scan.id){scan.pnl+=s.pnl*S.stake;scan.n++;if(s.out==='W')scan.w++;else if(s.out==='L')scan.l++;checkLimits()}}
 function settleAll(){
   for(const s of active){const p=pairs[s.k];if(!p){s.out='X';continue}const nw=nowOf(p);
     for(;;){const st=s.t0+s.g*s.E,en=st+s.E;if(nw<en)break;if(p.lt<en&&nw<en+5)break;
@@ -226,7 +231,7 @@ function settleAll(){
       const d=b-a,r=Math.abs(d)<1e-12?'D':((d>0)===(s.dir==='up')?'W':'L');s.steps.push({r,entry:a,exit:b});
       if(r==='W'){s.out='W';break}
       if(s.g>=s.maxG){s.out=r;break}
-      s.g++;beep(s.dir,2);toast(`GALE ${s.g}: ${s.name} ${s.dir==='up'?'UP ▲':'DOWN ▼'} again now`);
+      s.g++;beep(s.dir,2);toast(`GALE ${s.g}: ${s.name} ${s.dir==='up'?'UP ▲':'DOWN ▼'} again now${s.manual?'':' · stake $'+(S.stake*s.mult**s.g).toFixed(2)}`);
     }
     if(s.out){s.endT=nw;lastDone[s.k]=s;if(s.steps.length)finish(s);
       if(s.manual&&s.steps.length){const r=s.out;toast(r==='W'?`${s.name}: WIN +$${s.pnl.toFixed(2)}`:r==='L'?`${s.name}: LOSS -$${Math.abs(s.pnl).toFixed(2)}`:`${s.name}: draw`)}}
@@ -247,68 +252,112 @@ function connectFx(){
     if(m.error){if(m.msg_type!=='ping'&&m.msg_type!=='forget')console.warn(m.error.message);return}
     if(m.msg_type==='active_symbols'){
       const all=m.active_symbols.map(a=>({symbol:a.underlying_symbol||a.symbol,pip:a.pip_size||a.pip||0.0001,open:a.exchange_is_open&&!a.is_trading_suspended}));
-      const list=FX.map(c=>all.find(a=>a.symbol==='frx'+c)).filter(a=>a&&a.open);
-      fxClosed=list.length?'':'The real currency market is closed right now (weekend or holiday). Use the OTC tab.';
-      list.forEach((a,i)=>{const pv=Number(a.pip),dp=pv>=1?0:Math.min(6,Math.max(0,Math.round(-Math.log10(pv))));const p=mkPair('fx',a.symbol.slice(3),dp);p.dp=dp;
+      const fl=FX.map(c=>all.find(a=>a.symbol==='frx'+c)).filter(a=>a&&a.open);
+      fxClosed=fl.length?'':'The real currency market is closed right now (weekend or holiday). Use the OTC or Volatility tab.';
+      const vl=VOL.map(([c,n])=>{const a=all.find(a=>a.symbol===c);return a&&a.open?Object.assign({name:n},a):null}).filter(Boolean);
+      fl.concat(vl).forEach((a,i)=>{const pv=Number(a.pip),dp=pv>=1?0:Math.min(6,Math.max(0,Math.round(-Math.log10(pv))));const fx=a.symbol.startsWith('frx'),p=fx?mkPair('fx',a.symbol.slice(3),dp):mkPair('vol',a.symbol,dp,a.name);p.dp=dp;p.dsym=a.symbol;DS[a.symbol]=p.k;
         setTimeout(()=>{if(ws.readyState!==1)return;ws.send(JSON.stringify({ticks_history:a.symbol,style:'candles',granularity:60,count:2000,end:'latest'}));ws.send(JSON.stringify({ticks_history:a.symbol,style:'ticks',count:2500,end:'latest',subscribe:1}))},i*150)});
     }
-    if(m.msg_type==='candles'){const p=pairs['fx:'+String(m.echo_req.ticks_history).slice(3)];if(!p)return;
+    if(m.msg_type==='candles'){const p=pairs[DS[m.echo_req.ticks_history]];if(!p)return;
       const hist=m.candles.map(x=>({t:+x.epoch,o:+x.open,h:+x.high,l:+x.low,c:+x.close})),mp=new Map(hist.map(x=>[x.t,x]));
       const cur=p.lt?Math.floor(p.lt/60)*60:Infinity;for(const x of p.m1)if(!mp.has(x.t)||x.t>=cur)mp.set(x.t,x);
       p.m1=[...mp.values()].sort((a,b)=>a.t-b.t).slice(-2100);if(p.first==null&&hist.length)p.first=hist[0].o;if(p.lt)analyze(p)}
-    if(m.msg_type==='history'){const p=pairs['fx:'+String(m.echo_req.ticks_history).slice(3)];if(!p)return;const H=m.history;
+    if(m.msg_type==='history'){const p=pairs[DS[m.echo_req.ticks_history]];if(!p)return;const H=m.history;
       for(let i=0;i<H.times.length;i++)addTick(p,+H.times[i],+H.prices[i],false);if(p.lt){offFx=p.lt-nowL();p.lastB=Math.floor(p.lt/CFG[S.exp].b)*CFG[S.exp].b;analyze(p)}}
-    if(m.msg_type==='tick'){const t=m.tick,p=pairs['fx:'+String(t.symbol||t.underlying_symbol||'').slice(3)];if(!p)return;offFx=+t.epoch-nowL();addTick(p,+t.epoch,+t.quote)}
+    if(m.msg_type==='tick'){const t=m.tick,p=pairs[DS[t.symbol||t.underlying_symbol]];if(!p)return;offFx=+t.epoch-nowL();addTick(p,+t.epoch,+t.quote)}
   };
 }
 
-/* ---------- backtest on Deriv 1m history (same score, same rules as live) ---------- */
+/* ---------- backtest: replays the live score, one-trade-per-pair and gale rules on Deriv history ---------- */
 let BT=null,btRun=false,reqN=1;const REQ={};
-function req(o){return new Promise((res,rej)=>{if(!ws||ws.readyState!==1)return rej(new Error('Not connected to the Currencies feed'));const id=reqN++;REQ[id]={res,rej};ws.send(JSON.stringify(Object.assign({},o,{req_id:id})));setTimeout(()=>{if(REQ[id]){delete REQ[id];rej(new Error('The price server did not answer'))}},25000)})}
-async function runBT(){
-  if(btRun)return;const E=S.exp,cf=CFG[E];
-  if(cf.b<60){toast('Backtest works for 3m expiry and longer');return}
-  const list=Object.values(pairs).filter(p=>p.mk==='fx');if(!list.length){toast(fxClosed||'The Currencies feed is not connected yet');return}
-  btRun=true;BT={E,min:S.minScore,pay:S.fxPay,done:0,total:list.length,rows:[],err:'',from:0,to:0};render();
-  const W=Math.max(MIN_C*cf.b/60,24*cf.tf[1]/60)+cf.tf[1]/60; /* 1m candles needed: 60 analysis candles and 22+ whole candles of the slowest timeframe */
-  for(const p of list){
-    try{
-      const m=await req({ticks_history:'frx'+p.code,style:'candles',granularity:60,count:5000,end:'latest'});
-      const h=m.candles.map(x=>({t:+x.epoch,o:+x.open,h:+x.high,l:+x.low,c:+x.close})),idx=new Map(h.map((x,i)=>[x.t,i]));
-      const row={name:p.name,w:0,l:0,d:0,s:[]},fp={bt:true,mk:'fx',dp:p.dp,s5:[],m1:[],lt:0};let busy=0;
-      if(h.length>W){BT.from=BT.from?Math.min(BT.from,h[W].t):h[W].t;BT.to=Math.max(BT.to,h.at(-1).t)}
-      for(let i=W;i<h.length;i++){
-        const T=h[i].t+60;if(T%cf.b||T<busy)continue;            /* only when an analysis candle closes, one trade at a time */
-        fp.m1=h.slice(i-W+1,i+1);fp.lt=T;analyze(fp,E);const a=fp.an;
-        if(a&&!a.wait)(BT.sc=BT.sc||[0,0,0,0,0,0])[a.score]++;
-        if(!a||a.wait||!a.dir||a.score<S.minScore)continue;
-        const j=idx.get(T+E-60);if(j==null)continue;               /* no price at expiry (market gap): skip */
-        const d=h[j].c-h[i].c,r=Math.abs(d)<1e-12?'D':((d>0)===(a.dir==='up')?'W':'L');
-        row[r==='W'?'w':r==='L'?'l':'d']++;row.s.push(r);busy=T+E;
-      }
-      BT.rows.push(row);
-    }catch(e){BT.err=e.message}
-    BT.done++;render();await new Promise(r=>setTimeout(r,20));
+function req(o){return new Promise((res,rej)=>{if(!ws||ws.readyState!==1)return rej(new Error('Not connected to the Deriv feed'));const id=reqN++;REQ[id]={res,rej};ws.send(JSON.stringify(Object.assign({},o,{req_id:id})));setTimeout(()=>{if(REQ[id]){delete REQ[id];rej(new Error('The price server did not answer'))}},25000)})}
+const btYield=()=>new Promise(r=>setTimeout(r,0));
+/* one signal with gale: each step starts where the last one ended, same direction (same as live) */
+function sim(t0,entry,dir,E,maxG,pf){const st=[];let a=entry;for(let g=0;g<=maxG;g++){const b=pf(t0+(g+1)*E);if(b==null)return null;const d=b-a,r=Math.abs(d)<1e-12?'D':((d>0)===(dir==='up')?'W':'L');st.push(r);if(r==='W')break;a=b}return st}
+const span=(a,b)=>{if(!(a>0&&b>0))return;BT.from=BT.from?Math.min(BT.from,a):a;BT.to=Math.max(BT.to,b)};
+async function btFx(p,E,cf,out){
+  const m=await req({ticks_history:p.dsym,style:'candles',granularity:60,count:5000,end:'latest'});
+  const h=m.candles.map(x=>({t:+x.epoch,o:+x.open,h:+x.high,l:+x.low,c:+x.close})),idx=new Map(h.map((x,i)=>[x.t,i]));
+  const W=Math.max(MIN_C*cf.b/60,24*cf.tf[1]/60)+cf.tf[1]/60,fp={bt:true,mk:'fx',dp:p.dp,s5:[],m1:[],lt:0},pf=T=>{const j=idx.get(T-60);return j==null?null:h[j].c};let busy=0;
+  if(h.length>W)span(h[W].t,h.at(-1).t+60);
+  for(let i=W;i<h.length;i++){
+    const T=h[i].t+60;if(T%cf.b||T<busy)continue;
+    fp.m1=h.slice(i-W+1,i+1);fp.lt=T;analyze(fp,E);const a=fp.an;if(!a||a.wait)continue;BT.sc[a.score]++;
+    if(!a.dir||a.score<BT.min)continue;
+    const st=sim(T,h[i].c,a.dir,E,BT.gales,pf);if(!st)continue;out.push({n:p.name,t:T,s:st});busy=T+st.length*E;
+    if(i%400===0)await btYield();
   }
+}
+async function btVol(p,E,cf,out){
+  let ticks=[],end='latest';
+  for(let k=0;k<BT.pages;k++){
+    BT.note=`${p.name}: loading history ${k+1}/${BT.pages}`;render();
+    const m=await req({ticks_history:p.dsym,style:'ticks',count:5000,end}),H=m.history;if(!H||!H.times||!H.times.length)break;
+    const part=H.times.map((t,i)=>({t:+t,p:+H.prices[i]}));ticks=part.concat(ticks);end=part[0].t-1;if(part.length<5000)break;
+  }
+  if(ticks.length<100)return;span(ticks[0].t,ticks.at(-1).t);BT.note=`${p.name}: testing ${ticks.length} ticks`;render();
+  const TT=ticks.map(x=>x.t),last=TT.at(-1);
+  const pf=time=>{if(time>last)return null;let lo=0,hi=TT.length-1;while(lo<hi){const mid=(lo+hi+1)>>1;if(TT[mid]<=time)lo=mid;else hi=mid-1}return TT[lo]<=time?ticks[lo].p:null};
+  const fp={bt:true,mk:'vol',dp:p.dp,ticks:[],s5:[],m1:[],lt:0,c5:400,c1:Math.ceil(Math.max(MIN_C*cf.b/60,25*cf.tf[1]/60))+5};
+  let lastB=null,busy=0;
+  for(let i=0;i<ticks.length;i++){
+    const k=ticks[i];addTick(fp,k.t,k.p,false);const bt=Math.floor(k.t/cf.b)*cf.b;
+    if(lastB!==null&&bt!==lastB&&k.t>=busy){
+      analyze(fp,E);const a=fp.an;
+      if(a&&!a.wait){BT.sc[a.score]++;if(a.dir&&a.score>=BT.min){const st=sim(k.t,k.p,a.dir,E,BT.gales,pf);if(st){out.push({n:p.name,t:k.t,s:st});busy=k.t+st.length*E}}}
+    }
+    lastB=bt;if(i%3000===0)await btYield();
+  }
+}
+async function runBT(){
+  if(btRun)return;const mk=S.mk==='vol'?'vol':'fx',E=S.exp,cf=CFG[E];
+  if(mk==='fx'&&cf.b<60){toast('Currencies backtest works for 3m expiry and longer');return}
+  const list=Object.values(pairs).filter(p=>p.mk===mk&&p.dsym);
+  if(!list.length){toast(mk==='fx'?(fxClosed||'The Currencies feed is not connected yet'):'The Volatility feed is not connected yet');return}
+  const pay=mk==='vol'?S.volPay:S.fxPay;
+  btRun=true;BT={mk,E,min:S.minScore,gales:S.gales,pay,mult:galeMult(pay),stake:S.stake,tp:S.tp,sl:S.sl,pages:S.btPages,done:0,total:list.length,tr:[],sc:[0,0,0,0,0,0],err:'',from:0,to:0,note:''};render();
+  for(const p of list){try{await(mk==='fx'?btFx:btVol)(p,E,cf,BT.tr)}catch(e){BT.err=e.message}BT.done++;BT.note='';render();await btYield()}
   btRun=false;render();
 }
-function btHTML(){
-  const E=S.exp,ok=CFG[E].b>=60;
-  let h=`<div class="lbl">BACKTEST ON DERIV HISTORY</div><div class="card"><p class="mut" style="font-size:13px;margin:0">Replays the same 5-point score on about 3.5 days of real 1-minute prices for every Currencies pair. Signal at ${S.minScore}/5, ${fmtTf(E)} expiry, one trade per pair at a time, no gale.</p>`;
-  if(!ok)return h+`<p class="mut" style="font-size:13px;margin:8px 0 0">Pick a <b>3m, 4m, 5m or 15m</b> expiry on the Scanner tab to backtest. Shorter expiries use second-level candles that Deriv only keeps for a short time.</p></div>`;
-  h+=`<button class="btn" id="btGo" ${btRun?'disabled style="opacity:.6"':''}>${btRun?`Testing… ${BT.done}/${BT.total} pairs`:`Run backtest · ${fmtTf(E)} expiry`}</button>`;
-  if(BT&&!btRun&&BT.rows.length){
-    const w=BT.rows.reduce((a,r)=>a+r.w,0),l=BT.rows.reduce((a,r)=>a+r.l,0),d=BT.rows.reduce((a,r)=>a+r.d,0),n=w+l,wr=n?w/n*100:0,be=100/(1+BT.pay/100),pl=w*BT.pay/100-l;
-    let st=0,worst=0;for(const r of BT.rows)for(const x of r.s){if(x==='L'){st++;worst=Math.max(worst,st)}else if(x==='W')st=0}
-    const v=n<100?['Too few trades to judge','mut',`Only ${n} trades. Anything under about 100 can look good or bad by luck.`]:wr>be+3?['Possible edge','grn-t',`Win rate is above the ${be.toFixed(1)}% break-even by more than 3 points. Confirm it live on a demo account before using real money.`]:wr>be?['Thin edge','up-t','Just above break-even. Small changes in entry price or payout can wipe this out.']:['No edge','dn-t',`Win rate is below the ${be.toFixed(1)}% break-even at ${BT.pay}% payout. Trading this would lose money over time.`];
-    const fd=t=>new Date(t*1000).toLocaleString([],{weekday:'short',hour:'2-digit',minute:'2-digit'});
-    h+=`<div style="margin-top:14px"><div class="${v[1]}" style="font-size:20px;font-weight:800">${v[0]}</div><p class="mut" style="font-size:13px;margin:4px 0 10px">${v[2]}</p>
-    <div class="stats"><div><b class="grn-t">${w}</b><small class="mut">Wins</small></div><div><b class="dn-t">${l}</b><small class="mut">Losses</small></div><div><b>${wr.toFixed(1)}%</b><small class="mut">Win rate</small></div><div><b class="${pl>=0?'grn-t':'dn-t'}">${pl>=0?'+':''}${pl.toFixed(1)}</b><small class="mut">P/L $1</small></div></div>
-    <p class="mut" style="font-size:12px;margin:10px 0 0">${fmtTf(BT.E)} expiry · ${BT.min}/5 · payout ${BT.pay}% (change it in Profile) · ${d} draws · worst losing streak ${worst}${BT.sc?` · scores seen: ${[5,4,3].map(k=>k+'/5 ×'+BT.sc[k]).join(', ')}`:''} · ${BT.from?fd(BT.from)+' → '+fd(BT.to):''}</p>
-    <div class="lbl">BY PAIR</div>${BT.rows.filter(r=>r.w+r.l).sort((a,b)=>(b.w+b.l)-(a.w+a.l)).map(r=>{const m=r.w+r.l,x=r.w/m*100;return`<div class="set" style="padding:8px 0"><span>${esc(r.name)}</span><span class="mut" style="font-size:13px">${r.w}W ${r.l}L · <b class="${x>be?'grn-t':'dn-t'}">${x.toFixed(0)}%</b></span></div>`}).join('')||'<p class="mut" style="font-size:13px">No signals in this period.</p>'}
-    <p class="mut" style="font-size:12px;margin:10px 0 0">Entry is the close of the signal candle; a real entry a few seconds later can be slightly different. Past results do not guarantee future results.</p></div>`;
+function btStats(B){
+  const tr=B.tr.slice().sort((a,b)=>a.t-b.t),pay=B.pay/100,o={n:tr.length,bw:0,bl:0,bd:0,gw:0,gl:0,by:[0,0,0,0],pnl:0,dd:0,worst:0,tpHit:0,slHit:0,pairs:{}};
+  let peak=0,streak=0,cum=0;
+  for(const x of tr){
+    const b=x.s[0],out=x.s.at(-1);let stake=B.stake,p=0;for(const r of x.s){if(r==='W')p+=stake*pay;else if(r==='L'){p-=stake;stake*=B.mult}}
+    if(b==='W')o.bw++;else if(b==='L')o.bl++;else o.bd++;
+    if(out==='W'){o.gw++;o.by[x.s.length-1]++}else if(out==='L')o.gl++;
+    o.pnl+=p;peak=Math.max(peak,o.pnl);o.dd=Math.min(o.dd,o.pnl-peak);
+    if(b==='L'){streak++;o.worst=Math.max(o.worst,streak)}else if(b==='W')streak=0;
+    cum+=p;if(B.tp>0&&cum>=B.tp){o.tpHit++;cum=0}else if(B.sl>0&&cum<=-B.sl){o.slHit++;cum=0}
+    const q=o.pairs[x.n]||(o.pairs[x.n]={w:0,l:0,p:0});if(b==='W')q.w++;else if(b==='L')q.l++;q.p+=p;
   }
-  if(BT&&BT.err&&!btRun)h+=`<p class="dn-t" style="font-size:13px;margin:8px 0 0">Some pairs could not be tested: ${esc(BT.err)}</p>`;
+  o.bwr=o.bw+o.bl?o.bw/(o.bw+o.bl)*100:0;o.gwr=o.gw+o.gl?o.gw/(o.gw+o.gl)*100:0;o.be=100/(1+pay);o.basePL=(o.bw*pay-o.bl)*B.stake;
+  o.fullCost=B.stake*[...Array(B.gales+1)].reduce((a,_,k)=>a+B.mult**k,0);return o;
+}
+function btHTML(){
+  const mk=S.mk,E=S.exp,$$=v=>(v>=0?'+$':'-$')+Math.abs(v).toFixed(2);
+  if(mk==='otc')return`<div class="lbl">BACKTEST</div><div class="card mut" style="font-size:13px">Backtests use Deriv history, so they run on the <b style="color:var(--ink)">Currencies</b> and <b style="color:var(--ink)">Volatility</b> tabs (switch on the Scanner screen). Binodex does not share OTC history.</div>`;
+  const ok=mk==='vol'||CFG[E].b>=60;
+  let h=`<div class="lbl">BACKTEST ON DERIV HISTORY · ${mk==='vol'?'VOLATILITY':'CURRENCIES'}</div><div class="card"><p class="mut" style="font-size:13px;margin:0">Replays the live rules on ${mk==='vol'?`up to ${(S.btPages*5000).toLocaleString()} real ticks of every Volatility index`:'about 3.5 days of real 1-minute prices for every Currencies pair'}: signal at ${S.minScore}/5, ${fmtTf(E)} expiry, gale ${S.gales?'up to '+S.gales:'off'}, stake $${S.stake}, one trade per pair at a time.</p>`;
+  if(!ok)return h+`<p class="mut" style="font-size:13px;margin:8px 0 0">For Currencies, pick a <b>3m, 4m, 5m or 15m</b> expiry. Shorter expiries can be tested on the Volatility tab, where Deriv keeps tick history.</p></div>`;
+  h+=`<button class="btn" id="btGo" ${btRun?'disabled style="opacity:.6"':''}>${btRun?`Testing… ${BT.done}/${BT.total}`:`Run backtest · ${fmtTf(E)}${S.gales?' · gale '+S.gales:''}`}</button>`;
+  if(btRun&&BT.note)h+=`<p class="mut" style="font-size:12px;margin:8px 0 0">${esc(BT.note)}</p>`;
+  if(BT&&!btRun&&BT.done){
+    const o=btStats(BT),G=BT.gales;
+    const v=o.n<100?['Too few trades to judge','mut',`Only ${o.n} trades. Anything under about 100 can look good or bad by luck.`]:o.bwr>o.be+3?['Possible edge','grn-t',`Without gale the win rate beats the ${o.be.toFixed(1)}% break-even by more than 3 points. Confirm it on a demo account before using real money.`]:o.bwr>o.be?['Thin edge','up-t','Just above break-even without gale. Small changes in entry price or payout can wipe this out.']:['No edge','dn-t',`Without gale the win rate is below the ${o.be.toFixed(1)}% break-even at ${BT.pay}% payout, so the signals lose money over time.`+(G&&o.pnl>0?` The gale result is positive only because the expensive full losses were rare in this sample: each one costs $${o.fullCost.toFixed(2)}.`:G?' Gale does not fix this.':'')];
+    const fd=t=>new Date(t*1000).toLocaleString([],{weekday:'short',hour:'2-digit',minute:'2-digit'});
+    const row4=(a)=>`<div class="stats">${a.map(([v,l,c])=>`<div><b class="${c||''}">${v}</b><small class="mut">${l}</small></div>`).join('')}</div>`;
+    h+=`<div style="margin-top:14px"><div class="${v[1]}" style="font-size:20px;font-weight:800">${v[0]}</div><p class="mut" style="font-size:13px;margin:4px 0 0">${v[2]}</p>
+    <div class="lbl">WITHOUT GALE (THE TRUE EDGE TEST)</div>${row4([[o.bw,'Wins','grn-t'],[o.bl,'Losses','dn-t'],[o.bwr.toFixed(1)+'%','Win rate'],[$$(o.basePL),'P/L',o.basePL>=0?'grn-t':'dn-t']])}
+    <p class="mut" style="font-size:12px;margin:8px 0 0">Break-even ${o.be.toFixed(1)}% at ${BT.pay}% payout · ${o.bd} draws · worst losing streak ${o.worst}</p>
+    ${G?`<div class="lbl">WITH GALE UP TO ${G} (${BT.mult}× STAKE)</div>${row4([[o.gw,'Wins','grn-t'],[o.gl,'Full losses','dn-t'],[o.gwr.toFixed(1)+'%','Win rate'],[$$(o.pnl),'P/L',o.pnl>=0?'grn-t':'dn-t']])}
+    <p class="mut" style="font-size:12px;margin:8px 0 0">Won on: first entry ${o.by[0]}${[1,2,3].filter(k=>k<=G).map(k=>` · gale ${k} ${o.by[k]}`).join('')}. Each full loss costs <b style="color:var(--ink)">$${o.fullCost.toFixed(2)}</b>. Biggest drop from a peak: <b class="dn-t">$${Math.abs(o.dd).toFixed(2)}</b>.</p>`:''}
+    ${BT.tp||BT.sl?`<p class="mut" style="font-size:12px;margin:8px 0 0">With take profit ${BT.tp?'$'+BT.tp:'off'} and stop loss ${BT.sl?'$'+BT.sl:'off'}: <b class="grn-t">${o.tpHit}</b> sessions reached take profit, <b class="dn-t">${o.slHit}</b> hit stop loss.</p>`:''}
+    <p class="mut" style="font-size:12px;margin:8px 0 0">${o.n} trades · stake $${BT.stake} · scores seen: ${[5,4,3].map(k=>k+'/5 ×'+BT.sc[k]).join(', ')}${BT.from?' · '+fd(BT.from)+' → '+fd(BT.to):''}</p>
+    <div class="lbl">BY ${BT.mk==='vol'?'INDEX':'PAIR'} (FIRST ENTRY · P/L${G?' WITH GALE':''})</div>${Object.entries(o.pairs).sort((a,b)=>(b[1].w+b[1].l)-(a[1].w+a[1].l)).map(([n,q])=>{const m=q.w+q.l,x=m?q.w/m*100:0;return`<div class="set" style="padding:8px 0"><span>${esc(n)}</span><span class="mut" style="font-size:13px">${q.w}W ${q.l}L · <b class="${x>o.be?'grn-t':'dn-t'}">${x.toFixed(0)}%</b> · <b class="${q.p>=0?'grn-t':'dn-t'}">${$$(q.p)}</b></span></div>`}).join('')||'<p class="mut" style="font-size:13px">No signals in this period.</p>'}
+    <p class="mut" style="font-size:12px;margin:10px 0 0">${BT.mk==='vol'?'Entry is the first tick after the signal candle closes and exit is the last tick at expiry, as in the live scanner.':'Entry is the close of the signal candle; a real entry a few seconds later can be slightly different.'} Past results do not guarantee future results.</p></div>`;
+  }
+  if(BT&&BT.err&&!btRun)h+=`<p class="dn-t" style="font-size:13px;margin:8px 0 0">Some ${BT.mk==='vol'?'indices':'pairs'} could not be tested: ${esc(BT.err)}</p>`;
   return h+'</div>';
 }
 
@@ -368,10 +417,12 @@ function spark(p){const c=p.m1.slice(-40).map(x=>x.c);if(c.length<2)return'<span
 function sigStatus(s){const p=pairs[s.k],st=s.t0+s.g*s.E,left=st+s.E-nowOf(p),age=nowOf(p)-st;return`<span class="status ${age<4?'st-sig':'st-late'} ${s.g?'gale':''}">${s.manual?'MY TRADE':s.g?'GALE '+s.g:'SIGNAL'} · ${mmss(left)}</span>`}
 function feedLine(){
   if(S.mk==='fx')return`<div class="feed"><span class="dot ${fxOn?'on':''}"></span>Currencies · ${esc(fxState)}${fxOn?' · real-market prices':''}</div>`;
+  if(S.mk==='vol')return`<div class="feed"><span class="dot ${fxOn?'on':''}"></span>Deriv Volatility indices · ${esc(fxState)}${fxOn?' · open 24/7':''}</div>`;
   const n=Object.values(pairs).filter(p=>p.mk==='otc'&&p.lt&&nowL()-p.lt+offOtc<120).length;
   return otcLive()?`<div class="feed"><span class="dot on"></span>Binodex OTC feed · ${n} pair${n===1?'':'s'} live</div>`:`<div class="feed"><span class="dot ${bridgeAt?'warn':''}"></span>${bridgeAt?'OTC feed paused (Binodex tab closed?)':'OTC feed not connected'}${cwsState?' · custom feed: '+esc(cwsState):''}</div>`;
 }
-const segHTML=()=>`<div class="seg"><button data-mk="fx" class="${S.mk==='fx'?'on':''}">Currencies</button><button data-mk="otc" class="${S.mk==='otc'?'on':''}">OTC</button></div>`;
+const segHTML=()=>`<div class="seg"><button data-mk="fx" class="${S.mk==='fx'?'on':''}">Currencies</button><button data-mk="otc" class="${S.mk==='otc'?'on':''}">OTC</button><button data-mk="vol" class="${S.mk==='vol'?'on':''}">Volatility</button></div>`;
+function scanBar(){const pl=scan.pnl;return`<div class="card row" style="padding:10px 12px;margin-top:8px"><div style="flex:1"><b class="${scan.on?'grn-t':'mut'}">${scan.on?'● Scanning':'■ Stopped'}</b><div class="mut" style="font-size:12px">${scan.n?`${scan.w}W ${scan.l}L · P/L <b class="${pl>=0?'grn-t':'dn-t'}">${pl>=0?'+':'-'}$${Math.abs(pl).toFixed(2)}</b> · `:''}stake $${S.stake} · TP ${S.tp?'$'+S.tp:'off'} · SL ${S.sl?'$'+S.sl:'off'}</div>${scan.msg?`<div class="caut" style="font-size:12px">${esc(scan.msg)}</div>`:''}</div><button class="status toggle" id="scanBtn" style="font-size:14px;padding:10px 16px;${scan.on?'background:#3a1218;color:#ff8a98':'background:var(--gold);color:#1a1400'}">${scan.on?'■ Stop':'▶ Start'}</button></div>`}
 const expHTML=()=>`<div class="exp">${EXP.map(e=>`<button data-e="${e}" class="${S.exp===e?'on':''}">${fmtTf(e)}</button>`).join('')}</div>`;
 function setupHTML(){return`<div class="card"><b>Connect the Binodex OTC feed</b><p class="mut" style="font-size:13px;margin:6px 0 4px">OTC prices are made by Binodex itself and are not public, so this scanner reads them from your open Binodex web terminal through a small browser userscript.</p>
 <p class="mut" style="font-size:13px;margin:6px 0 4px">The Binodex phone app and Telegram mini-app cannot be connected. Use the Binodex website in your phone's browser instead:</p>
@@ -389,7 +440,7 @@ function render(){
 function mkList(){return Object.values(pairs).filter(p=>p.mk===S.mk)}
 function scanHTML(){
   const up=updatedAt?new Date(updatedAt).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'--:--';
-  let h=`<h1>Scanner</h1><div class="sub"><span>Best pairs right now</span><small>Updated ${up}</small></div>${segHTML()}${expHTML()}${feedLine()}`;
+  let h=`<h1>Scanner</h1><div class="sub"><span>Best pairs right now</span><small>Updated ${up}</small></div>${segHTML()}${expHTML()}${feedLine()}${scanBar()}`;
   if(Date.now()<skelUntil)return h+'<div class="skel"></div>'.repeat(6);
   if(S.mk==='fx'&&fxClosed)return h+`<div class="card empty">${esc(fxClosed)}</div>`;
   const ps=mkList().filter(p=>p.lt);
@@ -408,7 +459,7 @@ function sigCard(p,rank){
 }
 function pairsHTML(){
   if(S.mk==='fx'&&fxClosed)return`<div class="card empty">${esc(fxClosed)}</div>`;
-  const ql=q.toLowerCase().replace('/',''),ps=mkList().filter(p=>p.code.toLowerCase().includes(ql)).sort((a,b)=>(b.lt?1:0)-(a.lt?1:0));
+  const ql=q.toLowerCase().replace('/',''),ps=mkList().filter(p=>(p.code+' '+p.name.replace('/','')).toLowerCase().includes(ql)).sort((a,b)=>(b.lt?1:0)-(a.lt?1:0));
   const row=p=>`<div class="card" data-d="${esc(p.k)}" style="padding:12px"><div class="row"><button data-f="${esc(p.k)}" aria-label="Favourite" class="star ${S.fav.includes(p.k)?'on':''}">${S.fav.includes(p.k)?'★':'☆'}</button><div style="flex:1"><div class="pair">${esc(p.name)}</div><div style="font-size:12px" class="mut">${tag(p)} ${payOf(p)}%</div></div>${spark(p)}<div style="text-align:right;min-width:76px"><div class="price ${p.px!=null&&p.first!=null&&p.px<p.first?'dn-t':''}">${p.px!=null?p.px.toFixed(p.dp):'–'}</div><div style="font-size:12px">${p.lt?chg(p):'<span class="mut">no feed</span>'}</div></div></div></div>`;
   const fav=ps.filter(p=>S.fav.includes(p.k)),rest=ps.filter(p=>!S.fav.includes(p.k));
   return(fav.length?`<div class="lbl">FAVORITES</div>${fav.map(row).join('')}`:'')+`<div class="lbl">ALL PAIRS</div>${rest.map(row).join('')||'<div class="empty">No pairs yet.</div>'}`;
@@ -424,7 +475,7 @@ function sessionHTML(){
   const mw=M.filter(s=>s.out==='W').length,ml=M.filter(s=>s.out==='L').length,mp=M.reduce((a,s)=>a+s.pnl,0);
   const verdict=bw+bl<50?['Collecting data','mut',`Wait for at least 50 finished signals (${bw+bl} so far) before judging.`]:bwr>be?['Base edge looks real','grn-t','The win rate without gale is above break-even. Gale is optional on top.']:['No base edge','dn-t','Without gale, the win rate is below break-even. Gale only changes when you lose, not whether you lose.'];
   const hist=x=>{const lab=x.out==='W'?(x.steps.length>1?`WIN G${x.steps.length-1}`:'WIN'):x.out==='L'?'LOSS':x.out==='D'?'DRAW':'STOPPED';const col=x.out==='W'?(x.steps.length>1?'#ff7a1a':'var(--grn)'):x.out==='L'?'var(--dn)':'var(--mut)';
-    return`<div class="card row">${arrow(x.dir)}<div style="flex:1"><div class="pair">${esc(x.name)} ${x.mk==='otc'?'<span class="otc">OTC</span>':''}</div><div class="mut" style="font-size:12px">${new Date((x.t0-(x.mk==='fx'?offFx:offOtc))*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'})} · ${fmtTf(x.E)} · ${x.score}/5 · ${x.steps.map(y=>y.r).join(' → ')} · ${x.pnl>=0?'+':''}${x.manual?'$':''}${x.pnl.toFixed(2)}</div></div><span class="status" style="background:#241e10;color:${col}">${lab}</span></div>`};
+    return`<div class="card row">${arrow(x.dir)}<div style="flex:1"><div class="pair">${esc(x.name)} ${x.mk==='otc'?'<span class="otc">OTC</span>':''}</div><div class="mut" style="font-size:12px">${new Date((x.t0-(x.mk==='otc'?offOtc:offFx))*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'})} · ${fmtTf(x.E)} · ${x.score}/5 · ${x.steps.map(y=>y.r).join(' → ')} · ${x.pnl>=0?'+':''}${x.manual?'$':''}${x.pnl.toFixed(2)}</div></div><span class="status" style="background:#241e10;color:${col}">${lab}</span></div>`};
   return`<h1>Session</h1><div class="sub"><span>Every signal is checked automatically, with and without gale</span></div>${btHTML()}
   <div class="card"><div class="${verdict[1]}" style="font-size:20px;font-weight:800">${verdict[0]}</div><p class="mut" style="font-size:13px;margin:4px 0 0">${verdict[2]}</p></div>
   <div class="lbl">WITHOUT GALE (THE TRUE EDGE TEST)</div>
@@ -441,14 +492,19 @@ function sessionHTML(){
 }
 function profileHTML(){
   const sl=(id,label,sub,min,max,step,val)=>`<div class="set"><span>${label}${sub?`<br><small class="mut">${sub}</small>`:''}</span><span style="display:flex;align-items:center;gap:8px;width:170px"><input type="range" min="${min}" max="${max}" step="${step}" value="${val}" data-k="${id}"><b id="v_${id}">${val}</b></span></div>`;
+  const nm=(id,label,sub,min,step)=>`<div class="set"><span>${label}${sub?`<br><small class="mut">${sub}</small>`:''}</span><input type="number" class="txt" style="width:110px;margin:0" min="${min}" step="${step}" inputmode="decimal" value="${S[id]}" data-k="${id}"></div>`;
   const tg=(id,label,sub)=>`<div class="set"><span>${label}${sub?`<br><small class="mut">${sub}</small>`:''}</span><button class="status toggle ${S[id]?'st-sig':'st-w'}" data-tg="${id}">${S[id]?'ON':'OFF'}</button></div>`;
   return`<div id="setv"><h1>Profile</h1><div class="sub"><span>Settings are saved on this device</span></div>
   <div class="lbl">SIGNALS</div><div class="card">
   <div class="set"><span>Fire a signal at<br><small class="mut">How many of the 5 checks must agree</small></span><div class="chips">${[4,5].map(x=>`<button data-ms="${x}" class="${S.minScore===x?'on':''}">${x}/5</button>`).join('')}</div></div>
-  ${tg('auto','Auto signals','Alert and track every signal that reaches the score above')}${tg('sound','Sound and vibration','')}</div>
+  ${tg('sound','Sound and vibration','')}</div>
+  <div class="lbl">STAKE AND SCAN LIMITS</div><div class="card">
+  ${nm('stake','Stake $','Base stake per signal (gale steps multiply it)',0.35,0.01)}${nm('tp','Take profit $','Stop the scan when the session is this much up. 0 = off',0,1)}${nm('sl','Stop loss $','Stop the scan when the session is this much down. 0 = off',0,1)}
+  <p class="mut" style="font-size:12px;margin:8px 0 0">The session counts from when you press Start. Trades already running still finish after the scan stops.</p></div>
   <div class="lbl">GALE (MARTINGALE)</div><div class="card"><div class="set"><span>Gale levels<br><small class="mut">Extra entries after a loss</small></span><div class="chips">${[0,1,2,3].map(g=>`<button data-g="${g}" class="${S.gales===g?'on':''}">${g?g:'Off'}</button>`).join('')}</div></div>
   <div class="set"><span>Stake multiplier<br><small class="mut">Auto recovers the losses plus one win at the pair's payout</small></span><div class="chips">${[0,2,2.2,2.5].map(x=>`<button data-mu="${x}" class="${S.mult===x?'on':''}">${x?x+'×':'Auto'}</button>`).join('')}</div></div>
-  ${sl('fxPay','Currencies payout %','OTC payouts are set per pair (tap the payout in a pair)',60,95,1,S.fxPay)}</div>
+  ${sl('fxPay','Currencies payout %','OTC payouts are set per pair (tap the payout in a pair)',60,95,1,S.fxPay)}${sl('volPay','Volatility payout %','Set this to the payout Deriv shows you',50,99,1,S.volPay)}
+  <div class="set"><span>Volatility backtest history<br><small class="mut">Blocks of 5,000 ticks per index (more = longer test)</small></span><div class="chips">${[2,6,10,20].map(x=>`<button data-bp="${x}" class="${S.btPages===x?'on':''}">${x}</button>`).join('')}</div></div></div>
   <div class="lbl">OTC FEED</div><div class="card">
   <div class="set" style="display:block"><span>Binodex bridge<br><small class="mut" id="brs">${otcLive()?'Receiving prices now':'Not receiving prices'}</small></span></div>
   ${tg('strictOtc','OTC symbols only','When the feed tags OTC symbols, ignore real-market ones')}
@@ -474,7 +530,7 @@ function renderDet(){
   <div class="row" style="margin-top:14px"><span class="mut" style="font-size:14px">Strength</span>${bars(a.score,a.dir)}<b>${a.score}/5</b></div>
   <div class="pills">${a.C.map(x=>`<span class="${x.ok?'ok':'no'}">${x.ok?'✓':'✗'} ${esc(x.k)}</span>`).join('')}${a.caution?'<span class="no">⚠ Caution</span>':''}</div>
   <div class="lbl" style="margin-top:14px">WHY</div><div style="font-size:15px">${esc(a.why)}</div>
-  ${s?`<p class="mut" style="font-size:13px;margin:10px 0 0">${s.manual?'Tracked trade':'Signal'} at ${new Date((s.t0-(p.mk==='fx'?offFx:offOtc))*1000).toLocaleTimeString()} · entry ${s.entry.toFixed(p.dp)} · ${fmtTf(s.E)}${s.maxG?` · gale up to ${s.maxG}`:''}${s.steps.length?' · so far: '+s.steps.map(x=>x.r).join(' → '):''}</p>`:''}</div>
+  ${s?`<p class="mut" style="font-size:13px;margin:10px 0 0">${s.manual?'Tracked trade':'Signal'} at ${new Date((s.t0-(p.mk==='otc'?offOtc:offFx))*1000).toLocaleTimeString()} · entry ${s.entry.toFixed(p.dp)} · ${fmtTf(s.E)}${s.maxG?` · gale up to ${s.maxG}`:''}${s.steps.length?' · so far: '+s.steps.map(x=>x.r).join(' → '):''}</p>`:''}</div>
   <div class="card"><div class="lbl" style="margin-top:0">NEARBY TIMEFRAMES ${tfAll?'<span>All timeframes agree</span>':'<span style="color:var(--mut)">Timeframes mixed</span>'}</div><div class="tfs">${a.tfT.map(tfTile).join('')}</div></div>
   <div class="grid">
    <div class="tile"><small>RSI (14)</small><b class="${a.rs>50?'grn-t':'dn-t'}">${a.rs.toFixed(1)}</b><p>${a.rs>=75?'Overbought, pullback risk':a.rs<=25?'Oversold, bounce risk':a.rs>50?'Upward momentum':'Downward momentum'}</p></div>
@@ -499,7 +555,7 @@ function drawChart(){
   for(let i=0;i<=4;i++){const v=mn+(mx-mn)*i/4,yy=y(v);g.beginPath();g.moveTo(0,yy);g.lineTo(W-PR,yy);g.stroke();g.fillText(v.toFixed(p.dp),W-PR+4,yy+4)}
   const off=60-cs.length;
   cs.forEach((k,i)=>{const x=4+(i+off)*cw+cw/2,upc=k.c>=k.o;g.strokeStyle=g.fillStyle=upc?'#2fd47a':'#ff4d63';g.beginPath();g.moveTo(x,y(k.h));g.lineTo(x,y(k.l));g.stroke();const t=y(Math.max(k.o,k.c)),bb=y(Math.min(k.o,k.c));g.fillRect(x-cw*.35,t,cw*.7,Math.max(1,bb-t));
-    if((i+off)%15===0){g.fillStyle='rgba(255,255,255,.45)';g.fillText(new Date((k.t-(p.mk==='fx'?offFx:offOtc))*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}),x-14,H-5)}});
+    if((i+off)%15===0){g.fillStyle='rgba(255,255,255,.45)';g.fillText(new Date((k.t-(p.mk==='otc'?offOtc:offFx))*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}),x-14,H-5)}});
   const hline=(v,col,lab,txtCol)=>{const yy=y(v);g.strokeStyle=col;g.lineWidth=1.5;g.beginPath();g.moveTo(0,yy);g.lineTo(W-PR,yy);g.stroke();g.lineWidth=1;g.fillStyle=col;g.fillRect(W-PR,yy-9,PR,18);g.fillStyle=txtCol||'#fff';g.font='bold 11px Inter';g.fillText(lab,W-PR+4,yy+4);g.font='11px Inter'};
   if(a){for(const v of[a.res,a.sup])if(v!=null&&v<=mx&&v>=mn)hline(v,'#e0354e',v.toFixed(p.dp))}
   let cls='fig';
@@ -518,7 +574,7 @@ function openCf(){const p=pairs[detK];if(!p||!p.an||!p.an.dir)return;const d=p.a
   <div class="kv"><div><span>Pair</span><b>${esc(p.name)} ${tag(p)}</b></div><div><span>Direction</span><b class="${d==='up'?'up-t':'dn-t'}">${d==='up'?'Up':'Down'}</b></div><div><span>Time</span><b>${S.exp<60?S.exp+' sec':S.exp/60+' min'}</b></div><div><span>Payout</span><b>${pay}%</b></div></div>
   <div class="lbl">AMOUNT, $</div><input class="amt" id="cfAmt" type="number" inputmode="decimal" min="1" step="1" value="${S.amt}"><input type="range" id="cfR" min="1" max="1000" step="1" value="${Math.min(1000,S.amt)}" style="margin-top:14px">
   <div class="row" style="justify-content:space-between;margin-top:12px"><span class="mut">Possible return</span><b style="font-size:22px" id="cfRet"></b></div>
-  <p class="mut" style="font-size:12px;margin:10px 0 0">This scanner cannot open trades on your Binodex account. Place the same trade on Binodex now. The scanner tracks it on its own price feed so you can see the result and keep stats.</p>
+  <p class="mut" style="font-size:12px;margin:10px 0 0">This scanner cannot open trades on your ${p.mk==='otc'?'Binodex':'Deriv'} account. Place the same trade there now. The scanner tracks it on its own price feed so you can see the result and keep stats.</p>
   <button class="btn" id="cfOk">Track ${d==='up'?'UP':'DOWN'}</button><button class="btn ghost" id="cfNo">Cancel</button>`;
   const upd=()=>{const v=Math.max(1,+$('#cfAmt').value||1);$('#cfRet').textContent='+$'+(v*pay/100).toFixed(2)};
   $('#cfAmt').oninput=()=>{$('#cfR').value=$('#cfAmt').value;upd()};$('#cfR').oninput=()=>{$('#cfAmt').value=$('#cfR').value;upd()};upd();
@@ -526,7 +582,7 @@ function openCf(){const p=pairs[detK];if(!p||!p.an||!p.an.dir)return;const d=p.a
 function closeCf(){$('#cf').classList.remove('open')}
 function confirmCf(){const p=pairs[detK];if(!p||!p.an||!p.an.dir)return closeCf();const amt=Math.max(1,+$('#cfAmt').value||1);S.amt=amt;save();
   if(sigOf(p.k)){toast('A trade is already running on this pair');return closeCf()}
-  const s=newSig(p,p.an.dir,{manual:true,stake:amt,maxG:0});active.push(s);closeCf();toast('Trade tracked. Place it on Binodex now.');render()}
+  const s=newSig(p,p.an.dir,{manual:true,stake:amt,maxG:0});active.push(s);closeCf();toast('Trade tracked. Place it on '+(p.mk==='otc'?'Binodex':'Deriv')+' now.');render()}
 function summary(){const L=LOG.filter(s=>s.steps&&s.steps.length&&!s.manual);const bw=L.filter(s=>s.base==='W').length,bl=L.filter(s=>s.base==='L').length,gw=L.filter(s=>s.out==='W').length,gl=L.filter(s=>s.out==='L').length,gp=L.reduce((a,s)=>a+s.pnl,0);
   return`OTC scanner session · ${S.minScore}/5 score · gale up to ${S.gales}\nNo gale: ${bw}W ${bl}L = ${bw+bl?(bw/(bw+bl)*100).toFixed(1):0}%\nWith gale: ${gw}W ${gl} full losses · P/L per $1 ${gp.toFixed(2)}\nSignals: ${L.length}`}
 
@@ -548,11 +604,13 @@ document.addEventListener('click',e=>{
   if(T.closest('#payEd')){const p=pairs[detK];const v=prompt(`Payout % for ${p.name}${p.mk==='otc'?' OTC':''} on Binodex`,payOf(p));if(v!=null&&+v>0&&+v<=100){S.pay[p.k]=Math.round(+v);save();$('#det').innerHTML='';renderDet()}return}
   if(T.id==='feedSave'){S.feedUrl=$('#feedUrl').value.trim();save();connectCustom();toast(S.feedUrl?'Connecting custom feed…':'Custom feed off');return}
   if(T.closest('#btGo')){runBT();return}
+  if(T.closest('#scanBtn')){scan.on?stopScan():startScan();return}
+  const bp=T.closest('[data-bp]');if(bp){S.btPages=+bp.dataset.bp;save();$('#view').innerHTML='';render();return}
   if(T.id==='clr'){if(confirm('Clear all history?')){LOG=[];save();render()}return}
   if(T.id==='copyLog'){navigator.clipboard.writeText(summary()).then(()=>toast('Copied')).catch(()=>toast('Copy not allowed here'))}
 });
-document.addEventListener('input',e=>{const k=e.target.dataset.k;if(k){S[k]=+e.target.value;$('#v_'+k).textContent=e.target.value;save()}});
-$('#startBtn').onclick=()=>{try{actx=new(window.AudioContext||window.webkitAudioContext)()}catch(x){}$('#gate').remove();connectFx();connectCustom();render()};
+document.addEventListener('input',e=>{const k=e.target.dataset.k;if(k){const v=+e.target.value;if(!isFinite(v)||v<0)return;S[k]=v;const o=$('#v_'+k);if(o)o.textContent=e.target.value;save()}});
+$('#startBtn').onclick=()=>{try{actx=new(window.AudioContext||window.webkitAudioContext)()}catch(x){}$('#gate').remove();connectFx();connectCustom();startScan()};
 for(const c of OTC_SEED)mkPair('otc',c);
 {const host=parent!==window?parent:window.opener;if(host){try{host.postMessage({type:'otc-scanner-ready'},'*')}catch(x){}}}
 setInterval(()=>{settleAll();if(!$('#cf').classList.contains('open'))render();const b=$('#brs');if(b)b.textContent=otcLive()?'Receiving prices now':'Not receiving prices'},1000);
