@@ -122,7 +122,7 @@ const $=s=>document.querySelector(s);
 const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ICON={up:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',down:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 5v14M5 12l7 7 7-7"/></svg>',none:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 12h12"/></svg>'};
 
-let S={mk:'otc',exp:15,minScore:5,gales:0,mult:0,sound:true,fav:[],pay:{},fxPay:82,volPay:95,feedUrl:'',amt:10,strictOtc:true,stake:1,tp:0,sl:0,btPages:6};
+let S={reverse:false,mk:'otc',exp:15,minScore:5,gales:0,mult:0,sound:true,fav:[],pay:{},fxPay:82,volPay:95,feedUrl:'',amt:10,strictOtc:true,stake:1,tp:0,sl:0,btPages:6};
 try{Object.assign(S,JSON.parse(localStorage.getItem('otcs_set')||'{}'))}catch(e){}
 /* 5s exists only on the Volatility tab, as 5-tick contracts on the 1-second indices */
 const expList=()=>S.mk==='vol'?[5].concat(EXP):EXP;
@@ -216,6 +216,10 @@ function analyzeAll(){for(const k in pairs){const p=pairs[k];if(p.lt){p.lastB=Ma
 function beep(dir,times=1){if(!S.sound||!actx)return;try{for(let k=0;k<times;k++){const o=actx.createOscillator(),g=actx.createGain(),t0=actx.currentTime+k*.35;o.frequency.value=dir==='up'?880:520;o.connect(g);g.connect(actx.destination);g.gain.setValueAtTime(.25,t0);g.gain.exponentialRampToValueAtTime(.001,t0+.3);o.start(t0);o.stop(t0+.3)}}catch(e){}try{navigator.vibrate&&navigator.vibrate(times>1?[150,100,150]:200)}catch(e){}}
 function toast(t){const el=$('#toast');el.textContent=t;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),4500)}
 const sigOf=k=>active.find(s=>s.k===k);
+/* reverse trading: on Deriv markets (Currencies, Volatility) trade the opposite of what the indicators say */
+const flip=d=>d==='up'?'down':d==='down'?'up':d;
+const revOn=p=>!!S.reverse&&p&&p.mk!=='otc';
+const tradeDir=(p,d)=>revOn(p)?flip(d):d;
 function startScan(){scan={on:true,id:Date.now(),pnl:0,n:0,w:0,l:0,msg:''};render()}
 function stopScan(msg){scan.on=false;scan.msg=msg||'';if(AT.running){AT.running=false;alog('Auto-trading stopped'+(msg?': '+msg:' with the scan.'))}if(msg){beep('down',3);toast(msg)}render()}
 function checkLimits(){if(!scan.on||AT.running)return; /* when auto-trading, the limits use real Deriv P/L instead */if(S.tp>0&&scan.pnl>=S.tp)stopScan(`Take profit reached: +$${scan.pnl.toFixed(2)}. Scan stopped.`);else if(S.sl>0&&scan.pnl<=-S.sl)stopScan(`Stop loss reached: -$${Math.abs(scan.pnl).toFixed(2)}. Scan stopped.`)}
@@ -223,8 +227,8 @@ function newSig(p,dir,o){const pay=payOf(p);return Object.assign({id:p.lt+p.k+Ma
 function maybeSignal(p){
   const a=p.an;if(!scan.on||!a||!a.dir||a.score<S.minScore||p.mk!==S.mk||!tickOk(p)||sigOf(p.k))return;
   if(nowOf(p)-p.lt>10)return;
-  const s=newSig(p,a.dir,{t0:p.lt});active.push(s);beep(a.dir);autoOnSignal(p,s);
-  toast(`${p.name}${p.mk==='otc'?' OTC':''}: ${a.dir==='up'?'UP ▲':'DOWN ▼'} · ${fmtTf(S.exp)} · $${S.stake} · ${a.score}/5`);
+  const dir=tradeDir(p,a.dir),s=newSig(p,dir,{t0:p.lt,rev:revOn(p),ind:a.dir});active.push(s);beep(dir);autoOnSignal(p,s);
+  toast(`${p.name}${p.mk==='otc'?' OTC':''}: ${dir==='up'?'UP ▲':'DOWN ▼'}${s.rev?' (REVERSED)':''} · ${fmtTf(S.exp)} · $${S.stake} · ${a.score}/5`);
 }
 function finish(s){let stake=s.stake,pnl=0;for(const st of s.steps){st.stake=stake;if(st.r==='W')pnl+=stake*s.pay/100;else if(st.r==='L'){pnl-=stake;stake*=s.mult}}s.pnl=pnl;s.base=s.steps[0]?s.steps[0].r:'X';const{why,...keep}=s;LOG.unshift(keep);save();
   if(!s.manual&&s.sid&&s.sid===scan.id){scan.pnl+=s.pnl*S.stake;scan.n++;if(s.out==='W')scan.w++;else if(s.out==='L')scan.l++;checkLimits()}}
@@ -369,7 +373,7 @@ function onPOC(c,sub){
 function atStart(){
   if(!ready()){toast('Connect to Deriv first');return}
   if(S.mk==='otc'){toast('Auto-trading works on the Currencies and Volatility tabs. Switch the Scanner tab first.');return}
-  if(AT.type!=='DEMO'&&!confirm(`This is a REAL money account (${AT.acct}).\n\nTrades of ${S.stake} ${AT.cur} with gale up to ${S.gales} will be placed automatically on every ${S.minScore}/5 signal.\nTake profit: ${S.tp||'off'} · Stop loss: ${S.sl||'off'}\n\nStart real-money auto-trading?`))return;
+  if(AT.type!=='DEMO'&&!confirm(`This is a REAL money account (${AT.acct}).\n\nTrades of ${S.stake} ${AT.cur} with gale up to ${S.gales} will be placed automatically on every ${S.minScore}/5 signal${S.reverse?" (REVERSED: opposite to the indicators)":""}.\nTake profit: ${S.tp||'off'} · Stop loss: ${S.sl||'off'}\n\nStart real-money auto-trading?`))return;
   if(!S.sl&&AT.type!=='DEMO'&&!confirm('No stop loss is set. Continue without one?'))return;
   AT.running=true;AT.pnl=0;AT.n=0;AT.w=0;AT.l=0;
   alog(`Auto-trading started on ${AT.type} · ${S.mk==='vol'?'Volatility':'Currencies'} · ${fmtTf(S.exp)} · stake ${S.stake} · gale ${S.gales} · TP ${S.tp||'off'} · SL ${S.sl||'off'}`);
@@ -398,7 +402,7 @@ function atDynHTML(){
   const on=ready(),pl=AT.pnl;
   const badge=on?`<span class="status" style="background:${AT.type==='DEMO'?'#123a22;color:var(--grn)':'#3a1218;color:#ff8a98'}">${AT.type}</span>`:'';
   return`<div class="lbl">ACCOUNT</div><div class="card"><div class="row"><div style="flex:1"><b>${on?esc(AT.acct):AT.connecting?'Connecting…':AT.want?'Reconnecting…':'Not connected'}</b> ${badge}<div class="mut" style="font-size:13px">${on&&AT.bal!=null?`Balance ${AT.bal.toFixed(2)} ${esc(AT.cur)}`:'Connect to see your balance'}</div></div></div>
-   <div class="mut" style="font-size:13px;margin-top:10px">Market <b style="color:var(--ink)">${S.mk==='vol'?'Volatility':S.mk==='fx'?'Currencies':'OTC (not tradable on Deriv)'}</b> · expiry ${fmtTf(S.exp)} · signal ${S.minScore}/5 · stake ${S.stake} · gale ${S.gales||'off'} · TP ${S.tp||'off'} · SL ${S.sl||'off'} <span style="opacity:.8">(change on the Scanner and Profile tabs)</span></div>
+   <div class="mut" style="font-size:13px;margin-top:10px">${S.reverse&&S.mk!=='otc'?'<b style="color:#d8b4fe">REVERSED trades</b> · ':''}Market <b style="color:var(--ink)">${S.mk==='vol'?'Volatility':S.mk==='fx'?'Currencies':'OTC (not tradable on Deriv)'}</b> · expiry ${fmtTf(S.exp)} · signal ${S.minScore}/5 · stake ${S.stake} · gale ${S.gales||'off'} · TP ${S.tp||'off'} · SL ${S.sl||'off'} <span style="opacity:.8">(change on the Scanner and Profile tabs)</span></div>
    <button class="btn" id="aRun" style="${AT.running?'background:#3a1218;color:#ff8a98':''}">${AT.running?'■ Stop auto-trading':'▶ Start auto-trading'}</button>
    <button class="btn ghost" id="aTest">Place one test trade (0.35, ${fmtTf(S.exp)})</button></div>
   <div class="lbl">THIS SESSION</div><div class="card"><div class="stats"><div><b class="grn-t">${AT.w}</b><small class="mut">Wins</small></div><div><b class="dn-t">${AT.l}</b><small class="mut">Losses</small></div><div><b>${AT.open.length}</b><small class="mut">Open</small></div><div><b class="${pl>=0?'grn-t':'dn-t'}">${pl>=0?'+':'-'}${Math.abs(pl).toFixed(2)}</b><small class="mut">P/L ${esc(AT.cur)}</small></div></div>
@@ -424,7 +428,7 @@ async function btFx(p,E,cf,out){
     const T=h[i].t+60;if(T%cf.b||T<busy)continue;
     fp.m1=h.slice(i-W+1,i+1);fp.lt=T;analyze(fp,E);const a=fp.an;if(!a||a.wait)continue;BT.sc[a.score]++;
     if(!a.dir||a.score<BT.min)continue;
-    const st=sim(T,h[i].c,a.dir,E,BT.gales,pf);if(!st)continue;out.push({n:p.name,t:T,s:st});busy=T+st.length*E;
+    const st=sim(T,h[i].c,BT.rev?flip(a.dir):a.dir,E,BT.gales,pf);if(!st)continue;out.push({n:p.name,t:T,s:st});busy=T+st.length*E;
     if(i%400===0)await btYield();
   }
 }
@@ -444,7 +448,7 @@ async function btVol(p,E,cf,out){
     const k=ticks[i];addTick(fp,k.t,k.p,false);const bt=Math.floor(k.t/cf.b)*cf.b;
     if(lastB!==null&&bt!==lastB&&k.t>=busy){
       analyze(fp,E);const a=fp.an;
-      if(a&&!a.wait){BT.sc[a.score]++;if(a.dir&&a.score>=BT.min){const st=sim(k.t,k.p,a.dir,E,BT.gales,pf);if(st){out.push({n:p.name,t:k.t,s:st});busy=k.t+st.length*E}}}
+      if(a&&!a.wait){BT.sc[a.score]++;if(a.dir&&a.score>=BT.min){const st=sim(k.t,k.p,BT.rev?flip(a.dir):a.dir,E,BT.gales,pf);if(st){out.push({n:p.name,t:k.t,s:st});busy=k.t+st.length*E}}}
     }
     lastB=bt;if(i%3000===0)await btYield();
   }
@@ -455,7 +459,7 @@ async function runBT(){
   const list=Object.values(pairs).filter(p=>p.mk===mk&&p.dsym&&tickOk(p));
   if(!list.length){toast(mk==='fx'?(fxClosed||'The Currencies feed is not connected yet'):'The Volatility feed is not connected yet');return}
   const pay=mk==='vol'?S.volPay:S.fxPay;
-  btRun=true;BT={mk,E,min:S.minScore,gales:S.gales,pay,mult:galeMult(pay),stake:S.stake,tp:S.tp,sl:S.sl,pages:S.btPages,done:0,total:list.length,tr:[],sc:[0,0,0,0,0,0],err:'',from:0,to:0,note:''};render();
+  btRun=true;BT={mk,rev:!!S.reverse,E,min:S.minScore,gales:S.gales,pay,mult:galeMult(pay),stake:S.stake,tp:S.tp,sl:S.sl,pages:S.btPages,done:0,total:list.length,tr:[],sc:[0,0,0,0,0,0],err:'',from:0,to:0,note:''};render();
   for(const p of list){try{await(mk==='fx'?btFx:btVol)(p,E,cf,BT.tr)}catch(e){BT.err=e.message}BT.done++;BT.note='';render();await btYield()}
   btRun=false;render();
 }
@@ -478,9 +482,9 @@ function btHTML(){
   const mk=S.mk,E=S.exp,$$=v=>(v>=0?'+$':'-$')+Math.abs(v).toFixed(2);
   if(mk==='otc')return`<div class="lbl">BACKTEST</div><div class="card mut" style="font-size:13px">Backtests use Deriv history, so they run on the <b style="color:var(--ink)">Currencies</b> and <b style="color:var(--ink)">Volatility</b> tabs (switch on the Scanner screen). Binodex does not share OTC history.</div>`;
   const ok=mk==='vol'||CFG[E].b>=60;
-  let h=`<div class="lbl">BACKTEST ON DERIV HISTORY · ${mk==='vol'?'VOLATILITY':'CURRENCIES'}</div><div class="card"><p class="mut" style="font-size:13px;margin:0">Replays the live rules on ${mk==='vol'?`up to ${(S.btPages*5000).toLocaleString()} real ticks of every Volatility index`:'about 3.5 days of real 1-minute prices for every Currencies pair'}: signal at ${S.minScore}/5, ${fmtTf(E)} expiry, gale ${S.gales?'up to '+S.gales:'off'}, stake $${S.stake}, one trade per pair at a time.</p>`;
+  let h=`<div class="lbl">BACKTEST ON DERIV HISTORY · ${mk==='vol'?'VOLATILITY':'CURRENCIES'}</div><div class="card"><p class="mut" style="font-size:13px;margin:0">Replays the live rules on ${mk==='vol'?`up to ${(S.btPages*5000).toLocaleString()} real ticks of every Volatility index`:'about 3.5 days of real 1-minute prices for every Currencies pair'}: signal at ${S.minScore}/5${S.reverse?' <b class="caut">REVERSED</b>':''}, ${fmtTf(E)} expiry, gale ${S.gales?'up to '+S.gales:'off'}, stake $${S.stake}, one trade per pair at a time.</p>`;
   if(!ok)return h+`<p class="mut" style="font-size:13px;margin:8px 0 0">For Currencies, pick a <b>3m, 4m, 5m or 15m</b> expiry. Shorter expiries can be tested on the Volatility tab, where Deriv keeps tick history.</p></div>`;
-  h+=`<button class="btn" id="btGo" ${btRun?'disabled style="opacity:.6"':''}>${btRun?`Testing… ${BT.done}/${BT.total}`:`Run backtest · ${fmtTf(E)}${S.gales?' · gale '+S.gales:''}`}</button>`;
+  h+=`<button class="btn" id="btGo" ${btRun?'disabled style="opacity:.6"':''}>${btRun?`Testing… ${BT.done}/${BT.total}`:`Run backtest · ${fmtTf(E)}${S.gales?' · gale '+S.gales:''}${S.reverse?' · reversed':''}`}</button>`;
   if(btRun&&BT.note)h+=`<p class="mut" style="font-size:12px;margin:8px 0 0">${esc(BT.note)}</p>`;
   if(BT&&!btRun&&BT.done){
     const o=btStats(BT),G=BT.gales;
@@ -493,7 +497,7 @@ function btHTML(){
     ${G?`<div class="lbl">WITH GALE UP TO ${G} (${BT.mult}× STAKE)</div>${row4([[o.gw,'Wins','grn-t'],[o.gl,'Full losses','dn-t'],[o.gwr.toFixed(1)+'%','Win rate'],[$$(o.pnl),'P/L',o.pnl>=0?'grn-t':'dn-t']])}
     <p class="mut" style="font-size:12px;margin:8px 0 0">Won on: first entry ${o.by[0]}${[1,2,3].filter(k=>k<=G).map(k=>` · gale ${k} ${o.by[k]}`).join('')}. Each full loss costs <b style="color:var(--ink)">$${o.fullCost.toFixed(2)}</b>. Biggest drop from a peak: <b class="dn-t">$${Math.abs(o.dd).toFixed(2)}</b>.</p>`:''}
     ${BT.tp||BT.sl?`<p class="mut" style="font-size:12px;margin:8px 0 0">With take profit ${BT.tp?'$'+BT.tp:'off'} and stop loss ${BT.sl?'$'+BT.sl:'off'}: <b class="grn-t">${o.tpHit}</b> sessions reached take profit, <b class="dn-t">${o.slHit}</b> hit stop loss.</p>`:''}
-    <p class="mut" style="font-size:12px;margin:8px 0 0">${o.n} trades · stake $${BT.stake} · scores seen: ${[5,4,3].map(k=>k+'/5 ×'+BT.sc[k]).join(', ')}${BT.from?' · '+fd(BT.from)+' → '+fd(BT.to):''}</p>
+    <p class="mut" style="font-size:12px;margin:8px 0 0">${o.n} trades${BT.rev?' · <b class="caut">reversed</b>':''} · stake $${BT.stake} · scores seen: ${[5,4,3].map(k=>k+'/5 ×'+BT.sc[k]).join(', ')}${BT.from?' · '+fd(BT.from)+' → '+fd(BT.to):''}</p>
     <div class="lbl">BY ${BT.mk==='vol'?'INDEX':'PAIR'} (FIRST ENTRY · P/L${G?' WITH GALE':''})</div>${Object.entries(o.pairs).sort((a,b)=>(b[1].w+b[1].l)-(a[1].w+a[1].l)).map(([n,q])=>{const m=q.w+q.l,x=m?q.w/m*100:0;return`<div class="set" style="padding:8px 0"><span>${esc(n)}</span><span class="mut" style="font-size:13px">${q.w}W ${q.l}L · <b class="${x>o.be?'grn-t':'dn-t'}">${x.toFixed(0)}%</b> · <b class="${q.p>=0?'grn-t':'dn-t'}">${$$(q.p)}</b></span></div>`}).join('')||'<p class="mut" style="font-size:13px">No signals in this period.</p>'}
     <p class="mut" style="font-size:12px;margin:10px 0 0">${BT.mk==='vol'?'Entry is the first tick after the signal candle closes and exit is the last tick at expiry, as in the live scanner.':'Entry is the close of the signal candle; a real entry a few seconds later can be slightly different.'} Past results do not guarantee future results.</p></div>`;
   }
@@ -562,7 +566,7 @@ function feedLine(){
   return otcLive()?`<div class="feed"><span class="dot on"></span>Binodex OTC feed · ${n} pair${n===1?'':'s'} live</div>`:`<div class="feed"><span class="dot ${bridgeAt?'warn':''}"></span>${bridgeAt?'OTC feed paused (Binodex tab closed?)':'OTC feed not connected'}${cwsState?' · custom feed: '+esc(cwsState):''}</div>`;
 }
 const segHTML=()=>`<div class="seg"><button data-mk="fx" class="${S.mk==='fx'?'on':''}">Currencies</button><button data-mk="otc" class="${S.mk==='otc'?'on':''}">OTC</button><button data-mk="vol" class="${S.mk==='vol'?'on':''}">Volatility</button></div>`;
-function scanBar(){const pl=AT.running?AT.pnl:scan.pnl;return`<div class="card row" style="padding:10px 12px;margin-top:8px"><div style="flex:1"><b class="${scan.on?'grn-t':'mut'}">${scan.on?'● Scanning':'■ Stopped'}</b>${AT.running?` <span class="status" style="background:${AT.type==='DEMO'?'#123a22;color:var(--grn)':'#3a1218;color:#ff8a98'}">AUTO ${AT.type}</span>`:''}<div class="mut" style="font-size:12px">${scan.n?`${scan.w}W ${scan.l}L · P/L <b class="${pl>=0?'grn-t':'dn-t'}">${pl>=0?'+':'-'}$${Math.abs(pl).toFixed(2)}</b> · `:''}stake $${S.stake} · TP ${S.tp?'$'+S.tp:'off'} · SL ${S.sl?'$'+S.sl:'off'}</div>${scan.msg?`<div class="caut" style="font-size:12px">${esc(scan.msg)}</div>`:''}</div><button class="status toggle" id="scanBtn" style="font-size:14px;padding:10px 16px;${scan.on?'background:#3a1218;color:#ff8a98':'background:var(--gold);color:#1a1400'}">${scan.on?'■ Stop':'▶ Start'}</button></div>`}
+function scanBar(){const pl=AT.running?AT.pnl:scan.pnl;return`<div class="card row" style="padding:10px 12px;margin-top:8px"><div style="flex:1"><b class="${scan.on?'grn-t':'mut'}">${scan.on?'● Scanning':'■ Stopped'}</b>${AT.running?` <span class="status" style="background:${AT.type==='DEMO'?'#123a22;color:var(--grn)':'#3a1218;color:#ff8a98'}">AUTO ${AT.type}</span>`:''}<div class="mut" style="font-size:12px">${scan.n?`${scan.w}W ${scan.l}L · P/L <b class="${pl>=0?'grn-t':'dn-t'}">${pl>=0?'+':'-'}$${Math.abs(pl).toFixed(2)}</b> · `:''}${S.reverse&&S.mk!=='otc'?'<b style="color:#d8b4fe">REVERSED</b> · ':''}stake $${S.stake} · TP ${S.tp?'$'+S.tp:'off'} · SL ${S.sl?'$'+S.sl:'off'}</div>${scan.msg?`<div class="caut" style="font-size:12px">${esc(scan.msg)}</div>`:''}</div><button class="status toggle" id="scanBtn" style="font-size:14px;padding:10px 16px;${scan.on?'background:#3a1218;color:#ff8a98':'background:var(--gold);color:#1a1400'}">${scan.on?'■ Stop':'▶ Start'}</button></div>`}
 const expHTML=()=>`<div class="exp">${expList().map(e=>`<button data-e="${e}" class="${S.exp===e?'on':''}">${fmtTf(e)}</button>`).join('')}</div>`;
 function setupHTML(){return`<div class="card"><b>Connect the Binodex OTC feed</b><p class="mut" style="font-size:13px;margin:6px 0 4px">OTC prices are made by Binodex itself and are not public, so this scanner reads them from your open Binodex web terminal through a small browser userscript.</p>
 <p class="mut" style="font-size:13px;margin:6px 0 4px">The Binodex phone app and Telegram mini-app cannot be connected. Use the Binodex website in your phone's browser instead:</p>
@@ -594,8 +598,8 @@ function scanHTML(){
   return h+out+`<p class="disc">A signal fires at ${S.minScore}/5. The analysis is for information only and is not trading advice. Options trading carries a high risk of losing money. 18+</p>`;
 }
 function sigCard(p,rank){
-  const s=sigOf(p.k),a=p.an,d=s?s.dir:a.dir,n=a.score;
-  const line=s?sigStatus(s):`<span class="${d==='up'?'up-t':d==='down'?'dn-t':'mut'}">${d==='up'?'Up':d==='down'?'Down':'No trend'}</span> <span class="mut">· ${payOf(p)}%</span>${a.caution?' <span class="caut">⚠ Caution</span>':''}`;
+  const s=sigOf(p.k),a=p.an,d=s?s.dir:tradeDir(p,a.dir),n=a.score,rv=revOn(p)&&a.dir?' <span class="status" style="background:#2a1640;color:#d8b4fe">REV</span>':'';
+  const line=s?sigStatus(s)+rv:rv+` <span class="${d==='up'?'up-t':d==='down'?'dn-t':'mut'}">${d==='up'?'Up':d==='down'?'Down':'No trend'}</span> <span class="mut">· ${payOf(p)}%</span>${a.caution?' <span class="caut">⚠ Caution</span>':''}`;
   return`<div class="card" data-d="${esc(p.k)}" style="padding:12px 14px"><div class="row"><span class="rk">${rank}</span>${arrow(d)}<div style="flex:1"><div class="pair">${esc(p.name)} ${tag(p)}</div><div class="dline">${line}</div></div><div class="str">${sbars(n,d)}<small>${n}/5</small></div></div></div>`;
 }
 function pairsHTML(){
@@ -616,7 +620,7 @@ function sessionHTML(){
   const mw=M.filter(s=>s.out==='W').length,ml=M.filter(s=>s.out==='L').length,mp=M.reduce((a,s)=>a+s.pnl,0);
   const verdict=bw+bl<50?['Collecting data','mut',`Wait for at least 50 finished signals (${bw+bl} so far) before judging.`]:bwr>be?['Base edge looks real','grn-t','The win rate without gale is above break-even. Gale is optional on top.']:['No base edge','dn-t','Without gale, the win rate is below break-even. Gale only changes when you lose, not whether you lose.'];
   const hist=x=>{const lab=x.out==='W'?(x.steps.length>1?`WIN G${x.steps.length-1}`:'WIN'):x.out==='L'?'LOSS':x.out==='D'?'DRAW':'STOPPED';const col=x.out==='W'?(x.steps.length>1?'#ff7a1a':'var(--grn)'):x.out==='L'?'var(--dn)':'var(--mut)';
-    return`<div class="card row">${arrow(x.dir)}<div style="flex:1"><div class="pair">${esc(x.name)} ${x.mk==='otc'?'<span class="otc">OTC</span>':''}</div><div class="mut" style="font-size:12px">${new Date((x.t0-(x.mk==='otc'?offOtc:offFx))*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'})} · ${fmtTf(x.E)} · ${x.score}/5 · ${x.steps.map(y=>y.r).join(' → ')} · ${x.pnl>=0?'+':''}${x.manual?'$':''}${x.pnl.toFixed(2)}</div></div><span class="status" style="background:#241e10;color:${col}">${lab}</span></div>`};
+    return`<div class="card row">${arrow(x.dir)}<div style="flex:1"><div class="pair">${esc(x.name)} ${x.mk==='otc'?'<span class="otc">OTC</span>':''}</div><div class="mut" style="font-size:12px">${new Date((x.t0-(x.mk==='otc'?offOtc:offFx))*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'})} · ${fmtTf(x.E)} · ${x.score}/5${x.rev?' · reversed':''} · ${x.steps.map(y=>y.r).join(' → ')} · ${x.pnl>=0?'+':''}${x.manual?'$':''}${x.pnl.toFixed(2)}</div></div><span class="status" style="background:#241e10;color:${col}">${lab}</span></div>`};
   return`<h1>Session</h1><div class="sub"><span>Every signal is checked automatically, with and without gale</span></div>${btHTML()}
   <div class="card"><div class="${verdict[1]}" style="font-size:20px;font-weight:800">${verdict[0]}</div><p class="mut" style="font-size:13px;margin:4px 0 0">${verdict[2]}</p></div>
   <div class="lbl">WITHOUT GALE (THE TRUE EDGE TEST)</div>
@@ -638,7 +642,7 @@ function profileHTML(){
   return`<div id="setv"><h1>Profile</h1><div class="sub"><span>Settings are saved on this device</span></div>
   <div class="lbl">SIGNALS</div><div class="card">
   <div class="set"><span>Fire a signal at<br><small class="mut">How many of the 5 checks must agree</small></span><div class="chips">${[4,5].map(x=>`<button data-ms="${x}" class="${S.minScore===x?'on':''}">${x}/5</button>`).join('')}</div></div>
-  ${tg('sound','Sound and vibration','')}</div>
+  ${tg('reverse','Reverse trades (Deriv)','On Currencies and Volatility, trade the opposite of the indicators: Up signals become Down and Down become Up. OTC is not affected.')}${tg('sound','Sound and vibration','')}</div>
   <div class="lbl">STAKE AND SCAN LIMITS</div><div class="card">
   ${nm('stake','Stake $','Base stake per signal (gale steps multiply it)',0.35,0.01)}${nm('tp','Take profit $','Stop the scan when the session is this much up. 0 = off',0,1)}${nm('sl','Stop loss $','Stop the scan when the session is this much down. 0 = off',0,1)}
   <p class="mut" style="font-size:12px;margin:8px 0 0">The session counts from when you press Start. Trades already running still finish after the scan stops.</p></div>
@@ -663,7 +667,8 @@ function renderDet(){
   $('#cTitle').textContent=`${fmtTf(CFG[S.exp].b)} · ${p.name}`;$('#cRes').textContent=a&&!a.wait&&a.res!=null?`Res. ${a.res.toFixed(p.dp)}`:'';
   drawChart();
   if(!a||a.wait){$('#dBody').innerHTML=`<div class="card empty">${p.lt?`Collecting prices · ${a?a.have:0}/${MIN_C} candles`:'No prices for this pair yet.'}</div>`;return}
-  const d=s?s.dir:up?up.dir:a.dir,dl=d==='up'?'Up':d==='down'?'Down':'No trade';
+  const d=s?s.dir:up?up.dir:tradeDir(p,a.dir),dl=d==='up'?'Up':d==='down'?'Down':'No trade';
+  const revNote=revOn(p)&&a.dir?`<div class="pills"><span style="background:#2a1640;color:#d8b4fe">↺ Reversed: indicators say ${a.dir==='up'?'Up':'Down'}, trade ${flip(a.dir)==='up'?'Up':'Down'}</span></div>`:'';
   let rl,rv;if(s){const st=s.t0+s.g*s.E;rl=s.g?`Gale ${s.g} · until expiry`:'Until expiry';rv=mmss(st+s.E-nowOf(p))}else if(up){rl=up.out==='W'?'Time is up · WIN':up.out==='L'?'Time is up · LOSS':'Time is up';rv='00:00'}else{rl='Next candle';rv=mmss(CFG[S.exp].b-nowOf(p)%CFG[S.exp].b)}
   const tfAll=a.tfT.every(x=>x.t===a.dir)&&a.dir,tfTile=x=>{const ok=a.dir&&x.t===a.dir,lab=x.t==null?'Not enough data':ok?'Agrees':x.t==='flat'?'Flat':'Disagrees';return`<div class="${ok?'up-t':x.t==null?'mut':'dn-t'}"><i>${ok?'✓':x.t==null?'…':'✗'}</i><span style="color:var(--ink)">${fmtTf(x.tf)}<small>${lab}</small></span></div>`};
   const cl=v=>v>0?'grn-t':v<0?'dn-t':'';
@@ -671,7 +676,7 @@ function renderDet(){
   <div class="row" style="margin-top:14px"><span class="mut" style="font-size:14px">Strength</span>${bars(a.score,a.dir)}<b>${a.score}/5</b></div>
   <div class="pills">${a.C.map(x=>`<span class="${x.ok?'ok':'no'}">${x.ok?'✓':'✗'} ${esc(x.k)}</span>`).join('')}${a.caution?'<span class="no">⚠ Caution</span>':''}</div>
   <div class="lbl" style="margin-top:14px">WHY</div><div style="font-size:15px">${esc(a.why)}</div>
-  ${s?`<p class="mut" style="font-size:13px;margin:10px 0 0">${s.manual?'Tracked trade':'Signal'} at ${new Date((s.t0-(p.mk==='otc'?offOtc:offFx))*1000).toLocaleTimeString()} · entry ${s.entry.toFixed(p.dp)} · ${fmtTf(s.E)}${s.maxG?` · gale up to ${s.maxG}`:''}${s.steps.length?' · so far: '+s.steps.map(x=>x.r).join(' → '):''}</p>`:''}</div>
+  ${revNote}${s?`<p class="mut" style="font-size:13px;margin:10px 0 0">${s.manual?'Tracked trade':'Signal'} at ${new Date((s.t0-(p.mk==='otc'?offOtc:offFx))*1000).toLocaleTimeString()} · entry ${s.entry.toFixed(p.dp)} · ${fmtTf(s.E)}${s.maxG?` · gale up to ${s.maxG}`:''}${s.steps.length?' · so far: '+s.steps.map(x=>x.r).join(' → '):''}</p>`:''}</div>
   <div class="card"><div class="lbl" style="margin-top:0">NEARBY TIMEFRAMES ${tfAll?'<span>All timeframes agree</span>':'<span style="color:var(--mut)">Timeframes mixed</span>'}</div><div class="tfs">${a.tfT.map(tfTile).join('')}</div></div>
   <div class="grid">
    <div class="tile"><small>RSI (14)</small><b class="${a.rs>50?'grn-t':'dn-t'}">${a.rs.toFixed(1)}</b><p>${a.rs>=75?'Overbought, pullback risk':a.rs<=25?'Oversold, bounce risk':a.rs>50?'Upward momentum':'Downward momentum'}</p></div>
@@ -710,7 +715,7 @@ function openDet(k){detK=k;$('#det').innerHTML='';$('#sheet').classList.add('ope
 function closeDet(){detK=null;$('#sheet').classList.remove('open');$('#det').innerHTML=''}
 
 /* ---------- open-trade sheet (tracks the trade here; you place it on Binodex yourself) ---------- */
-function openCf(){const p=pairs[detK];if(!p||!p.an||!p.an.dir)return;const d=p.an.dir,pay=payOf(p);
+function openCf(){const p=pairs[detK];if(!p||!p.an||!p.an.dir)return;const d=tradeDir(p,p.an.dir),pay=payOf(p);
   $('#cfp').innerHTML=`<div class="grab"></div><h2 style="margin:0 0 14px;font-size:22px">Confirm the trade</h2>
   <div class="kv"><div><span>Pair</span><b>${esc(p.name)} ${tag(p)}</b></div><div><span>Direction</span><b class="${d==='up'?'up-t':'dn-t'}">${d==='up'?'Up':'Down'}</b></div><div><span>Time</span><b>${S.exp<60?S.exp+' sec':S.exp/60+' min'}</b></div><div><span>Payout</span><b>${pay}%</b></div></div>
   <div class="lbl">AMOUNT, $</div><input class="amt" id="cfAmt" type="number" inputmode="decimal" min="1" step="1" value="${S.amt}"><input type="range" id="cfR" min="1" max="1000" step="1" value="${Math.min(1000,S.amt)}" style="margin-top:14px">
@@ -723,7 +728,7 @@ function openCf(){const p=pairs[detK];if(!p||!p.an||!p.an.dir)return;const d=p.a
 function closeCf(){$('#cf').classList.remove('open')}
 function confirmCf(){const p=pairs[detK];if(!p||!p.an||!p.an.dir)return closeCf();const amt=Math.max(1,+$('#cfAmt').value||1);S.amt=amt;save();
   if(sigOf(p.k)){toast('A trade is already running on this pair');return closeCf()}
-  const s=newSig(p,p.an.dir,{manual:true,stake:amt,maxG:0});active.push(s);closeCf();toast('Trade tracked. Place it on '+(p.mk==='otc'?'Binodex':'Deriv')+' now.');render()}
+  const s=newSig(p,tradeDir(p,p.an.dir),{manual:true,stake:amt,maxG:0,rev:revOn(p),ind:p.an.dir});active.push(s);closeCf();toast('Trade tracked. Place it on '+(p.mk==='otc'?'Binodex':'Deriv')+' now.');render()}
 function summary(){const L=LOG.filter(s=>s.steps&&s.steps.length&&!s.manual);const bw=L.filter(s=>s.base==='W').length,bl=L.filter(s=>s.base==='L').length,gw=L.filter(s=>s.out==='W').length,gl=L.filter(s=>s.out==='L').length,gp=L.reduce((a,s)=>a+s.pnl,0);
   return`OTC scanner session · ${S.minScore}/5 score · gale up to ${S.gales}\nNo gale: ${bw}W ${bl}L = ${bw+bl?(bw/(bw+bl)*100).toFixed(1):0}%\nWith gale: ${gw}W ${gl} full losses · P/L per $1 ${gp.toFixed(2)}\nSignals: ${L.length}`}
 
