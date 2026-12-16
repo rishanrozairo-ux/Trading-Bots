@@ -155,7 +155,7 @@ function addTick(p,t,px,live=true){
   put(p.s5,t,px,5,p.c5||1000);put(p.m1,t,px,60,p.c1||2100);
   if(!live)return;
   const b=CFG[S.exp].b,bt=Math.floor(t/b)*b;
-  if(p.lastB!==bt){const had=p.lastB!=null;p.lastB=bt;if(had){analyze(p);maybeSignal(p)}}
+  if(p.lastB!==bt){const had=p.lastB!=null;p.lastB=bt;if(had){analyze(p);shadowOpen(p);maybeSignal(p)}}
 }
 function agg(cs,sec){const out=[];for(const k of cs){const b=Math.floor(k.t/sec)*sec,o=out.at(-1);if(o&&o.t===b){if(k.h>o.h)o.h=k.h;if(k.l<o.l)o.l=k.l;o.c=k.c}else out.push({t:b,o:k.o,h:k.h,l:k.l,c:k.c})}return out}
 const candlesFor=(p,tf)=>tf<60?(tf===5?p.s5:agg(p.s5,tf)):(tf===60?p.m1:agg(p.m1,tf));
@@ -245,6 +245,35 @@ function checkLimits(){if(!scan.on||AT.running)return; /* when auto-trading, the
 function newSig(p,dir,o){const pay=payOf(p),nx=nextMode()&&!(o&&o.manual),m=galeMult(pay),man=!!(o&&o.manual);let lv=scan.lvl||0,k=m**lv;
   if(nx){const c=capK(S.stake,m,lv,S.maxStake,S.capMode);if(c==null){lv=0;scan.lvl=0;k=1}else k=c}
   return Object.assign({id:p.lt+p.k+Math.random().toString(36).slice(2,6),k:p.k,mk:p.mk,name:p.name,dir,score:p.an?p.an.score:0,sid:scan.id,t0:nowOf(p),E:S.exp,g:0,maxG:S.gales,mult:galeMult(pay),pay,steps:[],entry:p.px,dp:p.dp,stake:1,cap:!man&&!nx&&S.maxStake>0&&S.capMode==='cap'?Math.max(1,S.maxStake/S.stake):0},nx?{maxG:0,stake:+k.toFixed(4),lvl:lv}:{},o)}
+/* ---------- Shadow trades: every signal on a ticked pair, no money, one at a time per pair. Kept until reset. ----------
+   seq holds one letter per shadow trade: W (indicator direction won), L (lost), D (same price: a loss both ways on Deriv). */
+let SH={},shOpen={};try{SH=JSON.parse(localStorage.getItem('otcs_shadow')||'{}')}catch(e){}
+const shSave=()=>{try{localStorage.setItem('otcs_shadow',JSON.stringify(SH))}catch(e){}};
+function shadowOpen(p){const a=p.an;if(!a||a.wait||!a.dir||a.score<S.minScore||p.mk!==S.mk||!tickOk(p)||!isOn(p)||shOpen[p.k]||p.px==null)return;
+  if(nowOf(p)-p.lt>10)return;shOpen[p.k]={k:p.k,key:`${p.k}|${S.exp}|${S.minScore}`,name:p.name,mk:p.mk,E:S.exp,min:S.minScore,dir:a.dir,t0:p.lt,entry:p.px}}
+function shadowSettle(){for(const k in shOpen){const o=shOpen[k],p=pairs[k];if(!p){delete shOpen[k];continue}const en=o.t0+o.E,nw=nowOf(p);
+  if(nw<en||(p.lt<en&&nw<en+5))continue;const b=priceAt(p,en);delete shOpen[k];if(b==null)continue;
+  const d=b-o.entry,r=Math.abs(d)<1e-12?'D':((d>0)===(o.dir==='up')?'W':'L');
+  const h=SH[o.key]||(SH[o.key]={name:o.name,mk:o.mk,E:o.E,min:o.min,seq:'',from:o.t0});h.seq=(h.seq+r).slice(-50000);h.to=en;shSave()}}
+function streaks(seq,lose){const hist={};let cur=0,max=0;for(const c of seq){if(lose(c)){cur++;if(cur>max)max=cur}else{if(cur)hist[cur]=(hist[cur]||0)+1;cur=0}}
+  const all=Object.assign({},hist);if(cur)all[cur]=(all[cur]||0)+1;
+  const bust=[1,2,3,4].map(N=>Object.entries(all).reduce((a,[L,c])=>a+Math.floor(L/(N+1))*c,0));return{cur,max,hist:all,bust}}
+function shStats(h){const q=h.seq,w=(q.match(/W/g)||[]).length,l=(q.match(/L/g)||[]).length,d=q.length-w-l;
+  return{n:q.length,w,l,d,wr:q.length?w/q.length*100:0,rwr:q.length?l/q.length*100:0,nor:streaks(q,c=>c!=='W'),rev:streaks(q,c=>c!=='L')}}
+function shText(){return Object.values(SH).map(h=>{const o=shStats(h),f=x=>`max loss streak ${x.max} (now ${x.cur}) · streaks ${Object.entries(x.hist).map(([L,c])=>L+'×'+c).join(' ')} · martingale busts 1/2/3/4 levels: ${x.bust.join('/')}`;
+  return`${h.name} · ${fmtTf(h.E)} · signal ${h.min}/5 · ${o.n} shadow trades · W ${o.w} L ${o.l} D ${o.d} (${o.wr.toFixed(1)}%)\n  As signalled: ${f(o.nor)}\n  Reversed (${o.rwr.toFixed(1)}%): ${f(o.rev)}`}).join('\n')}
+function shadowHTML(){const H=Object.entries(SH).sort((a,b)=>b[1].seq.length-a[1].seq.length),open=Object.values(shOpen);
+  const blk=(lab,x,wr,be)=>`<div style="margin-top:8px"><div class="row"><b style="flex:1;font-size:13px">${lab} <span class="${wr>be?'grn-t':'dn-t'}">${wr.toFixed(1)}%</span></b><span style="font-size:13px">Max loss streak <b class="dn-t" style="font-size:18px">${x.max}</b> <span class="mut">· now ${x.cur}</span></span></div>
+    <div class="mut" style="font-size:12px;margin-top:2px">Loss streaks: ${Object.entries(x.hist).map(([L,c])=>`<b style="color:var(--ink)">${L}</b>×${c}`).join(' · ')||'none yet'}</div>
+    <div class="mut" style="font-size:12px">Martingale on next signal would have lost its top level: ${x.bust.map((b,i)=>`${i+1} lvl <b class="${b?'dn-t':'grn-t'}">${b}×</b>`).join(' · ')}</div></div>`;
+  return`<div class="lbl">SHADOW TRADES · STREAK TRACKER</div><div class="card"><p class="mut" style="font-size:12px;margin:0">Every signal at your minimum score on the ticked ${S.mk==='vol'?'indices':'pairs'} is tracked here with no money, one at a time per ${S.mk==='vol'?'index':'pair'}, whether or not the scan is running, and kept until you reset it. Direction gate and trade limits do not apply. A same-price finish counts as a loss both ways, as on Deriv. It only counts while this page is open and getting prices.</p>
+  ${open.length?`<p style="font-size:12px;margin:6px 0 0">Open now: ${open.map(o=>`${esc(o.name)} ${o.dir==='up'?'▲':'▼'}`).join(' · ')}</p>`:''}</div>
+  ${H.map(([key,h])=>{const o=shStats(h),be=100/(1+(h.mk==='vol'?S.volPay:h.mk==='fx'?S.fxPay:90)/100);return`<div class="card"><div class="row"><b style="flex:1">${esc(h.name)}</b><span class="mut" style="font-size:12px">${fmtTf(h.E)} · ${h.min}/5</span></div>
+    <div class="mut" style="font-size:12px">${o.n} shadow trades · ${o.w}W ${o.l}L ${o.d}D · break-even ${be.toFixed(1)}%${h.from?` · since ${new Date(h.from*1000).toLocaleString([],{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}`:''}</div>
+    ${blk('As signalled',o.nor,o.wr,be)}${blk('Reversed',o.rev,o.rwr,be)}
+    <div style="margin-top:6px;font-size:11px;letter-spacing:1px;overflow-wrap:anywhere" class="mut">Last: ${[...h.seq.slice(-40)].map(c=>`<span class="${c==='W'?'grn-t':c==='L'?'dn-t':''}">${c}</span>`).join('')}</div>
+    <button class="lnk" data-shdel="${esc(key)}" style="font-size:12px;margin-top:6px">Reset this one</button></div>`}).join('')||'<div class="card empty">No shadow trades yet. They start with the next signal.</div>'}
+  ${H.length?'<button class="btn ghost" id="shCopy">Copy streak report</button>':''}`}
 function maybeSignal(p){
   const a=p.an;if(!scan.on||!a||!a.dir||a.score<S.minScore||p.mk!==S.mk||!tickOk(p)||sigOf(p.k)||quotaFull())return;
   if(nowOf(p)-p.lt>10)return;
@@ -523,7 +552,7 @@ function btHTML(){
   const mk=S.mk,E=S.exp,$$=v=>(v>=0?'+$':'-$')+Math.abs(v).toFixed(2);
   if(mk==='otc')return`<div class="lbl">BACKTEST</div><div class="card mut" style="font-size:13px">Backtests use Deriv history, so they run on the <b style="color:var(--ink)">Currencies</b> and <b style="color:var(--ink)">Volatility</b> tabs (switch on the Scanner screen). Binodex does not share OTC history.</div>`;
   const ok=mk==='vol'||CFG[E].b>=60;
-  let h=`<div class="lbl">BACKTEST ON DERIV HISTORY · ${mk==='vol'?'VOLATILITY':'CURRENCIES'}</div><div class="card"><p class="mut" style="font-size:13px;margin:0">Replays the live rules on ${mk==='vol'?`up to ${(S.btPages*5000).toLocaleString()} real ticks of every Volatility index`:'about 3.5 days of real 1-minute prices for every Currencies pair'}: signal at ${S.minScore}/5${S.reverse?' <b class="caut">REVERSED</b>':''}, ${fmtTf(E)} expiry,${S.dirMax?` at most ${S.dirMax} trades the same way in a row per ${mk==='vol'?'index':'pair'},`:''} ${galeTxt()}, stake $${S.stake}, one trade per pair at a time.</p>`;
+  let h=`<div class="lbl">BACKTEST ON DERIV HISTORY · ${mk==='vol'?'VOLATILITY':'CURRENCIES'}</div><div class="card"><p class="mut" style="font-size:13px;margin:0">Replays the live rules on ${mk==='vol'?`up to ${(S.btPages*5000).toLocaleString()} real ticks of every Volatility index`:'about 3.5 days of real 1-minute prices for every Currencies pair'}: signal at ${S.minScore}/5${S.reverse?' <b class="caut">REVERSED</b>':''}, ${fmtTf(E)} expiry,${S.dirMax?` at most ${S.dirMax} trade${S.dirMax>1?'s':''} the same way in a row per ${mk==='vol'?'index':'pair'},`:''} ${galeTxt()}, stake $${S.stake}, one trade per pair at a time.</p>`;
   if(!ok)return h+`<p class="mut" style="font-size:13px;margin:8px 0 0">For Currencies, pick a <b>3m, 4m, 5m or 15m</b> expiry. Shorter expiries can be tested on the Volatility tab, where Deriv keeps tick history.</p></div>`;
   h+=`<button class="btn" id="btGo" ${btRun?'disabled style="opacity:.6"':''}>${btRun?`Testing… ${BT.done}/${BT.total}`:`Run backtest · ${fmtTf(E)}${S.gales?' · '+(nextMode()?'martingale ':'gale ')+S.gales:''}${S.reverse?' · reversed':''}`}</button>`;
   if(btRun&&BT.note)h+=`<p class="mut" style="font-size:12px;margin:8px 0 0">${esc(BT.note)}</p>`;
@@ -679,6 +708,7 @@ function sessionHTML(){
   <p class="mut" style="font-size:13px;margin:10px 0 0">Won on: first entry ${byStep[0]}${S.gales>=1?` · gale 1 ${byStep[1]}`:''}${S.gales>=2?` · gale 2 ${byStep[2]}`:''}${S.gales>=3?` · gale 3 ${byStep[3]}`:''}. Biggest drop from a peak: <b class="dn-t">$${Math.abs(dd).toFixed(2)}</b>.</p></div>
   ${M.length?`<div class="lbl">MY TRACKED TRADES</div><div class="card"><div class="stats" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div><b class="grn-t">${mw}</b><small class="mut">Wins</small></div><div><b class="dn-t">${ml}</b><small class="mut">Losses</small></div><div><b class="${mp>=0?'grn-t':'dn-t'}">${mp>=0?'+':'-'}$${Math.abs(mp).toFixed(2)}</b><small class="mut">P/L</small></div></div></div>`:''}
   ${active.length?`<div class="lbl">RUNNING</div>`+active.map(s=>`<div class="card row" data-d="${esc(s.k)}">${arrow(s.dir)}<div style="flex:1"><div class="pair">${esc(s.name)} ${s.mk==='otc'?'<span class="otc">OTC</span>':''}</div><div style="font-size:12px">${sigStatus(s)}</div></div></div>`).join(''):''}
+  ${shadowHTML()}
   <div class="lbl">HISTORY</div>${LOG.length?LOG.slice(0,80).map(hist).join(''):'<div class="card empty">No finished signals yet.</div>'}
   ${LOG.length?'<button class="btn ghost" id="copyLog">Copy session summary</button><button class="btn ghost" id="clr">Clear history</button>':''}
   <p class="disc">Results are checked on the scanner's own price feed. Binodex settles on its price at its own closing second, so a result can differ.</p>`;
@@ -819,6 +849,8 @@ document.addEventListener('click',e=>{
   if(T.closest('[data-offlose]')&&BT){const o=btStats(BT);for(const[n,q]of Object.entries(o.pairs))if(q.p<0){const pp=Object.values(pairs).find(z=>z.mk===BT.mk&&z.name===n);if(pp&&isOn(pp))S.off=(S.off||[]).concat(pp.k)}save();$('#view').innerHTML='';render();toast('Losing ones turned off');return}
   const dm=T.closest('[data-dm]');if(dm){S.dirMax=+dm.dataset.dm;save();$('#view').innerHTML='';render();return}
   const bp=T.closest('[data-bp]');if(bp){S.btPages=+bp.dataset.bp;save();$('#view').innerHTML='';render();return}
+  if(T.id==='shCopy'){navigator.clipboard.writeText(shText()).then(()=>toast('Copied')).catch(()=>toast('Copy not allowed here'));return}
+  const shd=T.closest('[data-shdel]');if(shd){if(confirm('Reset the shadow streaks for this one?')){delete SH[shd.dataset.shdel];shSave();render()}return}
   if(T.id==='clr'){if(confirm('Clear all history?')){LOG=[];save();render()}return}
   if(T.id==='copyLog'){navigator.clipboard.writeText(summary()).then(()=>toast('Copied')).catch(()=>toast('Copy not allowed here'))}
 });
@@ -826,7 +858,7 @@ document.addEventListener('input',e=>{if(e.target.id==='aMax'){A.maxOpen=Math.ma
 $('#startBtn').onclick=()=>{try{actx=new(window.AudioContext||window.webkitAudioContext)()}catch(x){}$('#gate').remove();connectFx();connectCustom();startScan()};
 for(const c of OTC_SEED)mkPair('otc',c);
 {const host=parent!==window?parent:window.opener;if(host){try{host.postMessage({type:'otc-scanner-ready'},'*')}catch(x){}}}
-setInterval(()=>{settleAll();if(!$('#cf').classList.contains('open'))render();const b=$('#brs');if(b)b.textContent=otcLive()?'Receiving prices now':'Not receiving prices'},1000);
+setInterval(()=>{settleAll();shadowSettle();if(!$('#cf').classList.contains('open'))render();const b=$('#brs');if(b)b.textContent=otcLive()?'Receiving prices now':'Not receiving prices'},1000);
 render();
 /* keep the screen awake while scanning */
 let lock=null;async function awake(){try{if('wakeLock' in navigator&&document.visibilityState==='visible'&&!lock){lock=await navigator.wakeLock.request('screen');lock.addEventListener('release',()=>{lock=null})}}catch(x){}}
