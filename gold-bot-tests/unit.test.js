@@ -192,6 +192,13 @@ test('the zone post goes from the live handler to a Deriv order (SELL, ladder to
   const ws=b.sockets.find(s=>/trade\.mock/.test(s.url));assert.ok(ws,'order socket opened');const pr=ws.sent[0];
   assert.equal(pr.contract_type,'MULTDOWN');assert.ok(pr.limit_order.stop_loss>0&&pr.limit_order.take_profit>0);
   assert.match(d.getElementById('list').textContent,/SELL GOLD.*Entry 3686.65 \(zone 3681.6–3691.7\) · SL 3697 · TP 3677.5, 3672/);b.close()});
+test('defaults: multiplier 200, TP ladder off, sounds off (and the sound switch works)',async()=>{const b=boot();const d=b.w.document,g=i=>d.getElementById(i);
+  assert.equal(g('mult').value,'200');assert.equal(g('ladder').checked,false);assert.equal(g('sndOn').checked,false);assert.equal(g('rep').checked,false);assert.equal(g('spk').checked,false);
+  assert.equal(g('realok').checked,false,'real account still needs the box');assert.ok([...g('acc').options].every(o=>o.dataset.type!='real'));
+  b.w.__n=0;b.run('AC={state:"running",currentTime:0,resume(){},destination:{},createOscillator(){window.__n++;return{frequency:{},connect(){},start(){},stop(){}}},createGain(){return{gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){}}}}');
+  b.run('startSound("BUY");resSound(true)');assert.equal(b.w.__n,0,'silent by default');
+  g('sndOn').checked=true;b.run('startSound("BUY");stopSound()');assert.ok(b.w.__n>0,'plays when Alert sounds is ticked');
+  g('sndOn').dispatchEvent(new b.w.Event('change'));assert.equal(JSON.parse(b.LS.g_cfg2).sndOn,true,'choice remembered');b.close()});
 /* ---- daily limit still closes everything with consensus mode ON ---- */
 test('daily loss limit (incl. floating) still closes ALL open trades while Consensus mode is on',async()=>{
   const b=boot({g_open:JSON.stringify([{cid:11,acct:'DEMO1',side:'BUY',stage:1,stake:10,mult:100,tp:2,sl:2},{cid:12,acct:'DEMO1',side:'BUY',stage:1,stake:10,mult:100,tp:2,sl:2}])});

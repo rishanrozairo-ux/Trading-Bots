@@ -81,7 +81,7 @@ summary{cursor:pointer;font-weight:700}
 <button id="go">Log in</button><button id="rst" class="s">Reset saved login</button><span id="st"></span><pre id="dbg" class="m"></pre>
 </div>
 <div class="card hide" id="main">
-<div class="row"><button id="stop" class="s">Log out</button><button id="notif" class="s">Enable notifications</button><button id="test" class="s">Test alert</button><label><input type="checkbox" id="rep" checked style="width:auto"> Repeat sound until dismissed</label> <label><input type="checkbox" id="spk" checked style="width:auto"> Speak alert</label></div>
+<div class="row"><button id="stop" class="s">Log out</button><button id="notif" class="s">Enable notifications</button><button id="test" class="s">Test alert</button><label><input type="checkbox" id="sndOn" style="width:auto"> <b>Alert sounds</b></label> <label><input type="checkbox" id="rep" style="width:auto"> Repeat sound until dismissed</label> <label><input type="checkbox" id="spk" style="width:auto"> Speak alert</label></div>
 <label>Gold keywords (comma separated)</label><input id="kw" value="xauusd, gold, xau, #gold">
 <div class="row"><label><input type="checkbox" id="needLv" checked style="width:auto"> Require SL or TP in message</label>
 <label><input type="checkbox" id="chOnly" checked style="width:auto"> Channels/groups only (ignore private chats)</label>
@@ -99,12 +99,12 @@ summary{cursor:pointer;font-weight:700}
 <button id="dcon">Connect Deriv</button>
 <label>Account</label><select id="acc" style="width:100%;background:#0f1115;color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:10px;margin:4px 0 8px"></select>
 <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-<div><label>Symbol</label><input id="sym" value="frxXAUUSD"></div><div><label>Multiplier</label><input id="mult" value="100" inputmode="numeric"></div>
+<div><label>Symbol</label><input id="sym" value="frxXAUUSD"></div><div><label>Multiplier</label><input id="mult" value="200" inputmode="numeric"></div>
 <div><label>Stake $</label><input id="stake" value="10" inputmode="decimal"></div><div><label>Max trades/day</label><input id="maxn" value="10" inputmode="numeric"></div>
 <div><label>Stop loss $</label><input id="sla" value="2" inputmode="decimal"></div><div><label>Take profit $</label><input id="tpa" value="2" inputmode="decimal"></div>
 <div><label>Daily LOSS limit $ (incl. floating)</label><input id="maxl" value="10" inputmode="decimal"></div><div><label>Daily PROFIT target $ (incl. floating)</label><input id="maxw" value="10" inputmode="decimal"></div><div><label>Ladder: skip a trade if its stop $ is below</label><input id="minsl" value="0.5" inputmode="decimal"></div><div><label>Max TP levels to use (ladder)</label><input id="maxtp" value="5" inputmode="numeric"></div><div><label>Target TP (ladder off)</label><select id="tgt" style="width:100%;background:#0f1115;color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:10px;margin:4px 0 8px"><option value="1">TP1</option><option value="2">TP2</option></select></div><div><label>Max open trades</label><input id="maxopen" value="3" inputmode="numeric"></div><div><label>Max signal age (s)</label><input id="maxage" value="90" inputmode="numeric"></div><div><label>Max entry gap vs market %</label><input id="tol" value="0.5" inputmode="decimal"></div>
 <div><label>SL/TP source</label><select id="slmode" style="width:100%;background:#0f1115;color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:10px;margin:4px 0 8px"><option value="signal">From signal: SL + chosen TP</option><option value="fixed">Fixed $ (above)</option></select></div></div>
-<label><input type="checkbox" id="ladder" checked style="width:auto"> <b>TP ladder</b>: each time a TP is hit, open a new trade toward the next TP. Stops: trade 1 = signal SL · trade 2 = entry price · trade 3 = TP1 · trade 4 = TP2 …</label><br>
+<label><input type="checkbox" id="ladder" style="width:auto"> <b>TP ladder</b>: each time a TP is hit, open a new trade toward the next TP. Stops: trade 1 = signal SL · trade 2 = entry price · trade 3 = TP1 · trade 4 = TP2 …</label><br>
 <label><input type="checkbox" id="same" checked style="width:auto"> Allow more trades in the SAME direction while one is running</label><br>
 <label><input type="checkbox" id="realok" style="width:auto"> I allow trading on a REAL account</label><br>
 <label><input type="checkbox" id="auto" checked style="width:auto"> <b>AUTO-TRADE ON</b> (trades every alert shown)</label>
@@ -2374,11 +2374,11 @@ function show(chat,text,p,time){const d=document.createElement('div');d.classNam
 let AC=null,loop=null;
 function unlock(){try{AC=AC||new(window.AudioContext||webkitAudioContext)();if(AC.state!='running')AC.resume()}catch(e){}}
 ['pointerdown','touchstart','click','keydown'].forEach(e=>document.addEventListener(e,unlock,{passive:true}));
-setInterval(()=>{$('snd').style.display=(AC&&AC.state=='running')?'none':'block'},1000);
+setInterval(()=>{$('snd').style.display=(!$('sndOn').checked||(AC&&AC.state=='running'))?'none':'block'},1000);
 function tone(f,t0,d,v,ty){if(!AC)return;const o=AC.createOscillator(),g=AC.createGain(),s=AC.currentTime+t0;o.type=ty||'square';o.frequency.value=f;g.gain.setValueAtTime(v||.5,s);g.gain.exponentialRampToValueAtTime(.001,s+d);o.connect(g);g.connect(AC.destination);o.start(s);o.stop(s+d+.05)}
 function siren(side){if(!AC)return;AC.resume();const f=side=='BUY'?[660,880,1100]:[1100,880,660];[0,1].forEach(k=>f.forEach((x,i)=>tone(x,k*1+i*.28,.26,.6)))}
-function resSound(win){if(!AC)return;AC.resume();(win?[700,900,1200]:[400,300,220]).forEach((x,i)=>tone(x,i*.2,.22,.5,'sine'))}
-function startSound(side){stopSound();siren(side);if($('rep').checked)loop=setInterval(()=>siren(side),2600);
+function resSound(win){if(!AC||!$('sndOn').checked)return;AC.resume();(win?[700,900,1200]:[400,300,220]).forEach((x,i)=>tone(x,i*.2,.22,.5,'sine'))}
+function startSound(side){stopSound();if(!$('sndOn').checked)return;siren(side);if($('rep').checked)loop=setInterval(()=>siren(side),2600);
  if($('spk').checked&&window.speechSynthesis){try{speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance('Gold '+side.toLowerCase()+' signal'))}catch(e){}}}
 function stopSound(){if(loop){clearInterval(loop);loop=null}try{speechSynthesis.cancel()}catch(e){}}
 let dt=null;const q=[];
@@ -2717,7 +2717,7 @@ const shrink=(w,l)=>(w+5)/(w+l+10);
 const fp=t=>String(t||'').normalize('NFKC').toLowerCase().replace(/https?:\S+/g,'').replace(/[^a-z0-9.]+/g,' ').trim().slice(0,300);
 
 /* ---------- settings (persisted in g_cfg2) ---------- */
-const CFG_IDS=['cmode','cx','cy','cmin','cscore','ccT','ccE','ccR','ccS','ccDist','ccMode','chsAuto','chsDelay','btDays'];
+const CFG_IDS=['sndOn','cmode','cx','cy','cmin','cscore','ccT','ccE','ccR','ccS','ccDist','ccMode','chsAuto','chsDelay','btDays'];
 function loadCfg(){const c=J('g_cfg2',{});CFG_IDS.forEach(k=>{const e=$(k);if(!e||!(k in c))return;if(e.type=='checkbox')e.checked=!!c[k];else e.value=c[k]})}
 function saveCfg(){const c={};CFG_IDS.forEach(k=>{const e=$(k);if(e)c[k]=e.type=='checkbox'?e.checked:e.value});PUTJ('g_cfg2',c)}
 function cfg(){return{cmode:!!($('cmode')&&$('cmode').checked),X:Math.max(0,num('cx',3)),Y:Math.max(1,num('cy',30)),minCh:Math.max(1,Math.round(num('cmin',2))),minScore:num('cscore',1.1),
