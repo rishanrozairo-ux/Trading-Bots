@@ -174,6 +174,11 @@ test('parser reads "Short Zone a-b / Stop / Target 1,2" and keeps old formats un
   p=P('XAUUSD SELL STOP 2650 TP 2640');assert.equal(p.sl,null,'"SELL STOP 2650" is an order type, not a stop loss');assert.equal(p.entry,'2650');
   p=P('#GOLD BUY Entry zone 2648 - 2652\nStop loss 2640\nTake profit 2660');assert.deepEqual([p.entry,p.sl,p.tps],['2650','2640',['2660']]);
   assert.equal(P('Lets scalping SELL gold slowly high risk\n\n(SCALPING SETUP)'),null);assert.equal(P('GOLD target 1 hit ✅ +50 pips'),null);b.close()});
+test('parser reads "SELL XAUUSD 3660" (symbol between side and price) with TP1..TP6 list',()=>{const b=boot();const P=m=>b.w.isSignal(m);
+  let p=P('SIGNAL ALERT 💥💥\n\nGOLD SELL 🔻🔻\n\nSELL XAUUSD 3660 📊📊\n\n🧳TP1: 3655\n🧳TP2: 3650\n🧳TP3: 3645\n🧳TP4: 3640\n🧳TP5: 3635\n🧳TP6: OPEN\n⭕️SL: 3670❌');
+  assert.deepEqual([p.side,p.entry,p.sl,p.tps],['SELL','3660','3670',['3655','3650','3645','3640','3635']]);
+  assert.equal(P('BUY GOLD 2650 SL 2645 TP 2655').entry,'2650');assert.equal(P('BUY #XAUUSD 2650\nSL 2645\nTP 2655').entry,'2650');assert.equal(P('SELL XAU/USD 2650 SL 2655 TP 2645').entry,'2650');
+  assert.equal(P('GOLD SELL 3660'),null,'no levels: still ignored');b.close()});
 test('chart Entry check passes when the price is inside the signal zone',()=>{const b=boot();
   const r=b.GX.chartChecks({side:'SELL',entry:3686.65,zone:[3681.6,3691.7],sl:3697,tps:[3677.5]},{m1:[],m5:[],price:3682,priceAge:3},{E:true,dist:2,maxAge:90});
   assert.equal(r.list[0].pass,true);assert.match(r.list[0].txt,/zone 3681\.60–3691\.70/);b.close()});

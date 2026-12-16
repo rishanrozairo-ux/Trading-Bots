@@ -2355,7 +2355,7 @@ function parse(t){t=t.normalize('NFKC');const u=t.toUpperCase();const side=/\b(B
 (u.search(/\b(BUY|LONG)\b/)>=0&&u.search(/\b(SELL|SHORT)\b/)>=0?(u.search(/\b(BUY|LONG)\b/)<u.search(/\b(SELL|SHORT)\b/)?'BUY':'SELL'):null);
 const n=r=>{const m=t.match(r);return m?m[1]:null};
 const z=t.match(/\bzone\b\s*[:\-]?\s*(\d{3,5}(?:\.\d+)?)\s*(?:-|–|—|~|to|\/)\s*(\d{3,5}(?:\.\d+)?)/i),zone=z?[Math.min(+z[1],+z[2]),Math.max(+z[1],+z[2])]:null;
-return{side,entry:n(/(?:@|entry|price|now|at)\s*[:\-]?\s*(\d{3,5}(?:\.\d+)?)/i)||n(/\b(?:buy|sell|long|short)\w*\s*(?:now|limit|stop)?[\s.:@\-)(,=]*(\d{3,5}(?:\.\d+)?)/i)||(zone?String(Math.round((zone[0]+zone[1])*50)/100):null),zone,
+return{side,entry:n(/(?:@|entry|price|now|at)\s*[:\-]?\s*(\d{3,5}(?:\.\d+)?)/i)||n(/\b(?:buy|sell|long|short)\w*\s*(?:#?(?:xau\s*\/?\s*usd|xau|gold)\b\s*)?(?:now|limit|stop)?[\s.:@\-)(,=]*(\d{3,5}(?:\.\d+)?)/i)||(zone?String(Math.round((zone[0]+zone[1])*50)/100):null),zone,
 sl:n(/\b(?:sl|stop\s*loss)[\s:.\-@=]*(\d{3,5}(?:\.\d+)?)/i)||n(/(?<!\b(?:buy|sell|long|short)\s*)\bstop\b[\s:.\-@=]*(\d{3,5}(?:\.\d+)?)/i),tps:[...t.matchAll(/\b(?:tp|take\s*profit|target|tgt)\s*\d?[\s:.\-@=]+(\d{3,5}(?:\.\d+)?)/gi)].map(m=>m[1])}}
 function isSignal(t){isSignal.why='';if(!t)return(isSignal.why='no text',null);const kws=$('kw').value.split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
 t=t.normalize('NFKC');const l=t.toLowerCase();if(!kws.some(k=>l.includes(k)))return(isSignal.why='no gold keyword in it',null);if($('norecap').checked&&/\b(hit|done|missed|achieved|congrat\w*|booked|breakeven|secured)\b|move your sl|\+\s*\d+\s*pips/i.test(t))return(isSignal.why='looks like a result/recap post',null);const p=parse(t);if(!p.side)return(isSignal.why='no BUY/SELL found',null);
