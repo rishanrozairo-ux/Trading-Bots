@@ -2354,8 +2354,9 @@ const ask=k=>new Promise(r=>{$(k+'Box').classList.remove('hide');pending[k]=r});
 function parse(t){t=t.normalize('NFKC');const u=t.toUpperCase();const side=/\b(BUY|LONG)\b/.test(u)&&!/\b(SELL|SHORT)\b/.test(u)?'BUY':/\b(SELL|SHORT)\b/.test(u)&&!/\b(BUY|LONG)\b/.test(u)?'SELL':
 (u.search(/\b(BUY|LONG)\b/)>=0&&u.search(/\b(SELL|SHORT)\b/)>=0?(u.search(/\b(BUY|LONG)\b/)<u.search(/\b(SELL|SHORT)\b/)?'BUY':'SELL'):null);
 const n=r=>{const m=t.match(r);return m?m[1]:null};
-return{side,entry:n(/(?:@|entry|price|now|at)\s*[:\-]?\s*(\d{3,5}(?:\.\d+)?)/i)||n(/\b(?:buy|sell|long|short)\w*\s*(?:now|limit|stop)?[\s.:@\-)(,=]*(\d{3,5}(?:\.\d+)?)/i),
-sl:n(/\b(?:sl|stop\s*loss)[\s:.\-@=]*(\d{3,5}(?:\.\d+)?)/i),tps:[...t.matchAll(/\b(?:tp|take\s*profit)\s*\d?[\s:.\-@=]+(\d{3,5}(?:\.\d+)?)/gi)].map(m=>m[1])}}
+const z=t.match(/\bzone\b\s*[:\-]?\s*(\d{3,5}(?:\.\d+)?)\s*(?:-|–|—|~|to|\/)\s*(\d{3,5}(?:\.\d+)?)/i),zone=z?[Math.min(+z[1],+z[2]),Math.max(+z[1],+z[2])]:null;
+return{side,entry:n(/(?:@|entry|price|now|at)\s*[:\-]?\s*(\d{3,5}(?:\.\d+)?)/i)||n(/\b(?:buy|sell|long|short)\w*\s*(?:now|limit|stop)?[\s.:@\-)(,=]*(\d{3,5}(?:\.\d+)?)/i)||(zone?String(Math.round((zone[0]+zone[1])*50)/100):null),zone,
+sl:n(/\b(?:sl|stop\s*loss)[\s:.\-@=]*(\d{3,5}(?:\.\d+)?)/i)||n(/(?<!\b(?:buy|sell|long|short)\s*)\bstop\b[\s:.\-@=]*(\d{3,5}(?:\.\d+)?)/i),tps:[...t.matchAll(/\b(?:tp|take\s*profit|target|tgt)\s*\d?[\s:.\-@=]+(\d{3,5}(?:\.\d+)?)/gi)].map(m=>m[1])}}
 function isSignal(t){isSignal.why='';if(!t)return(isSignal.why='no text',null);const kws=$('kw').value.split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
 t=t.normalize('NFKC');const l=t.toLowerCase();if(!kws.some(k=>l.includes(k)))return(isSignal.why='no gold keyword in it',null);if($('norecap').checked&&/\b(hit|done|missed|achieved|congrat\w*|booked|breakeven|secured)\b|move your sl|\+\s*\d+\s*pips/i.test(t))return(isSignal.why='looks like a result/recap post',null);const p=parse(t);if(!p.side)return(isSignal.why='no BUY/SELL found',null);
 if($('needLv').checked&&!p.sl&&!p.tps.length)return(isSignal.why='no SL or TP in it',null);if($('needEntry').checked&&!p.entry)return(isSignal.why='no entry price in it',null);return p}
@@ -2366,7 +2367,7 @@ function alertUser(title,body,side){
 function show(chat,text,p,time){const d=document.createElement('div');d.className='sig '+p.side;
  const e=document.createElement('div');e.innerHTML=`<b class="${p.side}">${p.side}</b> GOLD · <span class="m"></span>`;
  e.querySelector('.m').textContent=chat+' · '+time;d.appendChild(e);
- const lv=document.createElement('div');lv.textContent=`Entry ${p.entry||'?'} · SL ${p.sl||'?'} · TP ${p.tps.join(', ')||'?'}`;d.appendChild(lv);
+ const lv=document.createElement('div');lv.textContent=`Entry ${p.entry||'?'}${p.zone?' (zone '+p.zone.join('–')+')':''} · SL ${p.sl||'?'} · TP ${p.tps.join(', ')||'?'}`;d.appendChild(lv);
  const pr=document.createElement('pre');pr.className='m';pr.textContent=text.slice(0,500);d.appendChild(pr);$('list').prepend(d);return d}
 
 
@@ -2743,7 +2744,7 @@ function chartChecks(sig,d,c){const L=[],buy=sig.side=='BUY',P=d.price,f2=x=>x==
   if(P==null||d.priceAge==null||d.priceAge>180)add('E','Entry',false,'no fresh price');
   else if(!E)add('E','Entry',false,'no entry price');
   else if(sig.age!=null&&c.maxAge!=null&&sig.age>c.maxAge)add('E','Entry',false,'signal is stale ('+Math.round(sig.age/60)+' min old)');
-  else{const g=Math.abs(E-P);add('E','Entry',g<=c.dist+EPS,'entry '+f2(E)+' vs price '+f2(P)+' (gap $'+g.toFixed(2)+', max $'+c.dist+')')}}
+  else{const Z=sig.zone,g=Z?Math.max(0,Z[0]-P,P-Z[1]):Math.abs(E-P);add('E','Entry',g<=c.dist+EPS,(Z?'zone '+f2(Z[0])+'–'+f2(Z[1]):'entry '+f2(E))+' vs price '+f2(P)+' (gap $'+g.toFixed(2)+', max $'+c.dist+')')}}
  if(c.R){const a=atr(d.m1,14),E=+sig.entry||P,S=+sig.sl,T1=sig.tps&&sig.tps.length?+sig.tps[0]:0;
   if(a==null)add('R','Room',false,'not enough 1m data');
   else if(!E||!S)add('R','Room',false,'no entry/SL');

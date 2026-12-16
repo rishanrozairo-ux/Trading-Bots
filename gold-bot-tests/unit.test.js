@@ -165,6 +165,28 @@ test('verdict flags small samples as noise',()=>{const b=boot();const m=(pl,n)=>
   let v=b.GX.verdict([{label:'A',m:m(5,10)},{label:'C',m:m(9,12)}]);assert.match(v,/C did best/);assert.match(v,/Fewer than 30 trades/);
   v=b.GX.verdict([{label:'A',m:m(0,0)}]);assert.match(v,/no option produced/);b.close()});
 
+
+/* ---- parser: zone / Stop / Target wording (Elite Trading Signals format) ---- */
+test('parser reads "Short Zone a-b / Stop / Target 1,2" and keeps old formats unchanged',()=>{const b=boot();const P=m=>b.w.isSignal(m);
+  let p=P('Gold Short Zone:3681.6-3691.7\n\nStop: 3697\n\nTarget 1: 3677.5\nTarget 2: 3672\n\nEase in — layer your entries with proper risk management.');
+  assert.deepEqual([p.side,p.entry,p.zone,p.sl,p.tps],['SELL','3686.65',[3681.6,3691.7],'3697',['3677.5','3672']]);
+  p=P('GOLD SELL 2650 SL 2658 TP 2640');assert.deepEqual([p.side,p.entry,p.sl,p.tps,p.zone],['SELL','2650','2658',['2640'],null]);
+  p=P('XAUUSD SELL STOP 2650 TP 2640');assert.equal(p.sl,null,'"SELL STOP 2650" is an order type, not a stop loss');assert.equal(p.entry,'2650');
+  p=P('#GOLD BUY Entry zone 2648 - 2652\nStop loss 2640\nTake profit 2660');assert.deepEqual([p.entry,p.sl,p.tps],['2650','2640',['2660']]);
+  assert.equal(P('Lets scalping SELL gold slowly high risk\n\n(SCALPING SETUP)'),null);assert.equal(P('GOLD target 1 hit ✅ +50 pips'),null);b.close()});
+test('chart Entry check passes when the price is inside the signal zone',()=>{const b=boot();
+  const r=b.GX.chartChecks({side:'SELL',entry:3686.65,zone:[3681.6,3691.7],sl:3697,tps:[3677.5]},{m1:[],m5:[],price:3682,priceAge:3},{E:true,dist:2,maxAge:90});
+  assert.equal(r.list[0].pass,true);assert.match(r.list[0].txt,/zone 3681\.60–3691\.70/);b.close()});
+test('the zone post goes from the live handler to a Deriv order (SELL, ladder to TP1)',async()=>{const b=boot();const d=b.w.document;
+  const o=d.createElement('option');o.value='DEMO1';o.dataset.type='demo';d.getElementById('acc').appendChild(o);d.getElementById('pat').value='x';
+  const text='Gold Short Zone:3681.6-3691.7\n\nStop: 3697\n\nTarget 1: 3677.5\nTarget 2: 3672\n\nEase in — layer your entries with proper risk management.';
+  b.run('handle')({id:7,date:Math.floor(Date.now()/1000)-5,message:text},'❗Elite Trading Signals❗',false,'live','-100123:7');
+  for(let i=0;i<60&&!b.sockets.some(s=>/trade\.mock/.test(s.url)&&s.sent.length);i++)await sleep(100);
+  const q=b.sockets.find(s=>/public/.test(s.url));q&&q.emit({tick:{quote:3684.2}});
+  for(let i=0;i<60&&!b.sockets.some(s=>/trade\.mock/.test(s.url)&&s.sent.length);i++)await sleep(100);
+  const ws=b.sockets.find(s=>/trade\.mock/.test(s.url));assert.ok(ws,'order socket opened');const pr=ws.sent[0];
+  assert.equal(pr.contract_type,'MULTDOWN');assert.ok(pr.limit_order.stop_loss>0&&pr.limit_order.take_profit>0);
+  assert.match(d.getElementById('list').textContent,/SELL GOLD.*Entry 3686.65 \(zone 3681.6–3691.7\) · SL 3697 · TP 3677.5, 3672/);b.close()});
 /* ---- daily limit still closes everything with consensus mode ON ---- */
 test('daily loss limit (incl. floating) still closes ALL open trades while Consensus mode is on',async()=>{
   const b=boot({g_open:JSON.stringify([{cid:11,acct:'DEMO1',side:'BUY',stage:1,stake:10,mult:100,tp:2,sl:2},{cid:12,acct:'DEMO1',side:'BUY',stage:1,stake:10,mult:100,tp:2,sl:2}])});
