@@ -76,7 +76,7 @@ input[type=range]{accent-color:var(--gold);width:100%}
 .amt{width:100%;padding:14px 16px;border-radius:16px;background:#1f1a0f;border:2px solid var(--gold);color:var(--ink);font-size:22px;font-weight:700}
 .hd{display:flex;align-items:center;gap:10px}
 .back{font-size:26px;min-width:40px;min-height:44px;color:var(--ink)}
-.star{font-size:22px;min-width:36px;min-height:44px;color:var(--mut)}.star.on{color:var(--gold)}
+.lnk{color:var(--gold);font-weight:700;background:none;border:0;padding:0;font-size:inherit}.star{font-size:22px;min-width:36px;min-height:44px;color:var(--mut)}.star.on{color:var(--gold)}
 code{background:#241e10;padding:1px 5px;border-radius:5px;font-size:12px;color:#e8dcb8}
 ol.how{padding-left:20px;margin:6px 0;font-size:13px;color:var(--mut)}ol.how li{margin:4px 0}ol.how b{color:var(--ink)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
@@ -122,7 +122,7 @@ const $=s=>document.querySelector(s);
 const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ICON={up:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',down:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 5v14M5 12l7 7 7-7"/></svg>',none:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 12h12"/></svg>'};
 
-let S={galeMode:'same',maxTrades:10,reverse:false,mk:'otc',exp:15,minScore:5,gales:2,mult:0,sound:true,fav:[],pay:{},fxPay:82,volPay:95,feedUrl:'',amt:10,strictOtc:true,stake:0.35,tp:3,sl:3,btPages:6,maxStake:0,capMode:'reset',dirMax:1,v:9};
+let S={galeMode:'same',maxTrades:10,reverse:false,mk:'otc',exp:15,minScore:5,gales:2,mult:0,sound:true,fav:[],pay:{},fxPay:82,volPay:95,feedUrl:'',amt:10,strictOtc:true,stake:0.35,tp:3,sl:3,btPages:6,maxStake:0,capMode:'reset',dirMax:1,v:9,off:[]};
 try{const o=JSON.parse(localStorage.getItem('otcs_set')||'{}');if(!(o.v>=2)&&!o.sl)o.sl=10;if(!(o.v>=3)&&!o.tp)o.tp=10;if(!(o.v>=4)&&!o.maxTrades)o.maxTrades=10;if(!(o.v>=5)&&(o.stake==null||+o.stake===1))o.stake=0.35;if(!(o.v>=6)&&(!o.tp||+o.tp===10))o.tp=3;if(!(o.v>=7)&&(!o.sl||+o.sl===10))o.sl=3;if(!(o.v>=8)&&!o.gales)o.gales=2;if(!(o.v>=9)&&(o.dirMax==null||+o.dirMax===3))o.dirMax=1;o.v=9;Object.assign(S,o)}catch(e){} /* v2/v3: stop loss, then take profit, default to $10, once */
 /* 5s exists only on the Volatility tab, as 5-tick contracts on the 1-second indices */
 const expList=()=>S.mk==='vol'?[5].concat(EXP):EXP;
@@ -249,6 +249,7 @@ function maybeSignal(p){
   const a=p.an;if(!scan.on||!a||!a.dir||a.score<S.minScore||p.mk!==S.mk||!tickOk(p)||sigOf(p.k)||quotaFull())return;
   if(nowOf(p)-p.lt>10)return;
   if(AT.running&&(AT.busy.has(p.k)||AT.busy.size>=A.maxOpen))return; /* Deriv could not take it, so it does not count */
+  if(!isOn(p))return;
   const dir=tradeDir(p,a.dir);if(dirBlocked(dirRun,p.k,dir,S.dirMax))return; /* waits for a signal the other way */
   scan.taken=(scan.taken||0)+1;dirNote(dirRun,p.k,dir);
   const s=newSig(p,dir,{t0:p.lt,rev:revOn(p),ind:a.dir});active.push(s);beep(dir);autoOnSignal(p,s);
@@ -492,7 +493,7 @@ async function btVol(p,E,cf,out){
 async function runBT(){
   if(btRun)return;const mk=S.mk==='vol'?'vol':'fx',E=S.exp,cf=CFG[E];
   if(mk==='fx'&&cf.b<60){toast('Currencies backtest works for 3m expiry and longer');return}
-  const list=Object.values(pairs).filter(p=>p.mk===mk&&p.dsym&&tickOk(p));
+  const list=Object.values(pairs).filter(p=>p.mk===mk&&p.dsym&&tickOk(p)&&isOn(p));
   if(!list.length){toast(mk==='fx'?(fxClosed||'The Currencies feed is not connected yet'):'The Volatility feed is not connected yet');return}
   const pay=mk==='vol'?S.volPay:S.fxPay;
   btRun=true;BT={mk,next:nextMode(),simG:nextMode()?0:S.gales,rev:!!S.reverse,E,min:S.minScore,gales:S.gales,pay,mult:galeMult(pay),stake:S.stake,maxStake:S.maxStake,capMode:S.capMode,dirMax:S.dirMax,tp:S.tp,sl:S.sl,pages:S.btPages,done:0,total:list.length,tr:[],sc:[0,0,0,0,0,0],err:'',from:0,to:0,note:''};render();
@@ -538,7 +539,8 @@ function btHTML(){
     <p class="mut" style="font-size:12px;margin:8px 0 0">Won on: ${BT.next?'base stake':'first entry'} ${o.by[0]}${[1,2,3].filter(k=>k<=G).map(k=>` · ${BT.next?'level':'gale'} ${k} ${o.by[k]}`).join('')}. ${BT.next?`A losing run through all ${G+1} stakes costs`:'Each full loss costs'} <b style="color:var(--ink)">$${o.fullCost.toFixed(2)}</b>. Biggest drop from a peak: <b class="dn-t">$${Math.abs(o.dd).toFixed(2)}</b>.</p>`:''}
     ${BT.tp||BT.sl?`<p class="mut" style="font-size:12px;margin:8px 0 0">With take profit ${BT.tp?'$'+BT.tp:'off'} and stop loss ${BT.sl?'$'+BT.sl:'off'}: <b class="grn-t">${o.tpHit}</b> sessions reached take profit, <b class="dn-t">${o.slHit}</b> hit stop loss.</p>`:''}
     <p class="mut" style="font-size:12px;margin:8px 0 0">${o.n} trades${BT.rev?' · <b class="caut">reversed</b>':''} · stake $${BT.stake} · scores seen: ${[5,4,3].map(k=>k+'/5 ×'+BT.sc[k]).join(', ')}${BT.from?' · '+fd(BT.from)+' → '+fd(BT.to):''}</p>
-    <div class="lbl">BY ${BT.mk==='vol'?'INDEX':'PAIR'} (FIRST ENTRY · P/L${G?' WITH GALE':''})</div>${Object.entries(o.pairs).sort((a,b)=>(b[1].w+b[1].l)-(a[1].w+a[1].l)).map(([n,q])=>{const m=q.w+q.l,x=m?q.w/m*100:0;return`<div class="set" style="padding:8px 0"><span>${esc(n)}</span><span class="mut" style="font-size:13px">${q.w}W ${q.l}L · <b class="${x>o.be?'grn-t':'dn-t'}">${x.toFixed(0)}%</b> · <b class="${q.p>=0?'grn-t':'dn-t'}">${$$(q.p)}</b></span></div>`}).join('')||'<p class="mut" style="font-size:13px">No signals in this period.</p>'}
+    <div class="lbl">BY ${BT.mk==='vol'?'INDEX':'PAIR'} (FIRST ENTRY · P/L${G?' WITH GALE':''})</div>${Object.entries(o.pairs).sort((a,b)=>(b[1].w+b[1].l)-(a[1].w+a[1].l)).map(([n,q])=>{const m=q.w+q.l,x=m?q.w/m*100:0;return`<div class="set" style="padding:8px 0"><span>${(()=>{const pp=Object.values(pairs).find(z=>z.mk===BT.mk&&z.name===n);return pp?`<button data-on="${esc(pp.k)}" class="star ${isOn(pp)?'on':''}" aria-label="Trade this one" style="font-size:17px;margin-right:4px;min-height:30px;min-width:28px">${isOn(pp)?'☑':'☐'}</button>`:''})()}${esc(n)}</span><span class="mut" style="font-size:13px">${q.w}W ${q.l}L · <b class="${x>o.be?'grn-t':'dn-t'}">${x.toFixed(0)}%</b> · <b class="${q.p>=0?'grn-t':'dn-t'}">${$$(q.p)}</b></span></div>`}).join('')||'<p class="mut" style="font-size:13px">No signals in this period.</p>'}
+    ${Object.values(o.pairs).some(q=>q.p<0)?`<button class="btn ghost" data-offlose="1" style="margin-top:8px">Turn off every ${BT.mk==='vol'?'index':'pair'} that lost money here</button>`:''}<p class="mut" style="font-size:12px;margin:6px 0 0">Tick or untick to choose which ones the scanner trades. Run the backtest again to test only the ticked ones.</p>
     <p class="mut" style="font-size:12px;margin:10px 0 0">${BT.mk==='vol'?'Entry is the first tick after the signal candle closes and exit is the last tick at expiry, as in the live scanner.':'Entry is the close of the signal candle; a real entry a few seconds later can be slightly different.'} Past results do not guarantee future results.</p></div>`;
   }
   if(BT&&BT.err&&!btRun)h+=`<p class="dn-t" style="font-size:13px;margin:8px 0 0">Some ${BT.mk==='vol'?'indices':'pairs'} could not be tested: ${esc(BT.err)}</p>`;
@@ -622,13 +624,18 @@ function render(){
   else if(view==='auto'){if(!v.querySelector('#autov'))v.innerHTML=autoHTML();$('#atDyn').innerHTML=atDynHTML()}
   if(detK)renderDet();
 }
+const isOn=p=>!(S.off||[]).includes(p.k),shortN=n=>n.replace('Volatility ','V').replace(' (1s)','·1s');
+function pickHTML(){const all=mkList(),off=all.filter(p=>!isOn(p));
+  if(S.mk==='vol')return`<div class="card" style="padding:10px 12px"><div class="row" style="margin-bottom:8px"><b style="flex:1;font-size:13px">Indices to trade <span class="mut">· ${all.length-off.length}/${all.length}</span></b>${off.length?'<button class="lnk" data-allon="1" style="font-size:12px">All on</button>':''}</div><div class="chips">${all.map(p=>`<button data-on="${esc(p.k)}" class="${isOn(p)?'on':''}" style="padding:6px 10px;font-size:12px">${esc(shortN(p.name))}</button>`).join('')}</div></div>`;
+  return off.length?`<div class="card mut" style="padding:10px 12px;font-size:13px">${off.length} pair${off.length>1?'s':''} turned off (${off.map(p=>esc(p.name)).join(', ')}) · <button class="lnk" data-allon="1">Turn all on</button></div>`:''}
 function mkList(){return Object.values(pairs).filter(p=>p.mk===S.mk&&tickOk(p))}
 function scanHTML(){
   const up=updatedAt?new Date(updatedAt).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'--:--';
-  let h=`<h1>Scanner</h1><div class="sub"><span>Best pairs right now</span><small>Updated ${up}</small></div>${segHTML()}${expHTML()}${feedLine()}${scanBar()}`;
+  let h=`<h1>Scanner</h1><div class="sub"><span>Best pairs right now</span><small>Updated ${up}</small></div>${segHTML()}${expHTML()}${feedLine()}${scanBar()}${pickHTML()}`;
   if(Date.now()<skelUntil)return h+'<div class="skel"></div>'.repeat(6);
   if(S.mk==='fx'&&fxClosed)return h+`<div class="card empty">${esc(fxClosed)}</div>`;
-  const ps=mkList().filter(p=>p.lt);
+  const ps=mkList().filter(p=>p.lt&&isOn(p));
+  if(!ps.length&&mkList().some(p=>p.lt))return h+'<div class="card empty">Every one is turned off. Turn some on above.</div>';
   if(!ps.length)return h+(S.mk==='otc'?setupHTML():'<div class="skel"></div>'.repeat(4));
   const ready=ps.filter(p=>p.an&&!p.an.wait),waiting=ps.filter(p=>!p.an||p.an.wait);
   const sc=p=>(sigOf(p.k)?1000:0)+p.an.score*10+(p.an.dir?5:0)+payOf(p)/100;
@@ -807,6 +814,9 @@ document.addEventListener('click',e=>{
   if(T.id==='aRun'){AT.running?stopScan():atStart();render();return}
   if(T.id==='aTest'){atTest();render();return}
   if(T.id==='aClr'){if(confirm('Clear the Deriv trade list on this device? Your Deriv account history is not affected.')){AT.trades=[];saveTr();render()}return}
+  const on=T.closest('[data-on]');if(on){const k=on.dataset.on;S.off=(S.off||[]).includes(k)?S.off.filter(x=>x!==k):(S.off||[]).concat(k);save();$('#view').innerHTML='';render();return}
+  if(T.closest('[data-allon]')){S.off=(S.off||[]).filter(k=>!(pairs[k]&&pairs[k].mk===S.mk));save();$('#view').innerHTML='';render();return}
+  if(T.closest('[data-offlose]')&&BT){const o=btStats(BT);for(const[n,q]of Object.entries(o.pairs))if(q.p<0){const pp=Object.values(pairs).find(z=>z.mk===BT.mk&&z.name===n);if(pp&&isOn(pp))S.off=(S.off||[]).concat(pp.k)}save();$('#view').innerHTML='';render();toast('Losing ones turned off');return}
   const dm=T.closest('[data-dm]');if(dm){S.dirMax=+dm.dataset.dm;save();$('#view').innerHTML='';render();return}
   const bp=T.closest('[data-bp]');if(bp){S.btPages=+bp.dataset.bp;save();$('#view').innerHTML='';render();return}
   if(T.id==='clr'){if(confirm('Clear all history?')){LOG=[];save();render()}return}
