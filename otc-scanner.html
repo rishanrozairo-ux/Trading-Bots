@@ -122,7 +122,7 @@ const $=s=>document.querySelector(s);
 const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ICON={up:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',down:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 5v14M5 12l7 7 7-7"/></svg>',none:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 12h12"/></svg>'};
 
-let S={galeMode:'same',maxTrades:0,reverse:false,mk:'otc',exp:15,minScore:5,gales:0,mult:0,sound:true,fav:[],pay:{},fxPay:82,volPay:95,feedUrl:'',amt:10,strictOtc:true,stake:1,tp:0,sl:0,btPages:6};
+let S={galeMode:'same',maxTrades:0,reverse:false,mk:'otc',exp:15,minScore:5,gales:0,mult:0,sound:true,fav:[],pay:{},fxPay:82,volPay:95,feedUrl:'',amt:10,strictOtc:true,stake:1,tp:0,sl:0,btPages:6,maxStake:0,capMode:'reset'};
 try{Object.assign(S,JSON.parse(localStorage.getItem('otcs_set')||'{}'))}catch(e){}
 /* 5s exists only on the Volatility tab, as 5-tick contracts on the 1-second indices */
 const expList=()=>S.mk==='vol'?[5].concat(EXP):EXP;
@@ -224,7 +224,10 @@ function startScan(){scan={on:true,id:Date.now(),pnl:0,n:0,w:0,l:0,taken:0,lvl:0
 /* gale modes: 'same' = re-enter the same signal right after a loss; 'next' = raise the stake on the next signal, back to base after a win */
 const nextMode=()=>S.galeMode==='next'&&S.gales>0;
 const lvlAfter=(lvl,r,max)=>r==='W'?0:r==='L'?(lvl>=max?0:lvl+1):lvl; /* a loss at the top level also resets */
-const galeTxt=()=>S.gales?(nextMode()?`martingale ${S.gales} on next signal`:`gale ${S.gales}`):'gale off';
+const galeTxt=()=>S.gales?(nextMode()?`martingale ${S.gales} on next signal`:`gale ${S.gales}`)+capTxt():'gale off';
+const capTxt=()=>S.maxStake>0?` · max $${S.maxStake}${S.capMode==='cap'?' (stay)':' (reset)'}`:'';
+/* multiplier for step k when stakes may not go over max: cap mode holds at max, reset mode returns null (step not allowed) */
+function capK(base,mult,k,max,mode){const x=mult**k;if(!(max>0)||!k||base*x<=max+1e-9)return x;return mode==='cap'?Math.max(1,max/base):null}
 /* trades per session: after the preset number of signals, take no more; stop once the last one (and its gales) has finished */
 const quotaFull=()=>S.maxTrades>0&&(scan.taken||0)>=S.maxTrades;
 function quotaCheck(){
@@ -235,7 +238,9 @@ function quotaCheck(){
 }
 function stopScan(msg){scan.on=false;scan.msg=msg||'';if(AT.running){AT.running=false;alog('Auto-trading stopped'+(msg?': '+msg:' with the scan.'))}if(msg){beep('down',3);toast(msg)}render()}
 function checkLimits(){if(!scan.on||AT.running)return; /* when auto-trading, the limits use real Deriv P/L instead */if(S.tp>0&&scan.pnl>=S.tp)stopScan(`Take profit reached: +$${scan.pnl.toFixed(2)}. Scan stopped.`);else if(S.sl>0&&scan.pnl<=-S.sl)stopScan(`Stop loss reached: -$${Math.abs(scan.pnl).toFixed(2)}. Scan stopped.`)}
-function newSig(p,dir,o){const pay=payOf(p),nx=nextMode()&&!(o&&o.manual),m=galeMult(pay),lv=scan.lvl||0;return Object.assign({id:p.lt+p.k+Math.random().toString(36).slice(2,6),k:p.k,mk:p.mk,name:p.name,dir,score:p.an?p.an.score:0,sid:scan.id,t0:nowOf(p),E:S.exp,g:0,maxG:S.gales,mult:galeMult(pay),pay,steps:[],entry:p.px,dp:p.dp,stake:1},nx?{maxG:0,stake:+(m**lv).toFixed(4),lvl:lv}:{},o)}
+function newSig(p,dir,o){const pay=payOf(p),nx=nextMode()&&!(o&&o.manual),m=galeMult(pay),man=!!(o&&o.manual);let lv=scan.lvl||0,k=m**lv;
+  if(nx){const c=capK(S.stake,m,lv,S.maxStake,S.capMode);if(c==null){lv=0;scan.lvl=0;k=1}else k=c}
+  return Object.assign({id:p.lt+p.k+Math.random().toString(36).slice(2,6),k:p.k,mk:p.mk,name:p.name,dir,score:p.an?p.an.score:0,sid:scan.id,t0:nowOf(p),E:S.exp,g:0,maxG:S.gales,mult:galeMult(pay),pay,steps:[],entry:p.px,dp:p.dp,stake:1,cap:!man&&!nx&&S.maxStake>0&&S.capMode==='cap'?Math.max(1,S.maxStake/S.stake):0},nx?{maxG:0,stake:+k.toFixed(4),lvl:lv}:{},o)}
 function maybeSignal(p){
   const a=p.an;if(!scan.on||!a||!a.dir||a.score<S.minScore||p.mk!==S.mk||!tickOk(p)||sigOf(p.k)||quotaFull())return;
   if(nowOf(p)-p.lt>10)return;
@@ -244,7 +249,7 @@ function maybeSignal(p){
   const dir=tradeDir(p,a.dir),s=newSig(p,dir,{t0:p.lt,rev:revOn(p),ind:a.dir});active.push(s);beep(dir);autoOnSignal(p,s);
   toast(`${p.name}${p.mk==='otc'?' OTC':''}: ${dir==='up'?'UP ▲':'DOWN ▼'}${s.rev?' (REVERSED)':''} · ${fmtTf(S.exp)} · $${S.stake} · ${a.score}/5`);
 }
-function finish(s){let stake=s.stake,pnl=0;for(const st of s.steps){st.stake=stake;if(st.r==='W')pnl+=stake*s.pay/100;else if(st.r==='L'){pnl-=stake;stake*=s.mult}}s.pnl=pnl;s.base=s.steps[0]?s.steps[0].r:'X';const{why,...keep}=s;LOG.unshift(keep);save();
+function finish(s){let stake=s.stake,pnl=0;for(const st of s.steps){st.stake=stake;if(st.r==='W')pnl+=stake*s.pay/100;else if(st.r==='L'){pnl-=stake;stake*=s.mult;if(s.cap)stake=Math.min(stake,s.cap)}}s.pnl=pnl;s.base=s.steps[0]?s.steps[0].r:'X';const{why,...keep}=s;LOG.unshift(keep);save();
   if(!s.manual&&s.lvl!=null&&s.sid===scan.id)scan.lvl=lvlAfter(scan.lvl||0,s.out,S.gales);
   if(!s.manual&&s.sid&&s.sid===scan.id){scan.pnl+=s.pnl*S.stake;scan.n++;if(s.out==='W')scan.w++;else if(s.out==='L')scan.l++;checkLimits()}}
 function settleAll(){
@@ -254,7 +259,8 @@ function settleAll(){
       const d=b-a,r=Math.abs(d)<1e-12?'D':((d>0)===(s.dir==='up')?'W':'L');s.steps.push({r,entry:a,exit:b});
       if(r==='W'){s.out='W';break}
       if(s.g>=s.maxG){s.out=r;break}
-      s.g++;beep(s.dir,2);toast(`GALE ${s.g}: ${s.name} ${s.dir==='up'?'UP ▲':'DOWN ▼'} again now${s.manual?'':' · stake $'+(S.stake*s.mult**s.g).toFixed(2)}`);
+      if(!s.manual&&S.maxStake>0&&S.capMode!=='cap'&&S.stake*s.mult**(s.g+1)>S.maxStake+1e-9){s.out=r;s.capped=1;break}
+      s.g++;beep(s.dir,2);toast(`GALE ${s.g}: ${s.name} ${s.dir==='up'?'UP ▲':'DOWN ▼'} again now${s.manual?'':' · stake $'+(S.stake*(s.cap?Math.min(s.mult**s.g,s.cap):s.mult**s.g)).toFixed(2)}`);
     }
     if(s.out){s.endT=nw;lastDone[s.k]=s;if(s.steps.length)finish(s);
       if(s.manual&&s.steps.length){const r=s.out;toast(r==='W'?`${s.name}: WIN +$${s.pnl.toFixed(2)}`:r==='L'?`${s.name}: LOSS -$${Math.abs(s.pnl).toFixed(2)}`:`${s.name}: draw`)}}
@@ -357,6 +363,8 @@ function autoOnSignal(p,s){
   if(AT.busy.size>=A.maxOpen){alog(`${p.name} skipped: ${A.maxOpen} trades already running.`);return}
   let stake=Math.max(0.35,+S.stake),lvl=null;
   if(nextMode()){lvl=AT.lvl||0;const m=S.mult||AT.lastM||galeMult(payOf(p));stake=Math.max(0.35,+(S.stake*m**lvl).toFixed(2));
+    if(lvl&&S.maxStake>0&&stake>S.maxStake){if(S.capMode==='cap'){stake=Math.max(0.35,+(+S.maxStake).toFixed(2));alog(`Martingale level ${lvl}: stake held at your max stake $${stake.toFixed(2)}.`)}
+      else{alog(`Martingale level ${lvl} needs $${stake.toFixed(2)}, above your max stake. Back to base stake.`);AT.lvl=lvl=0;stake=Math.max(0.35,+S.stake)}}
     if(lvl&&S.sl>0&&AT.pnl-stake<-S.sl){alog(`Martingale level ${lvl} skipped: losing ${stake.toFixed(2)} would go past your stop loss. Back to base stake.`);AT.lvl=lvl=0;stake=Math.max(0.35,+S.stake)}}
   AT.busy.add(p.k);place({k:p.k,dsym:p.dsym,name:p.name,dir:s.dir,step:0,stake,E:s.E,maxG:nextMode()?0:S.gales,lvl});
 }
@@ -385,8 +393,10 @@ function onPOC(c,sub){
   alog(`${profit>0?'WIN':profit<0?'LOSS':'DRAW'} ${ch.name}${ch.step?' (gale '+ch.step+')':''} ${profit>=0?'+':''}${profit.toFixed(2)} · session ${AT.pnl>=0?'+':''}${AT.pnl.toFixed(2)}`);
   if(ch.pay>ch.buy){const rr=(ch.pay-ch.buy)/ch.buy;AT.lastM=+((1+rr)/rr).toFixed(2)}
   if(profit<=0&&!ch.test&&ch.step<ch.maxG&&AT.running){
-    const r=ch.pay>ch.buy?(ch.pay-ch.buy)/ch.buy:0.9,m=S.mult||(1+r)/r,next=+(ch.buy*m).toFixed(2);
-    if(S.sl>0&&AT.pnl-next<-S.sl){alog(`Gale ${ch.step+1} skipped: losing it would go past your stop loss.`);chainDone(ch,'L')}
+    const r=ch.pay>ch.buy?(ch.pay-ch.buy)/ch.buy:0.9,m=S.mult||(1+r)/r;let next=+(ch.buy*m).toFixed(2),over=false;
+    if(S.maxStake>0&&next>S.maxStake){if(S.capMode==='cap')next=Math.max(0.35,+(+S.maxStake).toFixed(2));else over=true}
+    if(over){alog(`Gale ${ch.step+1} skipped: $${next.toFixed(2)} is above your max stake. Back to base stake.`);chainDone(ch,'L')}
+    else if(S.sl>0&&AT.pnl-next<-S.sl){alog(`Gale ${ch.step+1} skipped: losing it would go past your stop loss.`);chainDone(ch,'L')}
     else{beep(ch.dir,2);place(Object.assign({},ch,{step:ch.step+1,stake:next,cid:null}))}
   }else chainDone(ch,profit>0?'W':'L');
   if(AT.running&&!ch.test){if(S.tp>0&&AT.pnl>=S.tp)stopScan(`Take profit reached on Deriv: +${AT.pnl.toFixed(2)} ${AT.cur}. Scan and auto-trading stopped.`);else if(S.sl>0&&AT.pnl<=-S.sl)stopScan(`Stop loss reached on Deriv: ${AT.pnl.toFixed(2)} ${AT.cur}. Scan and auto-trading stopped.`)}
@@ -480,7 +490,7 @@ async function runBT(){
   const list=Object.values(pairs).filter(p=>p.mk===mk&&p.dsym&&tickOk(p));
   if(!list.length){toast(mk==='fx'?(fxClosed||'The Currencies feed is not connected yet'):'The Volatility feed is not connected yet');return}
   const pay=mk==='vol'?S.volPay:S.fxPay;
-  btRun=true;BT={mk,next:nextMode(),simG:nextMode()?0:S.gales,rev:!!S.reverse,E,min:S.minScore,gales:S.gales,pay,mult:galeMult(pay),stake:S.stake,tp:S.tp,sl:S.sl,pages:S.btPages,done:0,total:list.length,tr:[],sc:[0,0,0,0,0,0],err:'',from:0,to:0,note:''};render();
+  btRun=true;BT={mk,next:nextMode(),simG:nextMode()?0:S.gales,rev:!!S.reverse,E,min:S.minScore,gales:S.gales,pay,mult:galeMult(pay),stake:S.stake,maxStake:S.maxStake,capMode:S.capMode,tp:S.tp,sl:S.sl,pages:S.btPages,done:0,total:list.length,tr:[],sc:[0,0,0,0,0,0],err:'',from:0,to:0,note:''};render();
   for(const p of list){try{await(mk==='fx'?btFx:btVol)(p,E,cf,BT.tr)}catch(e){BT.err=e.message}BT.done++;BT.note='';render();await btYield()}
   btRun=false;render();
 }
@@ -488,9 +498,12 @@ function btStats(B){
   const tr=B.tr.slice().sort((a,b)=>a.t-b.t),pay=B.pay/100,o={n:tr.length,bw:0,bl:0,bd:0,gw:0,gl:0,by:[0,0,0,0],pnl:0,dd:0,worst:0,tpHit:0,slHit:0,pairs:{}};
   let peak=0,streak=0,cum=0,lvl=0;
   for(const x of tr){
-    const b=x.s[0],out=x.s.at(-1);let stake=B.stake,p=0;
-    if(B.next){stake=B.stake*B.mult**lvl;p=b==='W'?stake*pay:b==='L'?-stake:0;if(b==='W'){o.gw++;o.by[lvl]++}else if(b==='L'&&lvl>=B.gales)o.gl++;lvl=lvlAfter(lvl,b,B.gales)}
-    else{for(const r of x.s){if(r==='W')p+=stake*pay;else if(r==='L'){p-=stake;stake*=B.mult}}if(out==='W'){o.gw++;o.by[x.s.length-1]++}else if(out==='L')o.gl++}
+    const b=x.s[0];let stake=B.stake,p=0;
+    if(B.next){stake=B.stake*capK(B.stake,B.mult,lvl,B.maxStake,B.capMode);p=b==='W'?stake*pay:b==='L'?-stake:0;if(b==='W'){o.gw++;o.by[lvl]++}else if(b==='L'&&lvl>=B.gales)o.gl++;
+      const nl=lvlAfter(lvl,b,B.gales);if(nl>lvl&&capK(B.stake,B.mult,nl,B.maxStake,B.capMode)==null){o.gl++;lvl=0}else lvl=nl}
+    else{let out=null,n=0;const mx=B.maxStake>0?Math.max(B.stake,B.maxStake):0;
+      for(const r of x.s){if(n&&mx&&B.capMode!=='cap'&&stake>mx+1e-9)break;n++;out=r;if(r==='W')p+=stake*pay;else if(r==='L'){p-=stake;stake*=B.mult;if(mx&&B.capMode==='cap')stake=Math.min(stake,mx)}}
+      if(out==='W'){o.gw++;o.by[n-1]++}else if(out==='L')o.gl++}
     if(b==='W')o.bw++;else if(b==='L')o.bl++;else o.bd++;
     o.pnl+=p;peak=Math.max(peak,o.pnl);o.dd=Math.min(o.dd,o.pnl-peak);
     if(b==='L'){streak++;o.worst=Math.max(o.worst,streak)}else if(b==='W')streak=0;
@@ -498,7 +511,7 @@ function btStats(B){
     const q=o.pairs[x.n]||(o.pairs[x.n]={w:0,l:0,p:0});if(b==='W')q.w++;else if(b==='L')q.l++;q.p+=p;
   }
   o.bwr=o.bw+o.bl?o.bw/(o.bw+o.bl)*100:0;o.gwr=B.next?(o.gw+o.bl?o.gw/(o.gw+o.bl)*100:0):(o.gw+o.gl?o.gw/(o.gw+o.gl)*100:0);o.be=100/(1+pay);o.basePL=(o.bw*pay-o.bl)*B.stake;
-  o.fullCost=B.stake*[...Array(B.gales+1)].reduce((a,_,k)=>a+B.mult**k,0);return o;
+  o.fullCost=B.stake*[...Array(B.gales+1)].reduce((a,_,k)=>{const c=capK(B.stake,B.mult,k,B.maxStake,B.capMode);return c==null?a:a+c},0);return o;
 }
 function btHTML(){
   const mk=S.mk,E=S.exp,$$=v=>(v>=0?'+$':'-$')+Math.abs(v).toFixed(2);
@@ -516,7 +529,7 @@ function btHTML(){
     h+=`<div style="margin-top:14px"><div class="${v[1]}" style="font-size:20px;font-weight:800">${v[0]}</div><p class="mut" style="font-size:13px;margin:4px 0 0">${v[2]}</p>
     <div class="lbl">WITHOUT GALE (THE TRUE EDGE TEST)</div>${row4([[o.bw,'Wins','grn-t'],[o.bl,'Losses','dn-t'],[o.bwr.toFixed(1)+'%','Win rate'],[$$(o.basePL),'P/L',o.basePL>=0?'grn-t':'dn-t']])}
     <p class="mut" style="font-size:12px;margin:8px 0 0">Break-even ${o.be.toFixed(1)}% at ${BT.pay}% payout · ${o.bd} draws · worst losing streak ${o.worst}</p>
-    ${G?`<div class="lbl">${BT.next?`WITH MARTINGALE ON NEXT SIGNAL · ${G} LEVEL${G>1?'S':''} · RESET AFTER WIN (${BT.mult}×)`:`WITH GALE UP TO ${G} (${BT.mult}× STAKE)`}</div>${row4([[o.gw,'Wins','grn-t'],[o.gl,BT.next?'Top-level losses':'Full losses','dn-t'],[o.gwr.toFixed(1)+'%','Win rate'],[$$(o.pnl),'P/L',o.pnl>=0?'grn-t':'dn-t']])}
+    ${G?`<div class="lbl">${BT.next?`WITH MARTINGALE ON NEXT SIGNAL · ${G} LEVEL${G>1?'S':''} · RESET AFTER WIN (${BT.mult}×)`:`WITH GALE UP TO ${G} (${BT.mult}× STAKE)`}${BT.maxStake>0?` · MAX $${BT.maxStake} (${BT.capMode==='cap'?'STAY AT MAX':'RESET'})`:''}</div>${row4([[o.gw,'Wins','grn-t'],[o.gl,BT.next?'Top-level losses':'Full losses','dn-t'],[o.gwr.toFixed(1)+'%','Win rate'],[$$(o.pnl),'P/L',o.pnl>=0?'grn-t':'dn-t']])}
     <p class="mut" style="font-size:12px;margin:8px 0 0">Won on: ${BT.next?'base stake':'first entry'} ${o.by[0]}${[1,2,3].filter(k=>k<=G).map(k=>` · ${BT.next?'level':'gale'} ${k} ${o.by[k]}`).join('')}. ${BT.next?`A losing run through all ${G+1} stakes costs`:'Each full loss costs'} <b style="color:var(--ink)">$${o.fullCost.toFixed(2)}</b>. Biggest drop from a peak: <b class="dn-t">$${Math.abs(o.dd).toFixed(2)}</b>.</p>`:''}
     ${BT.tp||BT.sl?`<p class="mut" style="font-size:12px;margin:8px 0 0">With take profit ${BT.tp?'$'+BT.tp:'off'} and stop loss ${BT.sl?'$'+BT.sl:'off'}: <b class="grn-t">${o.tpHit}</b> sessions reached take profit, <b class="dn-t">${o.slHit}</b> hit stop loss.</p>`:''}
     <p class="mut" style="font-size:12px;margin:8px 0 0">${o.n} trades${BT.rev?' · <b class="caut">reversed</b>':''} · stake $${BT.stake} · scores seen: ${[5,4,3].map(k=>k+'/5 ×'+BT.sc[k]).join(', ')}${BT.from?' · '+fd(BT.from)+' → '+fd(BT.to):''}</p>
@@ -671,6 +684,8 @@ function profileHTML(){
   <div class="lbl">GALE (MARTINGALE)</div><div class="card"><div class="set" style="display:block"><span>Gale mode<br><small class="mut"><b style="color:var(--ink)">Same signal:</b> after a loss, enter again at once at a bigger stake. <b style="color:var(--ink)">Next signal:</b> one trade per signal; after a loss the next signal uses a bigger stake, and after a win it goes back to the base stake (also after losing at the top level).</small></span><div class="chips" style="margin-top:8px">${[['same','Same signal'],['next','Next signal · reset after win']].map(([k,l])=>`<button data-gm="${k}" class="${S.galeMode===k?'on':''}">${l}</button>`).join('')}</div></div>
   <div class="set"><span>Gale levels<br><small class="mut">How many times the stake can be raised after losses</small></span><div class="chips">${[0,1,2,3].map(g=>`<button data-g="${g}" class="${S.gales===g?'on':''}">${g?g:'Off'}</button>`).join('')}</div></div>
   <div class="set"><span>Stake multiplier<br><small class="mut">Auto recovers the losses plus one win at the pair's payout</small></span><div class="chips">${[0,2,2.2,2.5].map(x=>`<button data-mu="${x}" class="${S.mult===x?'on':''}">${x?x+'×':'Auto'}</button>`).join('')}</div></div>
+  ${nm('maxStake','Max stake $','Highest stake a gale or martingale step may use. 0 = no limit',0,0.01)}
+  <div class="set" style="display:block"><span>When the next stake would go over the max<br><small class="mut"><b style="color:var(--ink)">Back to base stake:</b> that step is not taken; the run counts as a loss and the next trade starts at the base stake. <b style="color:var(--ink)">Stay at max stake:</b> keep trading at the max stake until a win or the last level.</small></span><div class="chips" style="margin-top:8px">${[['reset','Back to base stake'],['cap','Stay at max stake']].map(([k,l])=>`<button data-cm="${k}" class="${S.capMode===k?'on':''}">${l}</button>`).join('')}</div></div>
   ${sl('fxPay','Currencies payout %','OTC payouts are set per pair (tap the payout in a pair)',60,95,1,S.fxPay)}${sl('volPay','Volatility payout %','Set this to the payout Deriv shows you',50,99,1,S.volPay)}
   <div class="set"><span>Volatility backtest history<br><small class="mut">Blocks of 5,000 ticks per index (more = longer test)</small></span><div class="chips">${[2,6,10,20].map(x=>`<button data-bp="${x}" class="${S.btPages===x?'on':''}">${x}</button>`).join('')}</div></div></div>
   <div class="lbl">OTC FEED</div><div class="card">
@@ -773,6 +788,7 @@ document.addEventListener('click',e=>{
   if(T.closest('#payEd')){const p=pairs[detK];const v=prompt(`Payout % for ${p.name}${p.mk==='otc'?' OTC':''} on Binodex`,payOf(p));if(v!=null&&+v>0&&+v<=100){S.pay[p.k]=Math.round(+v);save();$('#det').innerHTML='';renderDet()}return}
   if(T.id==='feedSave'){S.feedUrl=$('#feedUrl').value.trim();save();connectCustom();toast(S.feedUrl?'Connecting custom feed…':'Custom feed off');return}
   if(T.closest('#btGo')){runBT();return}
+  const cm=T.closest('[data-cm]');if(cm){S.capMode=cm.dataset.cm;save();$('#view').innerHTML='';render();return}
   const gm=T.closest('[data-gm]');if(gm){S.galeMode=gm.dataset.gm;save();$('#view').innerHTML='';render();return}
   const mt=T.closest('[data-mt]');if(mt){S.maxTrades=+mt.dataset.mt;save();const f=$('[data-k="maxTrades"]');if(f)f.value=S.maxTrades;render();return}
   if(T.closest('#scanBtn')){scan.on?stopScan():startScan();return}
