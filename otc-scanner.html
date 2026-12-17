@@ -122,7 +122,7 @@ const $=s=>document.querySelector(s);
 const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ICON={up:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',down:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 5v14M5 12l7 7 7-7"/></svg>',none:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 12h12"/></svg>'};
 
-let S={galeMode:'same',maxTrades:10,reverse:false,mk:'otc',exp:15,minScore:5,gales:2,mult:0,sound:true,fav:[],pay:{},fxPay:82,volPay:95,feedUrl:'',amt:10,strictOtc:true,stake:0.35,tp:3,sl:3,btPages:6,maxStake:0,capMode:'reset',dirMax:1,v:10,off:[],noCaut:true,cyc:true,cycLen:5,cycN:2,cycTp:0,cycSl:0,trg:false,trgG:3,trgN:1,trgReal:1,trgRG:-1,trgSkip:1,hideSh:false};
+let S={galeMode:'same',maxTrades:10,reverse:false,mk:'otc',exp:15,minScore:5,gales:2,mult:0,sound:true,fav:[],pay:{},fxPay:82,volPay:95,feedUrl:'',amt:10,strictOtc:true,stake:0.35,tp:3,sl:3,btPages:6,maxStake:0,capMode:'reset',dirMax:1,v:10,off:[],noCaut:true,cyc:true,cycLen:5,cycN:2,cycTp:0,cycSl:0,trg:false,trgG:3,trgN:1,trgReal:1,trgRG:-1,trgSkip:1,hideSh:false,hideTr:false};
 try{const o=JSON.parse(localStorage.getItem('otcs_set')||'{}');if(!(o.v>=2)&&!o.sl)o.sl=10;if(!(o.v>=3)&&!o.tp)o.tp=10;if(!(o.v>=4)&&!o.maxTrades)o.maxTrades=10;if(!(o.v>=5)&&(o.stake==null||+o.stake===1))o.stake=0.35;if(!(o.v>=6)&&(!o.tp||+o.tp===10))o.tp=3;if(!(o.v>=7)&&(!o.sl||+o.sl===10))o.sl=3;if(!(o.v>=8)&&!o.gales)o.gales=2;if(!(o.v>=9)&&(o.dirMax==null||+o.dirMax===3))o.dirMax=1;if(!(o.v>=10)&&(o.cycN==null||+o.cycN===1))o.cycN=2;o.v=10;Object.assign(S,o)}catch(e){} /* v2/v3: stop loss, then take profit, default to $10, once */
 /* 5s exists only on the Volatility tab, as 5-tick contracts on the 1-second indices */
 const expList=()=>S.mk==='vol'?[5].concat(EXP):EXP;
@@ -316,7 +316,9 @@ function trgStats(){const o={n:TL.length,sh:0,re:0,f:0,rf:0,rp:0,max:0,cur:0,his
     if(x.f){o.f++;run++;if(run>o.max)o.max=run}else if(x.o==='W'){if(run)o.hist[run]=(o.hist[run]||0)+1;run=0}}
   o.cur=run;if(run)o.hist[run]=(o.hist[run]||0)+1;o.rate=o.n?o.f/o.n*100:0;return o}
 function trgHTML(){const o=trgStats(),last=TL.slice(-60);
-  return`<div class="lbl">TRIGGER MODE RECORD</div><div class="card">
+  const head=`<div class="lbl" style="display:flex;align-items:center"><span style="flex:1">TRIGGER MODE RECORD</span><button class="lnk" id="trHide" style="font-size:12px;letter-spacing:0">${S.hideTr?'Show':'Hide'}</button></div>`;
+  if(S.hideTr)return head+`<p class="mut" style="font-size:12px;margin:0 0 8px">Hidden. It keeps recording in the background (${o.n} trade${o.n===1?'':'s'} so far).</p>`;
+  return head+`<div class="card">
   ${!o.n?`<p class="mut" style="font-size:13px;margin:0">No finished trades yet. Press Start auto-trading; every shadow and real trade is recorded here.</p>`:`
   <div class="stats"><div><b>${o.n}</b><small class="mut">Trades</small></div><div><b class="dn-t">${o.f}</b><small class="mut">Full losses</small></div><div><b>${o.rate.toFixed(1)}%</b><small class="mut">Full-loss rate</small></div><div><b class="dn-t">${o.max}</b><small class="mut">Most in a row</small></div></div>
   <p class="mut" style="font-size:12px;margin:8px 0 0">${o.sh} shadow · ${o.re} real. Runs of full losses in a row (between wins): ${Object.entries(o.hist).map(([L,c])=>`<b style="color:var(--ink)">${L}</b>×${c}`).join(' · ')||'none'}</p>
@@ -948,6 +950,7 @@ document.addEventListener('click',e=>{
   const cm=T.closest('[data-cm]');if(cm){S.capMode=cm.dataset.cm;save();$('#view').innerHTML='';render();return}
   const gm=T.closest('[data-gm]');if(gm){S.galeMode=gm.dataset.gm;save();$('#view').innerHTML='';render();return}
   const trg_=T.closest('[data-trg-rg]');if(trg_){S.trgRG=+trg_.dataset.trgRg;save();$('#view').innerHTML='';render();return}
+  if(T.id==='trHide'){S.hideTr=!S.hideTr;save();render();return}
   if(T.id==='shHide'){S.hideSh=!S.hideSh;save();render();return}
   const tgg=T.closest('[data-tgg]');if(tgg){S.trgG=+tgg.dataset.tgg;save();$('#view').innerHTML='';render();return}
   if(T.id==='dCsv'){derivCSV();return}
