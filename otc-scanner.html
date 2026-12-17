@@ -122,7 +122,7 @@ const $=s=>document.querySelector(s);
 const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ICON={up:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',down:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 5v14M5 12l7 7 7-7"/></svg>',none:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 12h12"/></svg>'};
 
-let S={galeMode:'same',maxTrades:10,reverse:false,mk:'otc',exp:15,minScore:5,gales:2,mult:0,sound:true,fav:[],pay:{},fxPay:82,volPay:95,feedUrl:'',amt:10,strictOtc:true,stake:0.35,tp:3,sl:3,btPages:6,maxStake:0,capMode:'reset',dirMax:1,v:9,off:[],noCaut:true};
+let S={galeMode:'same',maxTrades:10,reverse:false,mk:'otc',exp:15,minScore:5,gales:2,mult:0,sound:true,fav:[],pay:{},fxPay:82,volPay:95,feedUrl:'',amt:10,strictOtc:true,stake:0.35,tp:3,sl:3,btPages:6,maxStake:0,capMode:'reset',dirMax:1,v:9,off:[],noCaut:true,cyc:true,cycLen:5,cycN:1};
 try{const o=JSON.parse(localStorage.getItem('otcs_set')||'{}');if(!(o.v>=2)&&!o.sl)o.sl=10;if(!(o.v>=3)&&!o.tp)o.tp=10;if(!(o.v>=4)&&!o.maxTrades)o.maxTrades=10;if(!(o.v>=5)&&(o.stake==null||+o.stake===1))o.stake=0.35;if(!(o.v>=6)&&(!o.tp||+o.tp===10))o.tp=3;if(!(o.v>=7)&&(!o.sl||+o.sl===10))o.sl=3;if(!(o.v>=8)&&!o.gales)o.gales=2;if(!(o.v>=9)&&(o.dirMax==null||+o.dirMax===3))o.dirMax=1;o.v=9;Object.assign(S,o)}catch(e){} /* v2/v3: stop loss, then take profit, default to $10, once */
 /* 5s exists only on the Volatility tab, as 5-tick contracts on the 1-second indices */
 const expList=()=>S.mk==='vol'?[5].concat(EXP):EXP;
@@ -224,7 +224,25 @@ const sigOf=k=>active.find(s=>s.k===k);
 const flip=d=>d==='up'?'down':d==='down'?'up':d;
 const revOn=p=>!!S.reverse&&p&&p.mk!=='otc';
 const tradeDir=(p,d)=>revOn(p)?flip(d):d;
-function startScan(){dirRun={};scan={on:true,id:Date.now(),pnl:0,n:0,w:0,l:0,taken:0,lvl:0,msg:''};render()}
+/* ---------- Session cycle: sessions of cycLen trades run back to back until Stop. Each is a shadow session (tracked, no money)
+   until cycN shadow sessions in a row had a full loss (a signal that lost every gale step); then the next session is real.
+   After a real session it goes back to shadow. Every finished session is recorded in CY.seq. ---------- */
+let CY={seq:[]};try{CY=Object.assign({seq:[]},JSON.parse(localStorage.getItem('otcs_cyc')||'{}'))}catch(e){}
+let cyStreak=0;
+const cySave=()=>{try{localStorage.setItem('otcs_cyc',JSON.stringify(CY))}catch(e){}};
+const cyN=()=>Math.max(1,Math.round(+S.cycN)||1),sessLen=()=>S.cyc?Math.max(1,Math.round(+S.cycLen)||1):S.maxTrades;
+const shadowNow=()=>!!(scan.cyc&&!scan.real),atSP=()=>AT.pnl-(scan.p0||0);
+function isFull(x){if(!x.steps||!x.steps.length||x.out==='W'||x.out==='X')return false;return x.lvl!=null?x.lvl>=S.gales:(x.steps.length>=x.maxG+1||!!x.capped)}
+function startScan(){dirRun={};cyStreak=0;scan={on:true,id:Date.now(),pnl:0,n:0,w:0,l:0,taken:0,lvl:0,msg:'',cyc:!!S.cyc,real:false,no:1,p0:AT.pnl||0,w0:AT.w,l0:AT.l};render()}
+function cycleEnd(){
+  const sig=LOG.filter(x=>x.sid===scan.id&&!x.manual&&x.steps&&x.steps.length),real=!!scan.real,au=!!(real&&scan.auto);
+  /* a real session counts Deriv's own results: a full loss is a gale chain Deriv settled as lost */
+  const w=au?AT.w-scan.w0:sig.filter(x=>x.out==='W').length,n=au?w+AT.l-scan.l0:sig.length,full=au?n>w:sig.some(isFull),pnl=au?atSP():scan.pnl*1;
+  CY.seq.push({m:real?'R':'S',f:full?1:0,n,w,p:+pnl.toFixed(2),au:au?1:0,t:Math.floor(Date.now()/1000)});if(CY.seq.length>5000)CY.seq=CY.seq.slice(-5000);cySave();
+  cyStreak=real?0:full?cyStreak+1:0;const nr=!real&&cyStreak>=cyN();if(nr)cyStreak=0;
+  const msg=`Session #${scan.no} ${real?'REAL':'shadow'}: ${full?'FULL LOSS':'no full loss'} · ${w}W ${n-w}L · ${au?'Deriv ':real?'':'shadow '}P/L ${pnl>=0?'+':'-'}$${Math.abs(pnl).toFixed(2)}${nr?' → next session is REAL':real?' → back to shadow':''}`;
+  if(AT.running)alog(msg);toast(msg);if(nr)beep('up',3);
+  scan={on:true,id:Date.now(),pnl:0,n:0,w:0,l:0,taken:0,lvl:scan.lvl||0,msg,cyc:true,real:nr,no:scan.no+1,p0:AT.pnl,w0:AT.w,l0:AT.l,auto:scan.auto};render()}
 /* gale modes: 'same' = re-enter the same signal right after a loss; 'next' = raise the stake on the next signal, back to base after a win */
 const nextMode=()=>S.galeMode==='next'&&S.gales>0;
 const lvlAfter=(lvl,r,max)=>r==='W'?0:r==='L'?(lvl>=max?0:lvl+1):lvl; /* a loss at the top level also resets */
@@ -233,15 +251,16 @@ const capTxt=()=>S.maxStake>0?` · max $${S.maxStake}${S.capMode==='cap'?' (stay
 /* multiplier for step k when stakes may not go over max: cap mode holds at max, reset mode returns null (step not allowed) */
 function capK(base,mult,k,max,mode){const x=mult**k;if(!(max>0)||!k||base*x<=max+1e-9)return x;return mode==='cap'?Math.max(1,max/base):null}
 /* trades per session: after the preset number of signals, take no more; stop once the last one (and its gales) has finished */
-const quotaFull=()=>S.maxTrades>0&&(scan.taken||0)>=S.maxTrades;
+const quotaFull=()=>!!scan.ended||(sessLen()>0&&(scan.taken||0)>=sessLen());
 function quotaCheck(){
   if(!scan.on||!quotaFull())return;
   if(active.some(x=>!x.manual&&x.sid===scan.id))return;
   if(AT.running&&AT.busy.size)return;
+  if(scan.cyc){cycleEnd();return}
   stopScan(`Session complete: ${scan.taken} trade${scan.taken>1?'s':''} taken. P/L ${(AT.running?AT.pnl:scan.pnl)>=0?'+':'-'}$${Math.abs(AT.running?AT.pnl:scan.pnl).toFixed(2)}.`);
 }
 function stopScan(msg){scan.on=false;scan.msg=msg||'';if(AT.running){AT.running=false;alog('Auto-trading stopped'+(msg?': '+msg:' with the scan.'))}if(msg){beep('down',3);toast(msg)}render()}
-function checkLimits(){if(!scan.on||AT.running)return; /* when auto-trading, the limits use real Deriv P/L instead */if(S.tp>0&&scan.pnl>=S.tp)stopScan(`Take profit reached: +$${scan.pnl.toFixed(2)}. Scan stopped.`);else if(S.sl>0&&scan.pnl<=-S.sl)stopScan(`Stop loss reached: -$${Math.abs(scan.pnl).toFixed(2)}. Scan stopped.`)}
+function checkLimits(){if(!scan.on||AT.running||scan.cyc)return; /* when auto-trading, the limits use real Deriv P/L instead */if(S.tp>0&&scan.pnl>=S.tp)stopScan(`Take profit reached: +$${scan.pnl.toFixed(2)}. Scan stopped.`);else if(S.sl>0&&scan.pnl<=-S.sl)stopScan(`Stop loss reached: -$${Math.abs(scan.pnl).toFixed(2)}. Scan stopped.`)}
 function newSig(p,dir,o){const pay=payOf(p),nx=nextMode()&&!(o&&o.manual),m=galeMult(pay),man=!!(o&&o.manual);let lv=scan.lvl||0,k=m**lv;
   if(nx){const c=capK(S.stake,m,lv,S.maxStake,S.capMode);if(c==null){lv=0;scan.lvl=0;k=1}else k=c}
   return Object.assign({id:p.lt+p.k+Math.random().toString(36).slice(2,6),k:p.k,mk:p.mk,name:p.name,dir,score:p.an?p.an.score:0,sid:scan.id,t0:nowOf(p),E:S.exp,g:0,maxG:S.gales,mult:galeMult(pay),pay,steps:[],entry:p.px,dp:p.dp,stake:1,cap:!man&&!nx&&S.maxStake>0&&S.capMode==='cap'?Math.max(1,S.maxStake/S.stake):0},nx?{maxG:0,stake:+k.toFixed(4),lvl:lv}:{},o)}
@@ -262,6 +281,27 @@ function shStats(h){const q=h.seq,w=(q.match(/W/g)||[]).length,l=(q.match(/L/g)|
   return{n:q.length,w,l,d,wr:q.length?w/q.length*100:0,rwr:q.length?l/q.length*100:0,nor:streaks(q,c=>c!=='W'),rev:streaks(q,c=>c!=='L')}}
 function shText(){return Object.values(SH).map(h=>{const o=shStats(h),f=x=>`max loss streak ${x.max} (now ${x.cur}) · streaks ${Object.entries(x.hist).map(([L,c])=>L+'×'+c).join(' ')} · martingale busts 1/2/3/4 levels: ${x.bust.join('/')}`;
   return`${h.name} · ${fmtTf(h.E)} · signal ${h.min}/5${h.nc?' (caution skipped)':''} · ${o.n} shadow trades · W ${o.w} L ${o.l} D ${o.d} (${o.wr.toFixed(1)}%)\n  As signalled: ${f(o.nor)}\n  Reversed (${o.rwr.toFixed(1)}%): ${f(o.rev)}`}).join('\n')}
+function cyStats(){const q=CY.seq,o={n:q.length,sh:0,re:0,fs:0,fr:0,rp:0,rw:0,rn:0,cur:0,max:0,hist:{},after:[0,1,2,3,4,5].map(()=>[0,0])};let run=0;
+  for(const x of q){const k=Math.min(run,5);o.after[k][0]++;if(x.f)o.after[k][1]++;
+    if(x.m==='R'){o.re++;if(x.f)o.fr++;if(x.au){o.rp+=x.p;o.rw+=x.w;o.rn+=x.n}}else{o.sh++;if(x.f)o.fs++}
+    if(x.f){run++;if(run>o.max)o.max=run}else{if(run)o.hist[run]=(o.hist[run]||0)+1;run=0}}
+  o.cur=run;if(run)o.hist[run]=(o.hist[run]||0)+1;o.rate=o.n?(o.fs+o.fr)/o.n*100:0;return o}
+function cyText(){const o=cyStats();return`Session cycle record · ${o.n} sessions (${o.sh} shadow, ${o.re} real) · ${o.fs+o.fr} with a full loss (${o.rate.toFixed(1)}%)
+Longest run of full-loss sessions in a row: ${o.max} (now ${o.cur}) · runs ${Object.entries(o.hist).map(([L,c])=>L+'×'+c).join(' ')||'none'}
+${o.after.map((a,k)=>`After ${k}${k===5?'+':''} full-loss session${k===1?'':'s'} in a row: next had a full loss ${a[1]}/${a[0]}${a[0]?` (${(a[1]/a[0]*100).toFixed(0)}%)`:''}`).join('\n')}
+Real sessions: ${o.re} · with a full loss ${o.fr} · Deriv P/L ${o.rp>=0?'+':''}${o.rp.toFixed(2)} (${o.rw}W ${o.rn-o.rw}L)`}
+function cycleHTML(){const o=cyStats(),last=CY.seq.slice(-48);
+  const dot=x=>`<span title="${x.m==='R'?'real':'shadow'}${x.f?' · full loss':''}" style="display:inline-grid;place-items:center;width:20px;height:20px;border-radius:6px;margin:1px;font-size:11px;font-weight:800;${x.m==='R'?(x.f?'background:var(--dn);color:#fff':'background:var(--grn);color:#062')+'':x.f?'border:1.5px solid var(--dn);color:var(--dn)':'border:1px solid var(--line);color:var(--mut)'}">${x.m==='R'?'R':x.f?'✕':'·'}</span>`;
+  return`<div class="lbl">SESSION CYCLE RECORD</div><div class="card">
+  ${!o.n?`<p class="mut" style="font-size:13px;margin:0">${S.cyc?`No finished sessions yet. Press Start (or Start auto-trading) and sessions of ${sessLen()} trades are recorded here.`:'The session cycle is off. Turn it on in Profile → Session cycle.'}</p>`:`
+  <div class="stats"><div><b>${o.n}</b><small class="mut">Sessions</small></div><div><b class="dn-t">${o.fs+o.fr}</b><small class="mut">Full-loss</small></div><div><b class="dn-t">${o.max}</b><small class="mut">Most in a row</small></div><div><b>${o.cur}</b><small class="mut">In a row now</small></div></div>
+  <p class="mut" style="font-size:12px;margin:8px 0 0">${o.sh} shadow · ${o.re} real · ${o.rate.toFixed(1)}% of sessions had a full loss. Runs of full-loss sessions: ${Object.entries(o.hist).map(([L,c])=>`<b style="color:var(--ink)">${L}</b>×${c}`).join(' · ')||'none'}</p>
+  <div class="lbl" style="margin-top:12px">DOES A FULL LOSS PREDICT THE NEXT SESSION?</div>
+  ${o.after.map((a,k)=>a[0]?`<div class="set" style="padding:6px 0"><span style="font-size:13px">After ${k}${k===5?'+':''} full-loss session${k===1?'':'s'} in a row</span><span style="font-size:13px">next had a full loss <b class="${a[1]/a[0]*100>o.rate+5?'dn-t':a[1]/a[0]*100<o.rate-5?'grn-t':''}">${(a[1]/a[0]*100).toFixed(0)}%</b> <span class="mut">${a[1]}/${a[0]}</span></span></div>`:'').join('')}
+  <p class="mut" style="font-size:12px;margin:6px 0 0">The cycle only helps if the % after ${cyN()} full-loss session${cyN()>1?'s':''} is clearly <b class="grn-t">lower</b> than the ${o.rate.toFixed(0)}% average, over many sessions. If the numbers are about the same, past sessions do not predict the next one.</p>
+  <div class="lbl" style="margin-top:12px">REAL SESSIONS</div><p style="font-size:13px;margin:0">${o.re} real · ${o.fr} with a full loss${o.rn?` · Deriv P/L <b class="${o.rp>=0?'grn-t':'dn-t'}">${o.rp>=0?'+':'-'}$${Math.abs(o.rp).toFixed(2)}</b> · ${o.rw}W ${o.rn-o.rw}L`:''}</p>
+  <div style="margin-top:10px">${last.map(dot).join('')}</div><p class="mut" style="font-size:11px;margin:4px 0 0">Last ${last.length}: · shadow, ✕ shadow with a full loss, R real (red = full loss)</p>
+  <div class="row" style="gap:8px;margin-top:8px"><button class="btn ghost" id="cyCopy">Copy record</button><button class="btn ghost" id="cyReset">Clear record</button></div>`}</div>`}
 function shadowHTML(){const H=Object.entries(SH).sort((a,b)=>b[1].seq.length-a[1].seq.length),open=Object.values(shOpen);
   const blk=(lab,x,wr,be)=>`<div style="margin-top:8px"><div class="row"><b style="flex:1;font-size:13px">${lab} <span class="${wr>be?'grn-t':'dn-t'}">${wr.toFixed(1)}%</span></b><span style="font-size:13px">Max loss streak <b class="dn-t" style="font-size:18px">${x.max}</b> <span class="mut">· now ${x.cur}</span></span></div>
     <div class="mut" style="font-size:12px;margin-top:2px">Loss streaks: ${Object.entries(x.hist).map(([L,c])=>`<b style="color:var(--ink)">${L}</b>×${c}`).join(' · ')||'none yet'}</div>
@@ -277,12 +317,12 @@ function shadowHTML(){const H=Object.entries(SH).sort((a,b)=>b[1].seq.length-a[1
 function maybeSignal(p){
   const a=p.an;if(!scan.on||!a||!a.dir||a.score<S.minScore||(S.noCaut&&a.caution)||p.mk!==S.mk||!tickOk(p)||sigOf(p.k)||quotaFull())return;
   if(nowOf(p)-p.lt>10)return;
-  if(AT.running&&(AT.busy.has(p.k)||AT.busy.size>=A.maxOpen))return; /* Deriv could not take it, so it does not count */
+  if(AT.running&&!shadowNow()&&(AT.busy.has(p.k)||AT.busy.size>=A.maxOpen))return; /* Deriv could not take it, so it does not count */
   if(!isOn(p))return;
   const dir=tradeDir(p,a.dir);if(dirBlocked(dirRun,p.k,dir,S.dirMax))return; /* waits for a signal the other way */
   scan.taken=(scan.taken||0)+1;dirNote(dirRun,p.k,dir);
-  const s=newSig(p,dir,{t0:p.lt,rev:revOn(p),ind:a.dir});active.push(s);beep(dir);autoOnSignal(p,s);
-  toast(`${p.name}${p.mk==='otc'?' OTC':''}: ${dir==='up'?'UP ▲':'DOWN ▼'}${s.rev?' (REVERSED)':''} · ${fmtTf(S.exp)} · $${S.stake} · ${a.score}/5`);
+  const s=newSig(p,dir,{t0:p.lt,rev:revOn(p),ind:a.dir});active.push(s);beep(dir);if(!shadowNow())autoOnSignal(p,s);
+  toast(`${shadowNow()?'SHADOW · ':''}${p.name}${p.mk==='otc'?' OTC':''}: ${dir==='up'?'UP ▲':'DOWN ▼'}${s.rev?' (REVERSED)':''} · ${fmtTf(S.exp)} · $${S.stake} · ${a.score}/5`);
 }
 function finish(s){let stake=s.stake,pnl=0;for(const st of s.steps){st.stake=stake;if(st.r==='W')pnl+=stake*s.pay/100;else if(st.r==='L'){pnl-=stake;stake*=s.mult;if(s.cap)stake=Math.min(stake,s.cap)}}s.pnl=pnl;s.base=s.steps[0]?s.steps[0].r:'X';const{why,...keep}=s;LOG.unshift(keep);save();
   if(!s.manual&&s.lvl!=null&&s.sid===scan.id)scan.lvl=lvlAfter(scan.lvl||0,s.out,S.gales);
@@ -400,7 +440,7 @@ function autoOnSignal(p,s){
   if(nextMode()){lvl=AT.lvl||0;const m=S.mult||AT.lastM||galeMult(payOf(p));stake=Math.max(0.35,+(S.stake*m**lvl).toFixed(2));
     if(lvl&&S.maxStake>0&&stake>S.maxStake){if(S.capMode==='cap'){stake=Math.max(0.35,+(+S.maxStake).toFixed(2));alog(`Martingale level ${lvl}: stake held at your max stake $${stake.toFixed(2)}.`)}
       else{alog(`Martingale level ${lvl} needs $${stake.toFixed(2)}, above your max stake. Back to base stake.`);AT.lvl=lvl=0;stake=Math.max(0.35,+S.stake)}}
-    if(lvl&&S.sl>0&&AT.pnl-stake<-S.sl){alog(`Martingale level ${lvl} skipped: losing ${stake.toFixed(2)} would go past your stop loss. Back to base stake.`);AT.lvl=lvl=0;stake=Math.max(0.35,+S.stake)}}
+    if(lvl&&S.sl>0&&atSP()-stake<-S.sl){alog(`Martingale level ${lvl} skipped: losing ${stake.toFixed(2)} would go past your stop loss. Back to base stake.`);AT.lvl=lvl=0;stake=Math.max(0.35,+S.stake)}}
   AT.busy.add(p.k);place({k:p.k,dsym:p.dsym,name:p.name,dir:s.dir,step:0,stake,E:s.E,maxG:nextMode()?0:S.gales,lvl});
 }
 async function place(ch){
@@ -431,10 +471,11 @@ function onPOC(c,sub){
     const r=ch.pay>ch.buy?(ch.pay-ch.buy)/ch.buy:0.9,m=S.mult||(1+r)/r;let next=+(ch.buy*m).toFixed(2),over=false;
     if(S.maxStake>0&&next>S.maxStake){if(S.capMode==='cap')next=Math.max(0.35,+(+S.maxStake).toFixed(2));else over=true}
     if(over){alog(`Gale ${ch.step+1} skipped: $${next.toFixed(2)} is above your max stake. Back to base stake.`);chainDone(ch,'L')}
-    else if(S.sl>0&&AT.pnl-next<-S.sl){alog(`Gale ${ch.step+1} skipped: losing it would go past your stop loss.`);chainDone(ch,'L')}
+    else if(S.sl>0&&atSP()-next<-S.sl){alog(`Gale ${ch.step+1} skipped: losing it would go past your stop loss.`);chainDone(ch,'L')}
     else{beep(ch.dir,2);place(Object.assign({},ch,{step:ch.step+1,stake:next,cid:null}))}
   }else chainDone(ch,profit>0?'W':'L');
-  if(AT.running&&!ch.test){if(S.tp>0&&AT.pnl>=S.tp)stopScan(`Take profit reached on Deriv: +${AT.pnl.toFixed(2)} ${AT.cur}. Scan and auto-trading stopped.`);else if(S.sl>0&&AT.pnl<=-S.sl)stopScan(`Stop loss reached on Deriv: ${AT.pnl.toFixed(2)} ${AT.cur}. Scan and auto-trading stopped.`)}
+  if(AT.running&&!ch.test&&scan.cyc){const sp=atSP();if(!scan.ended&&((S.tp>0&&sp>=S.tp)||(S.sl>0&&sp<=-S.sl))){scan.ended=true;alog(`${sp>0?'Take profit':'Stop loss'} reached in session #${scan.no}: ${sp>=0?'+':''}${sp.toFixed(2)} ${AT.cur}. No new trades in this session; the cycle goes on.`)}}
+  else if(AT.running&&!ch.test){if(S.tp>0&&AT.pnl>=S.tp)stopScan(`Take profit reached on Deriv: +${AT.pnl.toFixed(2)} ${AT.cur}. Scan and auto-trading stopped.`);else if(S.sl>0&&AT.pnl<=-S.sl)stopScan(`Stop loss reached on Deriv: ${AT.pnl.toFixed(2)} ${AT.cur}. Scan and auto-trading stopped.`)}
 }
 function atStart(){
   if(!ready()){toast('Connect to Deriv first');return}
@@ -442,7 +483,7 @@ function atStart(){
   if(AT.type!=='DEMO'&&!confirm(`This is a REAL money account (${AT.acct}).\n\nTrades of ${S.stake} ${AT.cur} with gale up to ${S.gales} will be placed automatically on every ${S.minScore}/5 signal${S.reverse?" (REVERSED: opposite to the indicators)":""}.\nTake profit: ${S.tp||'off'} · Stop loss: ${S.sl||'off'}\n\nStart real-money auto-trading?`))return;
   if(!S.sl&&AT.type!=='DEMO'&&!confirm('No stop loss is set. Continue without one?'))return;
   AT.running=true;AT.pnl=0;AT.n=0;AT.w=0;AT.l=0;AT.lvl=0;
-  alog(`Auto-trading started on ${AT.type} · ${S.mk==='vol'?'Volatility':'Currencies'} · ${fmtTf(S.exp)} · stake ${S.stake} · ${galeTxt()} · TP ${S.tp||'off'} · SL ${S.sl||'off'}`);
+  alog(`Auto-trading started on ${AT.type} · ${S.mk==='vol'?'Volatility':'Currencies'} · ${fmtTf(S.exp)} · stake ${S.stake} · ${galeTxt()} · TP ${S.tp||'off'} · SL ${S.sl||'off'}${S.cyc?` · cycle: ${sessLen()}-trade sessions, real after ${cyN()} full-loss shadow session${cyN()>1?'s':''} in a row (TP/SL per real session)`:''}`);
   startScan();scan.auto=true; /* a new session: trade count and P/L start from zero; the bar shows real Deriv results */
 }
 function atTest(){
@@ -468,7 +509,7 @@ function atDynHTML(){
   const on=ready(),pl=AT.pnl;
   const badge=on?`<span class="status" style="background:${AT.type==='DEMO'?'#123a22;color:var(--grn)':'#3a1218;color:#ff8a98'}">${AT.type}</span>`:'';
   return`<div class="lbl">ACCOUNT</div><div class="card"><div class="row"><div style="flex:1"><b>${on?esc(AT.acct):AT.connecting?'Connecting…':AT.want?'Reconnecting…':'Not connected'}</b> ${badge}<div class="mut" style="font-size:13px">${on&&AT.bal!=null?`Balance ${AT.bal.toFixed(2)} ${esc(AT.cur)}`:'Connect to see your balance'}</div></div></div>
-   <div class="mut" style="font-size:13px;margin-top:10px">${S.reverse&&S.mk!=='otc'?'<b style="color:#d8b4fe">REVERSED trades</b> · ':''}Market <b style="color:var(--ink)">${S.mk==='vol'?'Volatility':S.mk==='fx'?'Currencies':'OTC (not tradable on Deriv)'}</b> · expiry ${fmtTf(S.exp)} · signal ${S.minScore}/5 · ${S.maxTrades?S.maxTrades+' trades':'no trade limit'} · stake ${S.stake} · ${galeTxt()}${nextMode()&&AT.running?` (now level ${AT.lvl||0})`:''} · TP ${S.tp||'off'} · SL ${S.sl||'off'} <span style="opacity:.8">(change on the Scanner and Profile tabs)</span></div>
+   <div class="mut" style="font-size:13px;margin-top:10px">${S.reverse&&S.mk!=='otc'?'<b style="color:#d8b4fe">REVERSED trades</b> · ':''}Market <b style="color:var(--ink)">${S.mk==='vol'?'Volatility':S.mk==='fx'?'Currencies':'OTC (not tradable on Deriv)'}</b> · expiry ${fmtTf(S.exp)} · signal ${S.minScore}/5 · ${S.cyc?`cycle of ${sessLen()}-trade sessions, real after ${cyN()} full-loss shadow session${cyN()>1?'s':''}`:S.maxTrades?S.maxTrades+' trades':'no trade limit'} · stake ${S.stake} · ${galeTxt()}${nextMode()&&AT.running?` (now level ${AT.lvl||0})`:''} · TP ${S.tp||'off'} · SL ${S.sl||'off'} <span style="opacity:.8">(change on the Scanner and Profile tabs)</span></div>
    <button class="btn" id="aRun" style="${AT.running?'background:#3a1218;color:#ff8a98':''}">${AT.running?'■ Stop auto-trading':'▶ Start auto-trading'}</button>
    <button class="btn ghost" id="aTest">Place one test trade (0.35, ${fmtTf(S.exp)})</button></div>
   <div class="lbl">THIS SESSION</div><div class="card"><div class="stats"><div><b class="grn-t">${AT.w}</b><small class="mut">Wins</small></div><div><b class="dn-t">${AT.l}</b><small class="mut">Losses</small></div><div><b>${AT.open.length}</b><small class="mut">Open</small></div><div><b class="${pl>=0?'grn-t':'dn-t'}">${pl>=0?'+':'-'}${Math.abs(pl).toFixed(2)}</b><small class="mut">P/L ${esc(AT.cur)}</small></div></div>
@@ -637,7 +678,7 @@ function feedLine(){
   return otcLive()?`<div class="feed"><span class="dot on"></span>Binodex OTC feed · ${n} pair${n===1?'':'s'} live</div>`:`<div class="feed"><span class="dot ${bridgeAt?'warn':''}"></span>${bridgeAt?'OTC feed paused (Binodex tab closed?)':'OTC feed not connected'}${cwsState?' · custom feed: '+esc(cwsState):''}</div>`;
 }
 const segHTML=()=>`<div class="seg"><button data-mk="fx" class="${S.mk==='fx'?'on':''}">Currencies</button><button data-mk="otc" class="${S.mk==='otc'?'on':''}">OTC</button><button data-mk="vol" class="${S.mk==='vol'?'on':''}">Volatility</button></div>`;
-function scanBar(){const au=!!scan.auto,pl=au?AT.pnl:scan.pnl,sw=au?AT.w:scan.w,sl=au?AT.l:scan.l,sn=au?AT.n:scan.n;return`<div class="card row" style="padding:10px 12px;margin-top:8px"><div style="flex:1"><b class="${scan.on?'grn-t':'mut'}">${scan.on?'● Scanning':'■ Stopped'}</b>${AT.running?` <span class="status" style="background:${AT.type==='DEMO'?'#123a22;color:var(--grn)':'#3a1218;color:#ff8a98'}">AUTO ${AT.type}</span>`:''}<div class="mut" style="font-size:12px">${scan.on||scan.taken?`Trades <b style="color:var(--ink)">${scan.taken||0}${S.maxTrades?'/'+S.maxTrades:''}</b> · `:''}${sn?`${sw}W ${sl}L · ${au?'Deriv ':''}P/L <b class="${pl>=0?'grn-t':'dn-t'}">${pl>=0?'+':'-'}$${Math.abs(pl).toFixed(2)}</b> · `:''}${S.reverse&&S.mk!=='otc'?'<b style="color:#d8b4fe">REVERSED</b> · ':''}stake $${S.stake} · ${galeTxt()}${S.noCaut?' · no caution':''}${S.dirMax?` · max ${S.dirMax} same way`:''}${nextMode()&&scan.on?` · level ${scan.auto?(AT.lvl||0):(scan.lvl||0)}`:''} · TP ${S.tp?'$'+S.tp:'off'} · SL ${S.sl?'$'+S.sl:'off'}</div>${scan.msg?`<div class="caut" style="font-size:12px">${esc(scan.msg)}</div>`:''}</div><button class="status toggle" id="scanBtn" style="font-size:14px;padding:10px 16px;${scan.on?'background:#3a1218;color:#ff8a98':'background:var(--gold);color:#1a1400'}">${scan.on?'■ Stop':'▶ Start'}</button></div>${scan.on?'':`<div class="row" style="gap:8px;margin:-2px 0 6px;flex-wrap:wrap"><span class="mut" style="font-size:12px">Trades this session</span><div class="chips">${[0,1,3,5,10,20].map(x=>`<button data-mt="${x}" class="${S.maxTrades===x?'on':''}" style="padding:6px 11px">${x||'∞'}</button>`).join('')}</div></div>`}`}
+function scanBar(){const cy=!!(scan.cyc&&(scan.on||scan.taken)),au=!!scan.auto&&!cy,ra=cy&&scan.real&&scan.auto,pl=au?AT.pnl:ra?atSP():scan.pnl,sw=au?AT.w:scan.w,sl=au?AT.l:scan.l,sn=au?AT.n:scan.n;return`<div class="card row" style="padding:10px 12px;margin-top:8px"><div style="flex:1"><b class="${scan.on?'grn-t':'mut'}">${scan.on?'● Scanning':'■ Stopped'}</b>${AT.running?` <span class="status" style="background:${AT.type==='DEMO'?'#123a22;color:var(--grn)':'#3a1218;color:#ff8a98'}">AUTO ${AT.type}</span>`:''}${cy?`<div style="font-size:13px;margin-top:2px">Session #${scan.no} · ${scan.real?'<b class="dn-t">REAL</b>':'<b style="color:#d8b4fe">SHADOW</b> <span class="mut">(no money)</span>'} <span class="mut">· full-loss sessions in a row ${cyStreak}/${cyN()}</span></div>`:''}<div class="mut" style="font-size:12px">${scan.on||scan.taken?`Trades <b style="color:var(--ink)">${scan.taken||0}${sessLen()?'/'+sessLen():''}</b> · `:''}${sn?`${sw}W ${sl}L · ${au||ra?'Deriv ':cy&&!scan.real?'shadow ':''}P/L <b class="${pl>=0?'grn-t':'dn-t'}">${pl>=0?'+':'-'}$${Math.abs(pl).toFixed(2)}</b> · `:''}${S.reverse&&S.mk!=='otc'?'<b style="color:#d8b4fe">REVERSED</b> · ':''}stake $${S.stake} · ${galeTxt()}${S.noCaut?' · no caution':''}${S.dirMax?` · max ${S.dirMax} same way`:''}${nextMode()&&scan.on?` · level ${scan.auto?(AT.lvl||0):(scan.lvl||0)}`:''} · TP ${S.tp?'$'+S.tp:'off'} · SL ${S.sl?'$'+S.sl:'off'}</div>${scan.msg?`<div class="caut" style="font-size:12px">${esc(scan.msg)}</div>`:''}</div><button class="status toggle" id="scanBtn" style="font-size:14px;padding:10px 16px;${scan.on?'background:#3a1218;color:#ff8a98':'background:var(--gold);color:#1a1400'}">${scan.on?'■ Stop':'▶ Start'}</button></div>${scan.on?'':`<div class="row" style="gap:8px;margin:-2px 0 6px;flex-wrap:wrap"><span class="mut" style="font-size:12px">Trades ${S.cyc?'per cycle session':'this session'}</span><div class="chips">${S.cyc?[1,3,5,10,20].map(x=>`<button data-cl="${x}" class="${sessLen()===x?'on':''}" style="padding:6px 11px">${x}</button>`).join(''):[0,1,3,5,10,20].map(x=>`<button data-mt="${x}" class="${S.maxTrades===x?'on':''}" style="padding:6px 11px">${x||'∞'}</button>`).join('')}</div></div>`}`}
 const expHTML=()=>`<div class="exp">${expList().map(e=>`<button data-e="${e}" class="${S.exp===e?'on':''}">${fmtTf(e)}</button>`).join('')}</div>`;
 function setupHTML(){return`<div class="card"><b>Connect the Binodex OTC feed</b><p class="mut" style="font-size:13px;margin:6px 0 4px">OTC prices are made by Binodex itself and are not public, so this scanner reads them from your open Binodex web terminal through a small browser userscript.</p>
 <p class="mut" style="font-size:13px;margin:6px 0 4px">The Binodex phone app and Telegram mini-app cannot be connected. Use the Binodex website in your phone's browser instead:</p>
@@ -708,6 +749,7 @@ function sessionHTML(){
   <p class="mut" style="font-size:13px;margin:10px 0 0">Won on: first entry ${byStep[0]}${S.gales>=1?` · gale 1 ${byStep[1]}`:''}${S.gales>=2?` · gale 2 ${byStep[2]}`:''}${S.gales>=3?` · gale 3 ${byStep[3]}`:''}. Biggest drop from a peak: <b class="dn-t">$${Math.abs(dd).toFixed(2)}</b>.</p></div>
   ${M.length?`<div class="lbl">MY TRACKED TRADES</div><div class="card"><div class="stats" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div><b class="grn-t">${mw}</b><small class="mut">Wins</small></div><div><b class="dn-t">${ml}</b><small class="mut">Losses</small></div><div><b class="${mp>=0?'grn-t':'dn-t'}">${mp>=0?'+':'-'}$${Math.abs(mp).toFixed(2)}</b><small class="mut">P/L</small></div></div></div>`:''}
   ${active.length?`<div class="lbl">RUNNING</div>`+active.map(s=>`<div class="card row" data-d="${esc(s.k)}">${arrow(s.dir)}<div style="flex:1"><div class="pair">${esc(s.name)} ${s.mk==='otc'?'<span class="otc">OTC</span>':''}</div><div style="font-size:12px">${sigStatus(s)}</div></div></div>`).join(''):''}
+  ${cycleHTML()}
   ${shadowHTML()}
   <div class="lbl">HISTORY</div>${LOG.length?LOG.slice(0,80).map(hist).join(''):'<div class="card empty">No finished signals yet.</div>'}
   ${LOG.length?'<button class="btn ghost" id="copyLog">Copy session summary</button><button class="btn ghost" id="clr">Clear history</button>':''}
@@ -721,10 +763,14 @@ function profileHTML(){
   <div class="lbl">SIGNALS</div><div class="card">
   <div class="set"><span>Fire a signal at<br><small class="mut">How many of the 5 checks must agree</small></span><div class="chips">${[4,5].map(x=>`<button data-ms="${x}" class="${S.minScore===x?'on':''}">${x}/5</button>`).join('')}</div></div>
   ${tg('reverse','Reverse trades (Deriv)','On Currencies and Volatility, trade the opposite of the indicators: Up signals become Down and Down become Up. OTC is not affected.')}${tg('sound','Sound and vibration','')}</div>
+  <div class="lbl">SESSION CYCLE (SHADOW → REAL)</div><div class="card">
+  ${tg('cyc','Shadow → real session cycle','Sessions run one after another until you press Stop. A session is a shadow session (tracked, no money) until the set number of shadow sessions in a row had a full loss (a signal that lost every gale step). Then the next session trades for real on Deriv, and after it the cycle goes back to shadow.')}
+  ${nm('cycLen','Trades per session','Signals in each session, shadow or real',1,1)}${nm('cycN','Full-loss shadow sessions in a row','How many shadow sessions in a row must have a full loss before a real session',1,1)}
+  <p class="mut" style="font-size:12px;margin:8px 0 0">With the cycle on, take profit and stop loss apply to each real session: reaching one ends that session early and the cycle goes on. Results are recorded on the Session tab.</p></div>
   <div class="lbl">STAKE AND SCAN LIMITS</div><div class="card">
   ${tg('noCaut','Skip caution signals','Do not trade a pair that shows ⚠ Caution (price near support or resistance against the trade), even at 5/5. Also applies to shadow trades and the backtest')}
   <div class="set" style="display:block"><span>Same direction in a row (per pair)<br><small class="mut">After this many trades the same way on one pair or index, that pair only takes a signal the other way. The count starts again when you press Start. Off = no limit</small></span><div class="chips" style="margin-top:8px">${[0,1,2,3,4,5].map(x=>`<button data-dm="${x}" class="${S.dirMax===x?'on':''}">${x||'Off'}</button>`).join('')}</div></div>
-  ${nm('maxTrades','Trades per session','Number of signals to take, then stop by itself after the last one finishes. Starts at 10. 0 = no limit',0,1)}${nm('stake','Stake $','Base stake per signal (gale steps multiply it)',0.35,0.01)}${nm('tp','Take profit $','Stop the scan when the session is this much up. Starts at $3. 0 = off',0,1)}${nm('sl','Stop loss $','Stop the scan when the session is this much down. Starts at $3. 0 = off',0,1)}
+  ${S.cyc?'':nm('maxTrades','Trades per session','Number of signals to take, then stop by itself after the last one finishes. Starts at 10. 0 = no limit',0,1)}${nm('stake','Stake $','Base stake per signal (gale steps multiply it)',0.35,0.01)}${nm('tp','Take profit $','Stop the scan when the session is this much up. Starts at $3. 0 = off',0,1)}${nm('sl','Stop loss $','Stop the scan when the session is this much down. Starts at $3. 0 = off',0,1)}
   <p class="mut" style="font-size:12px;margin:8px 0 0">The session counts from when you press Start. Trades already running still finish after the scan stops.</p></div>
   <div class="lbl">GALE (MARTINGALE)</div><div class="card"><div class="set" style="display:block"><span>Gale mode<br><small class="mut"><b style="color:var(--ink)">Same signal:</b> after a loss, enter again at once at a bigger stake. <b style="color:var(--ink)">Next signal:</b> one trade per signal; after a loss the next signal uses a bigger stake, and after a win it goes back to the base stake (also after losing at the top level).</small></span><div class="chips" style="margin-top:8px">${[['same','Same signal'],['next','Next signal · reset after win']].map(([k,l])=>`<button data-gm="${k}" class="${S.galeMode===k?'on':''}">${l}</button>`).join('')}</div></div>
   <div class="set"><span>Gale levels<br><small class="mut">How many times the stake can be raised after losses</small></span><div class="chips">${[0,1,2,3].map(g=>`<button data-g="${g}" class="${S.gales===g?'on':''}">${g?g:'Off'}</button>`).join('')}</div></div>
@@ -827,7 +873,7 @@ document.addEventListener('click',e=>{
   const ms=T.closest('[data-ms]');if(ms){S.minScore=+ms.dataset.ms;save();$('#view').innerHTML='';render();return}
   const gg=T.closest('[data-g]');if(gg){S.gales=+gg.dataset.g;save();$('#view').innerHTML='';render();return}
   const mu=T.closest('[data-mu]');if(mu){S.mult=+mu.dataset.mu;save();$('#view').innerHTML='';render();return}
-  const tg=T.closest('[data-tg]');if(tg){const k=tg.dataset.tg;S[k]=!S[k];save();tg.textContent=S[k]?'ON':'OFF';tg.className='status toggle '+(S[k]?'st-sig':'st-w');return}
+  const tg=T.closest('[data-tg]');if(tg){const k=tg.dataset.tg;S[k]=!S[k];save();tg.textContent=S[k]?'ON':'OFF';tg.className='status toggle '+(S[k]?'st-sig':'st-w');if(k==='cyc'){$('#view').innerHTML='';render()}return}
   if(T.closest('#openTrade')){openCf();return}
   if(T.closest('#refresh')){const p=pairs[detK];if(p&&p.lt){analyze(p);renderDet();toast('Analysis refreshed')}return}
   if(T.closest('#payEd')){const p=pairs[detK];const v=prompt(`Payout % for ${p.name}${p.mk==='otc'?' OTC':''} on Binodex`,payOf(p));if(v!=null&&+v>0&&+v<=100){S.pay[p.k]=Math.round(+v);save();$('#det').innerHTML='';renderDet()}return}
@@ -835,6 +881,9 @@ document.addEventListener('click',e=>{
   if(T.closest('#btGo')){runBT();return}
   const cm=T.closest('[data-cm]');if(cm){S.capMode=cm.dataset.cm;save();$('#view').innerHTML='';render();return}
   const gm=T.closest('[data-gm]');if(gm){S.galeMode=gm.dataset.gm;save();$('#view').innerHTML='';render();return}
+  const cl=T.closest('[data-cl]');if(cl){S.cycLen=+cl.dataset.cl;save();const f=$('[data-k="cycLen"]');if(f)f.value=S.cycLen;render();return}
+  if(T.id==='cyCopy'){navigator.clipboard.writeText(cyText()).then(()=>toast('Copied')).catch(()=>toast('Copy not allowed here'));return}
+  if(T.id==='cyReset'){if(confirm('Clear the recorded sessions?')){CY={seq:[]};cySave();render()}return}
   const mt=T.closest('[data-mt]');if(mt){S.maxTrades=+mt.dataset.mt;save();const f=$('[data-k="maxTrades"]');if(f)f.value=S.maxTrades;render();return}
   if(T.closest('#scanBtn')){scan.on?stopScan():startScan();return}
   if(T.id==='aConn'){A.token=$('#aTok').value.trim();A.appId=$('#aApp').value.trim();const ac=$('#aAcct');if(ac)A.acct=ac.value.trim();saveA();atConnect(false);render();return}
