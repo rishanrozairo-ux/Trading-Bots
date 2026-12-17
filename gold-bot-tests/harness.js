@@ -12,8 +12,8 @@ function boot(seed,opts){opts=opts||{};
   const LS=new Proxy(store,{set(t,k,v){t[k]=String(v);return true},deleteProperty(t,k){delete t[k];return true}});
   Object.defineProperty(w,'localStorage',{value:LS,configurable:true});
   const sockets=[],fetches=[];
-  class MockWS{constructor(url){this.url=url;this.sent=[];this.ls={};sockets.push(this);w.setTimeout(()=>{try{this.onopen&&this.onopen()}catch(e){}},5)}
-    send(s){const m=JSON.parse(s);this.sent.push(m);if(m.ticks_history&&opts.candles)w.setTimeout(()=>this.emit({req_id:m.req_id,candles:opts.candles(m)}),1)}close(){this.closed=true}
+  class MockWS{constructor(url){this.url=url;this.sent=[];this.ls={};this.readyState=0;sockets.push(this);w.setTimeout(()=>{if(this.closed)return;this.readyState=1;try{this.onopen&&this.onopen()}catch(e){}},5)}
+    send(s){const m=JSON.parse(s);this.sent.push(m);if(m.ticks_history&&opts.candles)w.setTimeout(()=>this.emit({req_id:m.req_id,candles:opts.candles(m)}),1)}close(){if(this.closed)return;this.closed=true;this.readyState=3;w.setTimeout(()=>{try{this.onclose&&this.onclose()}catch(e){}},1)}
     addEventListener(t,f){(this.ls[t]=this.ls[t]||[]).push(f)}removeEventListener(t,f){this.ls[t]=(this.ls[t]||[]).filter(x=>x!==f)}
     emit(obj){const ev={data:JSON.stringify(obj)};this.onmessage&&this.onmessage(ev);(this.ls.message||[]).forEach(f=>f(ev))}}
   w.WebSocket=MockWS;

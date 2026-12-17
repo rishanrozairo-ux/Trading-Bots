@@ -199,6 +199,26 @@ test('defaults: multiplier 200, TP ladder off, sounds off (and the sound switch 
   b.run('startSound("BUY");resSound(true)');assert.equal(b.w.__n,0,'silent by default');
   g('sndOn').checked=true;b.run('startSound("BUY");stopSound()');assert.ok(b.w.__n>0,'plays when Alert sounds is ticked');
   g('sndOn').dispatchEvent(new b.w.Event('change'));assert.equal(JSON.parse(b.LS.g_cfg2).sndOn,true,'choice remembered');b.close()});
+/* ---- price feed: Deriv account stream, keep-alive, watchdog, fallback ---- */
+async function waitFor(f,ms){for(let i=0;i<(ms||3000)/50;i++){if(f())return true;await sleep(50)}return false}
+function derivConnected(b){const d=b.w.document,o=d.createElement('option');o.value='DEMO1';o.dataset.type='demo';d.getElementById('acc').appendChild(o);d.getElementById('pat').value='x'}
+test('price feed: public before Deriv is connected, your Deriv account stream after',async()=>{const b=boot();
+  await waitFor(()=>b.run('pws'));assert.match(b.run('pws').url,/options\/ws\/public/);
+  derivConnected(b);b.run('startPrice()');assert.ok(await waitFor(()=>{const w=b.run('pws');return w&&/trade\.mock/.test(w.url)&&w.sent.length}),'account socket subscribed');
+  const w=b.run('pws');assert.deepEqual(w.sent[0],{ticks:'frxXAUUSD',subscribe:1});assert.ok(b.fetches.some(f=>/DEMO1\/otp$/.test(f.url)));
+  w.emit({msg_type:'tick',tick:{quote:3661.25}});assert.equal(b.run('px'),3661.25);assert.match(b.w.document.getElementById('px').textContent,/3661\.25.*Deriv account/);b.close()});
+test('price feed: keep-alive ping, and the watchdog reconnects a silent connection',async()=>{const b=boot();derivConnected(b);b.run('startPrice()');
+  await waitFor(()=>{const w=b.run('pws');return w&&/trade\.mock/.test(w.url)&&w.sent.length});const w1=b.run('pws');
+  b.run('pxWatch()');assert.deepEqual(w1.sent[w1.sent.length-1],{ping:1});w1.emit({msg_type:'ping',ping:'pong'});assert.ok(Date.now()-b.run('pxLast')<1000,'pong counts as alive');
+  b.run('pxLast=Date.now()-60000;pxWatch()');assert.ok(w1.closed,'silent socket closed');
+  assert.ok(await waitFor(()=>{const w=b.run('pws');return w&&w!==w1&&w.sent.length}),'reconnected');b.close()});
+test('price feed: a dropped connection reconnects; if the account refuses ticks it falls back to the public feed',async()=>{const b=boot();derivConnected(b);b.run('startPrice()');
+  await waitFor(()=>{const w=b.run('pws');return w&&/trade\.mock/.test(w.url)&&w.sent.length});let w=b.run('pws');
+  w.emit({msg_type:'tick',tick:{quote:3660}});w.close();assert.ok(await waitFor(()=>{const x=b.run('pws');return x&&x!==w&&/trade\.mock/.test(x.url)},4000),'reconnected to the account feed after a drop');
+  w=b.run('pws');await waitFor(()=>w.sent.length);w.emit({msg_type:'ticks',echo_req:{ticks:'frxXAUUSD'},error:{message:'Permission denied'}});
+  assert.ok(await waitFor(()=>{const x=b.run('pws');return x&&/public/.test(x.url)},4000),'fell back to public');b.close()});
+test('quote() uses the live price when it is fresh (no extra connection)',async()=>{const b=boot();await waitFor(()=>b.run('pws'));
+  b.run('px=3662.5;pxT=Date.now()');const n=b.sockets.length;const q=await b.run('quote')('frxXAUUSD');assert.equal(q,3662.5);assert.equal(b.sockets.length,n);b.close()});
 /* ---- daily limit still closes everything with consensus mode ON ---- */
 test('daily loss limit (incl. floating) still closes ALL open trades while Consensus mode is on',async()=>{
   const b=boot({g_open:JSON.stringify([{cid:11,acct:'DEMO1',side:'BUY',stage:1,stake:10,mult:100,tp:2,sl:2},{cid:12,acct:'DEMO1',side:'BUY',stage:1,stake:10,mult:100,tp:2,sl:2}])});

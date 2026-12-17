@@ -2422,7 +2422,8 @@ function renderSB(){renderOpen();const d=dday(),o=Object.values(opens),a=$('acc'
 setInterval(renderSB,1500);
 async function refreshBal(){try{const a=$('acc').selectedOptions[0];if(!a)return;const r=await fetch(API,{headers:HD()}),j=await r.json(),l=Array.isArray(j.data)?j.data:[j.data],x=l.find(z=>z.account_id==a.value);if(x){bal=x.balance;a.textContent=x.account_type.toUpperCase()+' '+x.account_id+' · '+x.balance+' '+x.currency}renderSB()}catch(e){}}
 $('dcon').addEventListener('click',()=>setTimeout(refreshBal,1500));$('acc').addEventListener('change',refreshBal);
-function quote(sym){return new Promise(res=>{let done=0,ws2;const f=v=>{if(!done){done=1;try{ws2.close()}catch(e){}res(v)}};
+async function quote(sym){if(sym==$('sym').value.trim()){if(px!=null&&Date.now()-pxT<5000)return px;const t0=pxT;for(let i=0;i<8;i++){await new Promise(r=>setTimeout(r,250));if(pxT>t0)return px}}return quote0(sym)}
+function quote0(sym){return new Promise(res=>{let done=0,ws2;const f=v=>{if(!done){done=1;try{ws2.close()}catch(e){}res(v)}};
  try{ws2=new WebSocket('wss://api.derivws.com/trading/v1/options/ws/public')}catch(e){return res(null)}
  ws2.onopen=()=>ws2.send(JSON.stringify({ticks:sym}));ws2.onmessage=ev=>{const m=JSON.parse(ev.data);if(m.tick)f(+m.tick.quote);else if(m.error)f(null)};ws2.onerror=()=>f(null);setTimeout(()=>f(null),4000)})}
 function limitMsg(d){const n=+$('maxn').value,l=+$('maxl').value,w=+$('maxw').value;
@@ -2520,14 +2521,31 @@ const nrm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]/g,''),chTok=()=>$('c
 const PUB='wss://api.derivws.com/trading/v1/options/ws/public';let rid=0;
 
 let px=null,pxT=0,pxD=0,pws=null;
-function paintPx(){const e=$('px');if(px==null){e.textContent='🥇 price: connecting…';return}const age=Date.now()-pxT;
- e.textContent='🥇 '+$('sym').value.trim().replace('frx','')+'  '+px.toFixed(2)+(pxD>0?' ▲':pxD<0?' ▼':'')+(age>20000?'  · last tick '+durf(age)+' ago (market closed?)':'');
+let pxSrc='',pxLast=0,pxFails=0,pxTimer=0,pxGen=0;
+function paintPx(){const e=$('px');const src=pxSrc=='account'?' · Deriv account':pxSrc=='public'?' · public feed':'',live=pws&&pws.readyState===1;
+ if(px==null){e.textContent='🥇 price: '+(live?'connected, waiting for first tick…':'connecting…');return}const age=Date.now()-pxT;
+ e.textContent='🥇 '+$('sym').value.trim().replace('frx','')+'  '+px.toFixed(2)+(pxD>0?' ▲':pxD<0?' ▼':'')+(age>20000?'  · last tick '+durf(age)+' ago'+(live?' (market closed?)':' · reconnecting…'):'')+src;
  e.style.color=age>20000?'#8b93a7':pxD>0?'#2ecc71':pxD<0?'#ff5c5c':'#f5b942'}
-function startPrice(){try{pws=new WebSocket(PUB)}catch(e){setTimeout(startPrice,5000);return}
- const me=pws;me.onopen=()=>me.send(JSON.stringify({ticks:$('sym').value.trim(),subscribe:1}));
- me.onmessage=ev=>{try{const m=JSON.parse(ev.data);if(m.tick){const q=+m.tick.quote;if(px!=null&&q!=px)pxD=q-px;px=q;pxT=Date.now();paintPx()}}catch(e){}};
- me.onclose=()=>{if(pws===me)setTimeout(startPrice,3000)};me.onerror=()=>{try{me.close()}catch(e){}}}
-$('sym').addEventListener('change',()=>{px=null;pxD=0;try{pws.close()}catch(e){}});
+/* price stream: your Deriv account connection when Deriv is connected (public feed otherwise / as fallback), with keep-alive pings and a watchdog */
+async function priceURL(){const a=$('acc').selectedOptions&&$('acc').selectedOptions[0];
+ if(a&&$('pat').value.trim()&&pxFails<3){try{const r=await fetch(API+'/'+a.value+'/otp',{method:'POST',headers:HD()}),j=await r.json();if(r.ok&&j.data&&j.data.url)return{url:j.data.url,src:'account'}}catch(e){}pxFails++}
+ return{url:PUB,src:'public'}}
+function schedPx(ms){clearTimeout(pxTimer);pxTimer=setTimeout(startPrice,ms)}
+async function startPrice(){clearTimeout(pxTimer);const g=++pxGen,old=pws;pws=null;try{old&&old.close()}catch(e){}
+ const{url,src}=await priceURL();if(g!==pxGen)return;let me;try{me=new WebSocket(url)}catch(e){schedPx(5000);return}
+ pws=me;pxLast=Date.now();let got=0;
+ me.onopen=()=>{pxLast=Date.now();me.send(JSON.stringify({ticks:$('sym').value.trim(),subscribe:1}))};
+ me.onmessage=ev=>{if(pws!==me)return;pxLast=Date.now();try{const m=JSON.parse(ev.data);
+  if(m.tick){got=1;pxSrc=src;if(src=='account')pxFails=0;const q=+m.tick.quote;if(px!=null&&q!=px)pxD=q-px;px=q;pxT=Date.now();paintPx()}
+  else if(m.error&&(m.msg_type=='ticks'||(m.echo_req&&m.echo_req.ticks))){if(src=='account')pxFails=3;try{me.close()}catch(e){}}}catch(e){}};
+ me.onclose=()=>{if(pws===me){pws=null;if(src=='account'&&!got)pxFails++;schedPx(2000)}};me.onerror=()=>{try{me.close()}catch(e){}}}
+function pxWatch(){const w=pws;if(!w){if(!pxTimer)schedPx(500);return}if(w.readyState===1){try{w.send(JSON.stringify({ping:1}))}catch(e){}}
+ if(Date.now()-pxLast>45000){pws=null;try{w.close()}catch(e){}schedPx(500)}}
+setInterval(pxWatch,15000);setInterval(()=>{if(pxFails>=3){pxFails=0;if(pxSrc!='account'&&$('acc').selectedOptions[0])startPrice()}},10*60*1000);
+const pxKick=()=>{if(!pws||pws.readyState!==1||Date.now()-pxLast>20000)startPrice()};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)pxKick()});window.addEventListener('online',()=>startPrice());
+$('dcon').addEventListener('click',()=>setTimeout(()=>{pxFails=0;startPrice()},2500));$('acc').addEventListener('change',()=>{pxFails=0;startPrice()});
+$('sym').addEventListener('change',()=>{px=null;pxD=0;startPrice()});
 startPrice();setInterval(paintPx,2000);
 function pubWS(){return new Promise((res,rej)=>{let ws;try{ws=new WebSocket(PUB)}catch(e){return rej(e)}ws.onopen=()=>res(ws);ws.onerror=()=>rej(new Error('price feed connection failed'))})}
 function candles(ws,start,end){return new Promise(res=>{const id=++rid;let to;const h=ev=>{let m;try{m=JSON.parse(ev.data)}catch(e){return}if(m.req_id!==id)return;clearTimeout(to);ws.removeEventListener('message',h);res(m.error?null:(m.candles||[]))};
