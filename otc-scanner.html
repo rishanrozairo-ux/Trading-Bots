@@ -383,14 +383,14 @@ try{AT.trades=JSON.parse(localStorage.getItem('otcs_trades')||'[]')}catch(e){}
 const saveTr=()=>{try{localStorage.setItem('otcs_trades',JSON.stringify(AT.trades.slice(0,300)))}catch(e){}};
 function alog(t){AT.log.unshift(new Date().toLocaleTimeString()+'  '+t);if(AT.log.length>150)AT.log.length=150}
 const hdr=()=>({'Authorization':'Bearer '+A.token.trim(),'Deriv-App-ID':A.appId.trim(),'Content-Type':'application/json'});
-const apiErr=(j,r)=>(j.errors&&j.errors[0]&&j.errors[0].message)||(j.error&&j.error.message)||('HTTP '+r.status);
+const apiErr=(j,r)=>{const m=(j.errors&&j.errors[0]&&j.errors[0].message)||(j.error&&j.error.message)||j.message||'';return m?`${m} (HTTP ${r.status})`:'HTTP '+r.status};
 async function findAccts(){
   if(!A.appId||!A.token){toast('Enter your App ID and token first');return}
   try{const r=await fetch(`${API}/trading/v1/options/accounts`,{headers:hdr()});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(apiErr(j,r));
     const arr=Array.isArray(j)?j:Array.isArray(j.data)?j.data:Array.isArray(j.accounts)?j.accounts:(j.data&&Array.isArray(j.data.accounts))?j.data.accounts:[];
     AT.accts=arr.map(x=>({id:String(x.account_id||x.id||x.loginid||x.accountId),type:x.account_type||x.type||(x.is_virtual?'demo':x.is_virtual===0?'real':''),cur:x.currency||''}));
     if(!AT.accts.length)alog('No accounts in the reply. Type your account ID by hand.');else{alog(`Found ${AT.accts.length} account(s).`);if(!A.acct){const d=AT.accts.find(a=>/demo|virtual/i.test(a.type))||AT.accts[0];A.acct=d.id;saveA()}}
-  }catch(e){alog('Account list failed: '+e.message)}
+  }catch(e){alog('Account list failed: '+e.message+(/HTTP 401/.test(e.message)?'. Deriv refused the token for this App ID: it needs a personal access token made for that App ID. With a normal API token, leave App ID empty.':''))}
   $('#view').innerHTML='';render();
 }
 function atClose(){const w=AT.ws;AT.ws=null;clearInterval(AT.ping);if(w){w.onclose=null;w.onmessage=null;try{w.close()}catch(e){}}}
@@ -398,10 +398,11 @@ function atDisconnect(){AT.want=false;if(AT.running){AT.running=false;alog('Auto
 function atRetry(){if(!AT.want)return;AT.retry++;const wait=[2,5,10,20][AT.retry-1]||30;alog(`Reconnecting in ${wait}s${AT.running?', auto-trading stays on':''}.`);AT.retryT=setTimeout(()=>atConnect(true),wait*1000)}
 async function atConnect(auto){
   if(!A.token.trim()){toast('Paste your Deriv token first');return}
-  if(AT.connecting)return;AT.connecting=true;AT.want=true;clearTimeout(AT.retryT);if(!auto)AT.retry=0;
+  if(AT.connecting)return;AT.connecting=true;AT.want=true;clearTimeout(AT.retryT);if(!auto){AT.retry=0;AT.noPat=false}
+  let pat=false;
   try{
     let url;
-    if(A.appId.trim()){
+    if(A.appId.trim()&&!AT.noPat){pat=true;
       if(!A.acct.trim())throw new Error('With an App ID, an account ID is needed (tap "Find my accounts")');
       alog('Requesting a one-time login link…');
       const r=await fetch(`${API}/trading/v1/options/accounts/${encodeURIComponent(A.acct.trim())}/otp`,{method:'POST',headers:hdr()});const j=await r.json().catch(()=>({}));
@@ -416,14 +417,18 @@ async function atConnect(auto){
     w.onerror=()=>{};
     w.onmessage=e=>{if(AT.ws!==w)return;AT.last=Date.now();let m;try{m=JSON.parse(e.data)}catch(x){return}
       if(m.msg_type==='authorize'){
-        if(m.error){alog('Login failed: '+m.error.message+'. Check the token and that it has the Read and Trade scopes.');AT.want=false;atClose();return}
+        if(m.error){alog('Login failed: '+String(m.error.message).replace(/\.$/,'')+'. Check the token and that it has the Read and Trade scopes.'+(AT.noPat?' Deriv also refused it with the App ID, so the token itself is probably wrong, expired or missing a scope: make a new one.':''));AT.want=false;atClose();return}
         const a=m.authorize;AT.type=a.is_virtual?'DEMO':'REAL';AT.acct=a.loginid;AT.cur=a.currency||'USD';AT.bal=+a.balance;onAuthed();return}
       if(m.req_id&&AT.pend[m.req_id]){const f=AT.pend[m.req_id];delete AT.pend[m.req_id];f(m);return}
       if(m.msg_type==='balance'&&m.balance){AT.bal=+m.balance.balance;AT.cur=m.balance.currency||AT.cur}
       if(m.msg_type==='proposal_open_contract'&&m.proposal_open_contract)onPOC(m.proposal_open_contract,m.subscription&&m.subscription.id);
       if(m.error&&m.msg_type!=='ping'&&m.msg_type!=='forget')alog('Deriv: '+m.error.message);
     };
-  }catch(e){alog('Login failed: '+e.message+(e.message==='Failed to fetch'?' (no internet, or the browser blocked it)':''));if(auto)atRetry();else AT.want=false}
+  }catch(e){
+    if(pat&&/HTTP 40[13]/.test(e.message)){ /* the App ID login refused this token: try it as a normal API token */
+      alog(`Deriv refused this token for App ID ${A.appId.trim()} (${e.message}). That login needs a personal access token made for that App ID. Trying it as a normal API token instead…`);
+      AT.noPat=true;AT.connecting=false;setTimeout(()=>atConnect(true),0);return}
+    alog('Login failed: '+e.message+(e.message==='Failed to fetch'?' (no internet, or the browser blocked it)':''));if(auto)atRetry();else AT.want=false}
   finally{AT.connecting=false}
 }
 function onAuthed(){AT.retry=0;alog(`Connected to ${AT.type} account ${AT.acct}${AT.running?'. Auto-trading continues.':'.'}`);
