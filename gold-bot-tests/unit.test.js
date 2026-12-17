@@ -217,6 +217,14 @@ test('price feed: a dropped connection reconnects; if the account refuses ticks 
   w.emit({msg_type:'tick',tick:{quote:3660}});w.close();assert.ok(await waitFor(()=>{const x=b.run('pws');return x&&x!==w&&/trade\.mock/.test(x.url)},4000),'reconnected to the account feed after a drop');
   w=b.run('pws');await waitFor(()=>w.sent.length);w.emit({msg_type:'ticks',echo_req:{ticks:'frxXAUUSD'},error:{message:'Permission denied'}});
   assert.ok(await waitFor(()=>{const x=b.run('pws');return x&&/public/.test(x.url)},4000),'fell back to public');b.close()});
+test('price feed: account connection that opens but never sends a price falls back to public and says why',async()=>{const b=boot();derivConnected(b);b.run('pxFirstMs=300;startPrice()');
+  await waitFor(()=>{const w=b.run('pws');return w&&/trade\.mock/.test(w.url)&&w.sent.length});const w=b.run('pws');
+  w.emit({msg_type:'ping',ping:'pong'});w.emit({msg_type:'ticks',echo_req:{ticks:'frxXAUUSD'},subscription:{id:'x'}});
+  assert.match(b.w.document.getElementById('px').textContent,/waiting for first tick.*Deriv account/);
+  assert.ok(await waitFor(()=>{const x=b.run('pws');return x&&/public/.test(x.url)},3000),'switched to public');
+  assert.match(b.w.document.getElementById('tl').textContent,/sent no prices within 0 s .*replied “ticks” instead of prices.*public price feed/);
+  const x=b.run('pws');await waitFor(()=>x.sent.length);x.emit({msg_type:'tick',tick:{quote:3650.5}});assert.match(b.w.document.getElementById('px').textContent,/3650\.50.*public feed/);
+  b.run('startPrice()');await sleep(200);assert.match(b.run('pws').url,/public/,'remembers: no 12 s stall on the next reconnect');assert.ok(+b.LS.g_pxno>0);b.close()});
 test('quote() uses the live price when it is fresh (no extra connection)',async()=>{const b=boot();await waitFor(()=>b.run('pws'));
   b.run('px=3662.5;pxT=Date.now()');const n=b.sockets.length;const q=await b.run('quote')('frxXAUUSD');assert.equal(q,3662.5);assert.equal(b.sockets.length,n);b.close()});
 /* ---- daily limit still closes everything with consensus mode ON ---- */
