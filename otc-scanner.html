@@ -122,7 +122,7 @@ const $=s=>document.querySelector(s);
 const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ICON={up:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',down:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 5v14M5 12l7 7 7-7"/></svg>',none:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 12h12"/></svg>'};
 
-let S={galeMode:'same',maxTrades:10,reverse:false,mk:'otc',exp:15,minScore:5,gales:2,mult:0,sound:true,fav:[],pay:{},fxPay:82,volPay:95,feedUrl:'',amt:10,strictOtc:true,stake:0.35,tp:3,sl:3,btPages:6,maxStake:0,capMode:'reset',dirMax:1,v:10,off:[],noCaut:true,cyc:true,cycLen:5,cycN:2,cycTp:0,cycSl:0,trg:false,trgG:3,trgN:1,trgReal:1,trgRG:-1,trgSkip:1,hideSh:false,hideTr:false,lag:2};
+let S={galeMode:'same',maxTrades:10,reverse:false,mk:'otc',exp:15,minScore:5,gales:2,mult:0,sound:true,fav:[],pay:{},fxPay:82,volPay:95,feedUrl:'',amt:10,strictOtc:true,stake:0.35,tp:3,sl:3,btPages:6,maxStake:0,capMode:'reset',dirMax:1,v:10,off:[],noCaut:true,cyc:true,cycLen:5,cycN:2,cycTp:0,cycSl:0,trg:false,trgG:3,trgN:1,trgReal:1,trgRG:-1,trgSkip:1,hideSh:false,hideTr:false,lag:2,lagG:2};
 try{const o=JSON.parse(localStorage.getItem('otcs_set')||'{}');if(!(o.v>=2)&&!o.sl)o.sl=10;if(!(o.v>=3)&&!o.tp)o.tp=10;if(!(o.v>=4)&&!o.maxTrades)o.maxTrades=10;if(!(o.v>=5)&&(o.stake==null||+o.stake===1))o.stake=0.35;if(!(o.v>=6)&&(!o.tp||+o.tp===10))o.tp=3;if(!(o.v>=7)&&(!o.sl||+o.sl===10))o.sl=3;if(!(o.v>=8)&&!o.gales)o.gales=2;if(!(o.v>=9)&&(o.dirMax==null||+o.dirMax===3))o.dirMax=1;if(!(o.v>=10)&&(o.cycN==null||+o.cycN===1))o.cycN=2;o.v=10;Object.assign(S,o)}catch(e){} /* v2/v3: stop loss, then take profit, default to $10, once */
 /* 5s exists only on the Volatility tab, as 5-tick contracts on the 1-second indices */
 const expList=()=>S.mk==='vol'?[5].concat(EXP):EXP;
@@ -238,7 +238,7 @@ const tlSave=()=>{for(let k=0;k<3;k++){try{localStorage.setItem('otcs_trg',JSON.
 const realG=()=>{const v=Math.round(+S.trgRG);return v>=0&&v<=3?v:GL()};
 /* seconds between a signal (or the end of a gale step) and the next Deriv contract starting: shadow trades, the trigger and
    the Volatility backtest wait this long so they use the same ticks Deriv does. 0 = the old back-to-back timing */
-const lagS=()=>{const v=+S.lag;return v>=0&&v<=5?v:2};
+const lagS=()=>{const v=+S.lag;return v>=0&&v<=5?v:2},lagGS=()=>{const v=+S.lagG;return v>=0&&v<=5?v:2};
 const trSkip=()=>{const v=Math.round(+S.trgSkip);return v>=0&&v<=5?v:1};
 const trN=()=>Math.max(1,Math.round(+S.trgN)||1),trReal=()=>Math.max(1,Math.round(+S.trgReal)||1),runMode=()=>!!(scan.cyc||scan.trg);
 function trgRealDone(row){TL.push(row);if(TL.length>20000)TL=TL.slice(-20000);tlSave();TR.open=Math.max(0,TR.open-1);
@@ -255,7 +255,7 @@ const cySave=()=>{try{localStorage.setItem('otcs_cyc',JSON.stringify(CY))}catch(
 const cyN=()=>Math.max(1,Math.round(+S.cycN)||1),sessLen=()=>S.trg?0:cycOn()?Math.max(1,Math.round(+S.cycLen)||1):S.maxTrades;
 const shadowNow=()=>!!(scan.cyc&&!scan.real),atSP=()=>AT.pnl-(scan.p0||0);
 /* would losing x more go past the loss limit? With the cycle on, real sessions run in full and only the optional whole-run limit applies */
-const overSL=x=>runMode()?(S.cycSl>0&&AT.pnl-x<-S.cycSl):(S.sl>0&&atSP()-x<-S.sl);
+const overSL=(x,e=0)=>runMode()?(S.cycSl>0&&AT.pnl-e-x<-S.cycSl):(S.sl>0&&atSP()-e-x<-S.sl);
 function isFull(x){if(!x.steps||!x.steps.length||x.out==='W'||x.out==='X')return false;return x.lvl!=null?x.lvl>=GL():(x.steps.length>=x.maxG+1||!!x.capped)}
 function startScan(){dirRun={};cyStreak=0;TR={state:'shadow',fl:0,left:0,open:0};scan={on:true,id:Date.now(),pnl:0,n:0,w:0,l:0,taken:0,lvl:0,msg:'',cyc:!!cycOn(),trg:!!S.trg,real:false,no:1,p0:AT.pnl||0,w0:AT.w,l0:AT.l};render()}
 function cycleEnd(){
@@ -287,7 +287,7 @@ function stopScan(msg){scan.on=false;scan.msg=msg||'';if(AT.running){AT.running=
 function checkLimits(){if(!scan.on||AT.running||runMode())return; /* when auto-trading, the limits use real Deriv P/L instead */if(S.tp>0&&scan.pnl>=S.tp)stopScan(`Take profit reached: +$${scan.pnl.toFixed(2)}. Scan stopped.`);else if(S.sl>0&&scan.pnl<=-S.sl)stopScan(`Stop loss reached: -$${Math.abs(scan.pnl).toFixed(2)}. Scan stopped.`)}
 function newSig(p,dir,o){const pay=payOf(p),nx=nextMode()&&!(o&&o.manual),m=galeMult(pay),man=!!(o&&o.manual);let lv=scan.lvl||0,k=m**lv;
   if(nx){const c=capK(S.stake,m,lv,S.maxStake,S.capMode);if(c==null){lv=0;scan.lvl=0;k=1}else k=c}
-  return Object.assign({id:p.lt+p.k+Math.random().toString(36).slice(2,6),k:p.k,mk:p.mk,name:p.name,dir,score:p.an?p.an.score:0,sid:scan.id,t0:nowOf(p),E:S.exp,g:0,maxG:GL(),mult:galeMult(pay),pay,steps:[],entry:p.px,dp:p.dp,lag:man||p.mk==='otc'?0:lagS(),stake:1,cap:!man&&!nx&&S.maxStake>0&&S.capMode==='cap'?Math.max(1,S.maxStake/S.stake):0},nx?{maxG:0,stake:+k.toFixed(4),lvl:lv}:{},o)}
+  return Object.assign({id:p.lt+p.k+Math.random().toString(36).slice(2,6),k:p.k,mk:p.mk,name:p.name,dir,score:p.an?p.an.score:0,sid:scan.id,t0:nowOf(p),E:S.exp,g:0,maxG:GL(),mult:galeMult(pay),pay,steps:[],entry:p.px,dp:p.dp,lag:man||p.mk==='otc'?0:lagS(),lagG:man||p.mk==='otc'?0:lagGS(),stake:1,cap:!man&&!nx&&S.maxStake>0&&S.capMode==='cap'?Math.max(1,S.maxStake/S.stake):0},nx?{maxG:0,stake:+k.toFixed(4),lvl:lv}:{},o)}
 /* ---------- Shadow trades: every signal on a ticked pair, no money, one at a time per pair. Kept until reset. ----------
    seq holds one letter per shadow trade: W (indicator direction won), L (lost), D (same price: a loss both ways on Deriv). */
 let SH={},shOpen={};try{SH=JSON.parse(localStorage.getItem('otcs_shadow')||'{}')}catch(e){}
@@ -378,7 +378,7 @@ function finish(s){let stake=s.stake,pnl=0;for(const st of s.steps){st.stake=sta
   if(!s.manual&&s.sid&&s.sid===scan.id){scan.pnl+=s.pnl*S.stake;scan.n++;if(s.out==='W')scan.w++;else if(s.out==='L')scan.l++;checkLimits()}}
 function settleAll(){
   for(const s of active){const p=pairs[s.k];if(!p){s.out='X';continue}const nw=nowOf(p);
-    for(;;){const L=s.lag||0,st=s.t0+L+s.g*(s.E+L),en=st+s.E;if(nw<en)break;if(p.lt<en&&nw<en+5)break;
+    for(;;){const L=s.lag||0,st=s.t0+L+s.g*(s.E+(s.lagG??L)),en=st+s.E;if(nw<en)break;if(p.lt<en&&nw<en+5)break;
       const a=(s.g||L)?priceAt(p,st):s.entry,b=priceAt(p,en);if(a==null||b==null){s.out='X';break}
       const d=b-a,r=Math.abs(d)<1e-12?'D':((d>0)===(s.dir==='up')?'W':'L');s.steps.push({r,entry:a,exit:b});
       if(r==='W'){s.out='W';break}
@@ -435,7 +435,7 @@ const isoT=t=>new Date(t).toISOString().replace('T',' ').slice(0,19),stamp=()=>n
 function lagMeasure(){const q=AT.trades.filter(x=>!x.test&&x.sg&&x.et&&x.et>=x.sg&&x.et-x.sg<120);if(q.length<3)return null;
   const d0=q.filter(x=>!x.step).map(x=>x.et-x.sg),f=d0.length?d0.reduce((a,b)=>a+b,0)/d0.length:null;
   const gs=q.filter(x=>x.step&&f!=null).map(x=>((x.et-x.sg)-f)/x.step-x.E),g=gs.length?gs.reduce((a,b)=>a+b,0)/gs.length:null;
-  return{n:q.length,first:f,gap:g,sug:Math.max(0,Math.min(5,Math.round(g!=null?(f+g)/2:f)))}}
+  const cl=v=>Math.max(0,Math.min(5,Math.round(v)));return{n:q.length,first:f,gap:g,sf:f!=null?cl(f):lagS(),sg:g!=null?cl(g):lagGS()}}
 function derivCSV(){dlCSV(`deriv-trades-${stamp()}.csv`,[['time_utc','account','market','direction','gale_step','stake','profit','contract_id','expiry_s','test','signal_time_utc','entry_time_utc','entry_delay_after_signal_s','entry_spot','exit_spot','scanner_signal_price']].concat(AT.trades.slice().reverse().map(x=>[isoT(x.t),x.type,x.name,x.dir==='up'?'RISE':'FALL',x.step,x.stake,x.profit,x.cid,x.E,x.test?1:0,x.sg?isoT(x.sg*1000):'',x.et?isoT(x.et*1000):'',x.sg&&x.et?x.et-x.sg:'',x.es??'',x.xs??'',x.pe??''])))}
 function trgCSV(){dlCSV(`trigger-trades-${stamp()}.csv`,[['time_utc','mode','market','direction','reversed','score','expiry_s','gale_levels','steps','outcome','full_loss','full_losses_in_a_row_before','pnl_usd','result_source']].concat(TL.map(x=>[isoT(x.t*1000),x.r?'real':x.sk?'shadow-skipped':'shadow',x.n,x.d,x.rv,x.sc,x.E,x.g,x.st,x.o,x.f,x.fb,x.p,x.dv?'deriv':'scanner price'])))}
 function alog(t){AT.log.unshift(new Date().toLocaleTimeString()+'  '+t);if(AT.log.length>150)AT.log.length=150}
@@ -505,7 +505,7 @@ function autoOnSignal(p,s){
     if(lvl&&overSL(stake)){alog(`Martingale level ${lvl} skipped: losing ${stake.toFixed(2)} would go past your ${runMode()?'total ':''}stop loss. Back to base stake.`);AT.lvl=lvl=0;stake=Math.max(0.35,+S.stake)}}
   AT.busy.add(p.k);const tr=!!(scan.trg&&s.real);place({pe:s.entry,k:p.k,dsym:p.dsym,name:p.name,dir:s.dir,step:0,stake,E:s.E,maxG:nextMode()?0:(s.maxG!=null?s.maxG:GL()),lvl,trgReal:tr,t0:s.t0,sc:s.score,rv:s.rev});return true
 }
-async function place(ch){
+async function place(ch){if(!ch.rec)ch.rec={st:'',cp:0}; /* one record shared by every step of the chain */
   const dur=ch.E===5?{duration:5,duration_unit:'t'}:ch.E<60?{duration:ch.E,duration_unit:'s'}:{duration:ch.E/60,duration_unit:'m'};
   const base=Object.assign({proposal:1,amount:+(+ch.stake).toFixed(2),basis:'stake',contract_type:ch.dir==='up'?'CALL':'PUT',currency:AT.cur},dur);
   const k1=AT.mode==='pat'?'underlying_symbol':'symbol',k2=AT.mode==='pat'?'symbol':'underlying_symbol';
@@ -524,26 +524,36 @@ async function place(ch){
     ch.chk=setTimeout(()=>{if(AT.open.includes(ch)&&ready())AT.ws.send(JSON.stringify({proposal_open_contract:1,contract_id:ch.cid}))},ch.E*1000+20000);
   }catch(e){alog(`Trade failed on ${ch.name}: ${e.message}${/duration/i.test(e.message)?' (Deriv does not offer this expiry here. Try a longer one.)':''}`);chainDone(ch,'X')}
 }
-function chainDone(ch,r){AT.busy.delete(ch.k);if(ch.trgReal&&!ch.test)trgRealDone({t:ch.t0,n:ch.name,d:ch.dir,rv:ch.rv?1:0,sc:ch.sc,E:ch.E,g:ch.maxG,st:ch.st||'',o:r==='W'?'W':'L',f:r==='W'?0:1,r:1,fb:TR.fl,p:+(ch.cp||0).toFixed(2),dv:1});setTimeout(quotaCheck,0);if(ch.test||r==='X')return;
+function chainDone(ch,r){AT.busy.delete(ch.k);if(ch.trgReal&&!ch.test)trgRealDone({t:ch.t0,n:ch.name,d:ch.dir,rv:ch.rv?1:0,sc:ch.sc,E:ch.E,g:ch.maxG,st:(ch.rec&&ch.rec.st)||'',o:r==='W'?'W':'L',f:r==='W'?0:1,r:1,fb:TR.fl,p:+((ch.rec&&ch.rec.cp)||0).toFixed(2),dv:1});setTimeout(quotaCheck,0);if(ch.test||r==='X')return;
   if(ch.lvl!=null){const was=AT.lvl||0;AT.lvl=lvlAfter(was,r,GL());alog(r==='W'?'Martingale reset to base stake after a win.':AT.lvl?`Martingale level ${AT.lvl}: next signal stake ×${(S.mult||AT.lastM||2).toFixed(2)}.`:`Martingale reset after ${GL()} level${GL()>1?'s':''} lost.`)}AT.n++;if(r==='W')AT.w++;else AT.l++}
+/* A 5-tick contract is decided by its 5th tick after the entry tick. Deriv sends that tick in the contract's
+   updates a moment before it marks the contract sold, so on a loss the next gale step is bought straight away. */
+function earlyLoss(ch,c){if(ch.E!==5)return false;const en=c.entry_tick!=null?+c.entry_tick:c.entry_spot!=null?+c.entry_spot:null,et=+c.entry_tick_time||0;if(en==null||!et)return false;
+  let ex=c.exit_tick!=null&&c.exit_tick!==''?+c.exit_tick:null;
+  if(ex==null&&Array.isArray(c.tick_stream)){const n=+c.tick_count||5,after=c.tick_stream.filter(t=>+t.epoch>et);if(after.length>=n)ex=+after[n-1].tick}
+  if(ex==null||!isFinite(ex))return false;return ch.dir==='up'?ex<=en:ex>=en}
+function earlyGale(ch,c){if(ch.adv||ch.test||!AT.running||ch.step>=ch.maxG||!earlyLoss(ch,c))return;ch.adv=true;galeNext(ch,ch.buy,true)}
+function galeNext(ch,lost,early){ /* true when the next step was placed */
+  const r=ch.pay>ch.buy?(ch.pay-ch.buy)/ch.buy:0.9,m=S.mult||(1+r)/r;let next=+(ch.buy*m).toFixed(2),over=false;
+  if(S.maxStake>0&&next>S.maxStake){if(S.capMode==='cap')next=Math.max(0.35,+(+S.maxStake).toFixed(2));else over=true}
+  if(over){alog(`Gale ${ch.step+1} skipped: $${next.toFixed(2)} is above your max stake. Back to base stake.`);return false}
+  if(overSL(next,early?lost:0)){alog(`Gale ${ch.step+1} skipped: losing it would go past your ${runMode()?'total ':''}stop loss.`);return false}
+  beep(ch.dir,2);ch.nx=Object.assign({},ch,{step:ch.step+1,stake:next,cid:null,adv:false,nx:null,early:!!early});place(ch.nx);return true}
 function onPOC(c,sub){
   const ch=AT.open.find(x=>x.cid===c.contract_id);if(!ch)return;
-  if(!(c.is_sold||c.status==='won'||c.status==='lost'))return;
+  if(!(c.is_sold||c.status==='won'||c.status==='lost')){earlyGale(ch,c);return}
   clearTimeout(ch.chk);AT.open=AT.open.filter(x=>x!==ch);if(sub&&ready())AT.ws.send(JSON.stringify({forget:sub}));
   const profit=c.profit!=null&&c.profit!==''?+c.profit:(c.status==='won'?+c.payout-ch.buy:-ch.buy);
   if(!ch.test)AT.pnl+=profit;
   const et=+(c.entry_tick_time||c.date_start||0)||null,xt=+(c.exit_tick_time||c.sell_time||0)||null;
   AT.trades.unshift({t:ch.t,name:ch.name,dir:ch.dir,step:ch.step,stake:ch.buy,profit,cid:ch.cid,type:AT.type,E:ch.E,test:!!ch.test,sg:ch.t0||null,et,xt,es:c.entry_spot??c.entry_tick??null,xs:c.exit_spot??c.exit_tick??null,pe:ch.pe||null});saveTr();
   alog(`${profit>0?'WIN':profit<0?'LOSS':'DRAW'} ${ch.name}${ch.step?' (gale '+ch.step+')':''} ${profit>=0?'+':''}${profit.toFixed(2)} · session ${AT.pnl>=0?'+':''}${AT.pnl.toFixed(2)}`);
-  if(!ch.test){ch.st=(ch.st||'')+(profit>0?'W':profit<0?'L':'D');ch.cp=(ch.cp||0)+profit}
+  if(!ch.test){const rc=ch.rec||(ch.rec={st:'',cp:0});rc.st+=profit>0?'W':profit<0?'L':'D';rc.cp+=profit}
   if(ch.pay>ch.buy){const rr=(ch.pay-ch.buy)/ch.buy;AT.lastM=+((1+rr)/rr).toFixed(2)}
-  if(profit<=0&&!ch.test&&ch.step<ch.maxG&&AT.running){
-    const r=ch.pay>ch.buy?(ch.pay-ch.buy)/ch.buy:0.9,m=S.mult||(1+r)/r;let next=+(ch.buy*m).toFixed(2),over=false;
-    if(S.maxStake>0&&next>S.maxStake){if(S.capMode==='cap')next=Math.max(0.35,+(+S.maxStake).toFixed(2));else over=true}
-    if(over){alog(`Gale ${ch.step+1} skipped: $${next.toFixed(2)} is above your max stake. Back to base stake.`);chainDone(ch,'L')}
-    else if(overSL(next)){alog(`Gale ${ch.step+1} skipped: losing it would go past your ${runMode()?'total ':''}stop loss.`);chainDone(ch,'L')}
-    else{beep(ch.dir,2);place(Object.assign({},ch,{step:ch.step+1,stake:next,cid:null}))}
-  }else chainDone(ch,profit>0?'W':'L');
+  if(ch.adv){ /* the next gale step was already bought from the ticks */
+    if(profit>0)alog(`Note: ${ch.name} step ${ch.step} ended as a win on Deriv after its ticks showed a loss. The gale step already placed is kept.`);
+  }else if(profit<=0&&!ch.test&&ch.step<ch.maxG&&AT.running){if(!galeNext(ch,0,false))chainDone(ch,'L')}
+  else chainDone(ch,profit>0?'W':'L');
   if(AT.running&&!ch.test&&runMode()){const nm=scan.trg?'Trigger mode':'Cycle';if(S.cycTp>0&&AT.pnl>=S.cycTp)stopScan(`${nm} take profit reached on Deriv: +${AT.pnl.toFixed(2)} ${AT.cur} in total. ${nm} and auto-trading stopped.`);else if(S.cycSl>0&&AT.pnl<=-S.cycSl)stopScan(`${nm} stop loss reached on Deriv: ${AT.pnl.toFixed(2)} ${AT.cur} in total. ${nm} and auto-trading stopped.`)}
   else if(AT.running&&!ch.test){if(S.tp>0&&AT.pnl>=S.tp)stopScan(`Take profit reached on Deriv: +${AT.pnl.toFixed(2)} ${AT.cur}. Scan and auto-trading stopped.`);else if(S.sl>0&&AT.pnl<=-S.sl)stopScan(`Stop loss reached on Deriv: ${AT.pnl.toFixed(2)} ${AT.cur}. Scan and auto-trading stopped.`)}
 }
@@ -588,7 +598,7 @@ function atDynHTML(){
   <div class="lbl">THIS SESSION</div><div class="card"><div class="stats"><div><b class="grn-t">${AT.w}</b><small class="mut">Wins</small></div><div><b class="dn-t">${AT.l}</b><small class="mut">Losses</small></div><div><b>${AT.open.length}</b><small class="mut">Open</small></div><div><b class="${pl>=0?'grn-t':'dn-t'}">${pl>=0?'+':'-'}${Math.abs(pl).toFixed(2)}</b><small class="mut">P/L ${esc(AT.cur)}</small></div></div>
    <p class="mut" style="font-size:12px;margin:8px 0 0">Wins and losses count each signal once, after any gale steps. P/L is what Deriv reports.</p></div>
   <div class="lbl">LOG</div><div class="card" style="font:12px/1.5 ui-monospace,Menlo,monospace;max-height:260px;overflow:auto;white-space:pre-wrap">${AT.log.length?AT.log.slice(0,60).map(esc).join('\n'):'<span class="mut">Nothing yet.</span>'}</div>
-  ${(()=>{const m=lagMeasure();return m?`<div class="card" style="font-size:13px">Measured on ${m.n} Deriv contracts: entry <b>${m.first.toFixed(1)}s</b> after the signal${m.gap!=null?`, each gale step <b>${m.gap.toFixed(1)}s</b> after the last one ended`:''}. Deriv delay setting: <b>${lagS()}s</b>${m.sug!==lagS()?` · <button class="lnk" data-lag="${m.sug}">Use ${m.sug}s</button>`:' (matches)'}</div>`:''})()}
+  ${(()=>{const m=lagMeasure();return m?`<div class="card" style="font-size:13px">Measured on ${m.n} Deriv contracts: entry <b>${m.first.toFixed(1)}s</b> after the signal${m.gap!=null?`, each gale step bought <b>${m.gap.toFixed(1)}s</b> after the last one ended`:''}. Settings: entry <b>${lagS()}s</b>, gale gap <b>${lagGS()}s</b>${m.sf!==lagS()||m.sg!==lagGS()?` · <button class="lnk" data-lag="${m.sf}" data-lagg="${m.sg}">Use ${m.sf}s and ${m.sg}s</button>`:' (matches)'}</div>`:''})()}
   <div class="lbl">DERIV TRADES</div>${AT.trades.length?`<button class="btn ghost" id="dCsv" style="margin-bottom:8px">Download all ${AT.trades.length} Deriv trades as CSV</button>`:''}${AT.trades.length?AT.trades.slice(0,30).map(x=>`<div class="card row" style="padding:10px 12px">${arrow(x.dir)}<div style="flex:1"><div class="pair" style="font-size:15px">${esc(x.name)} <span class="otc">${esc(x.type||'')}</span></div><div class="mut" style="font-size:12px">${new Date(x.t).toLocaleTimeString()} · ${fmtTf(x.E||0)} · stake ${(+x.stake).toFixed(2)}${x.test?' · test':x.step?' · gale '+x.step:''}</div></div><b class="${x.profit>0?'grn-t':'dn-t'}">${x.profit>=0?'+':''}${(+x.profit).toFixed(2)}</b></div>`).join(''):'<div class="card empty">No Deriv trades yet.</div>'}
   ${AT.trades.length?'<button class="btn ghost" id="aClr">Clear trade list</button>':''}`;
 }
@@ -598,7 +608,7 @@ let BT=null,btRun=false,reqN=1;const REQ={};
 function req(o){return new Promise((res,rej)=>{if(!ws||ws.readyState!==1)return rej(new Error('Not connected to the Deriv feed'));const id=reqN++;REQ[id]={res,rej};ws.send(JSON.stringify(Object.assign({},o,{req_id:id})));setTimeout(()=>{if(REQ[id]){delete REQ[id];rej(new Error('The price server did not answer'))}},25000)})}
 const btYield=()=>new Promise(r=>setTimeout(r,0));
 /* one signal with gale: each step starts where the last one ended, same direction (same as live) */
-function sim(t0,entry,dir,E,maxG,pf,L=0){const st=[];for(let g=0;g<=maxG;g++){const s0=t0+L+g*(E+L),a=g||L?pf(s0):entry,b=pf(s0+E);if(a==null||b==null)return null;const d=b-a,r=Math.abs(d)<1e-12?'D':((d>0)===(dir==='up')?'W':'L');st.push(r);if(r==='W')break}return st}
+function sim(t0,entry,dir,E,maxG,pf,L=0,G=L){const st=[];for(let g=0;g<=maxG;g++){const s0=t0+L+g*(E+G),a=g||L?pf(s0):entry,b=pf(s0+E);if(a==null||b==null)return null;const d=b-a,r=Math.abs(d)<1e-12?'D':((d>0)===(dir==='up')?'W':'L');st.push(r);if(r==='W')break}return st}
 const span=(a,b)=>{if(!(a>0&&b>0))return;BT.from=BT.from?Math.min(BT.from,a):a;BT.to=Math.max(BT.to,b)};
 async function btFx(p,E,cf,out){
   const m=await req({ticks_history:p.dsym,style:'candles',granularity:60,count:5000,end:'latest'});
@@ -629,7 +639,7 @@ async function btVol(p,E,cf,out){
     const k=ticks[i];addTick(fp,k.t,k.p,false);const bt=Math.floor(k.t/cf.b)*cf.b;
     if(lastB!==null&&bt!==lastB&&k.t>=busy){
       analyze(fp,E);const a=fp.an;
-      if(a&&!a.wait){BT.sc[a.score]++;if(a.dir&&a.score>=BT.min&&!(BT.nc&&a.caution)){const dd=BT.rev?flip(a.dir):a.dir,st=dirBlocked(run,0,dd,BT.dirMax)?null:sim(k.t,k.p,dd,E,BT.simG,pf,BT.lag);if(st){dirNote(run,0,dd);out.push({n:p.name,t:k.t,s:st});busy=k.t+BT.lag+st.length*(E+BT.lag)}}}
+      if(a&&!a.wait){BT.sc[a.score]++;if(a.dir&&a.score>=BT.min&&!(BT.nc&&a.caution)){const dd=BT.rev?flip(a.dir):a.dir,st=dirBlocked(run,0,dd,BT.dirMax)?null:sim(k.t,k.p,dd,E,BT.simG,pf,BT.lag,BT.lagG);if(st){dirNote(run,0,dd);out.push({n:p.name,t:k.t,s:st});busy=k.t+BT.lag+st.length*(E+BT.lagG)}}}
     }
     lastB=bt;if(i%3000===0)await btYield();
   }
@@ -640,7 +650,7 @@ async function runBT(){
   const list=Object.values(pairs).filter(p=>p.mk===mk&&p.dsym&&tickOk(p)&&isOn(p));
   if(!list.length){toast(mk==='fx'?(fxClosed||'The Currencies feed is not connected yet'):'The Volatility feed is not connected yet');return}
   const pay=mk==='vol'?S.volPay:S.fxPay;
-  btRun=true;BT={mk,next:nextMode(),simG:nextMode()?0:GL(),rev:!!S.reverse,E,min:S.minScore,gales:GL(),pay,mult:galeMult(pay),stake:S.stake,maxStake:S.maxStake,capMode:S.capMode,dirMax:S.dirMax,nc:!!S.noCaut,lag:mk==='vol'?lagS():0,tp:S.tp,sl:S.sl,pages:S.btPages,done:0,total:list.length,tr:[],sc:[0,0,0,0,0,0],err:'',from:0,to:0,note:''};render();
+  btRun=true;BT={mk,next:nextMode(),simG:nextMode()?0:GL(),rev:!!S.reverse,E,min:S.minScore,gales:GL(),pay,mult:galeMult(pay),stake:S.stake,maxStake:S.maxStake,capMode:S.capMode,dirMax:S.dirMax,nc:!!S.noCaut,lag:mk==='vol'?lagS():0,lagG:mk==='vol'?lagGS():0,tp:S.tp,sl:S.sl,pages:S.btPages,done:0,total:list.length,tr:[],sc:[0,0,0,0,0,0],err:'',from:0,to:0,note:''};render();
   for(const p of list){try{await(mk==='fx'?btFx:btVol)(p,E,cf,BT.tr)}catch(e){BT.err=e.message}BT.done++;BT.note='';render();await btYield()}
   btRun=false;render();
 }
@@ -667,7 +677,7 @@ function btHTML(){
   const mk=S.mk,E=S.exp,$$=v=>(v>=0?'+$':'-$')+Math.abs(v).toFixed(2);
   if(mk==='otc')return`<div class="lbl">BACKTEST</div><div class="card mut" style="font-size:13px">Backtests use Deriv history, so they run on the <b style="color:var(--ink)">Currencies</b> and <b style="color:var(--ink)">Volatility</b> tabs (switch on the Scanner screen). Binodex does not share OTC history.</div>`;
   const ok=mk==='vol'||CFG[E].b>=60;
-  let h=`<div class="lbl">BACKTEST ON DERIV HISTORY · ${mk==='vol'?'VOLATILITY':'CURRENCIES'}</div><div class="card"><p class="mut" style="font-size:13px;margin:0">Replays the live rules on ${mk==='vol'?`up to ${(S.btPages*5000).toLocaleString()} real ticks of every Volatility index`:'about 3.5 days of real 1-minute prices for every Currencies pair'}: signal at ${S.minScore}/5${S.noCaut?' (caution skipped)':''}${mk==='vol'&&lagS()?`, entries ${lagS()}s after the signal and each gale step ${lagS()}s after the last (Deriv delay)`:''}${S.reverse?' <b class="caut">REVERSED</b>':''}, ${fmtTf(E)} expiry,${S.dirMax?` at most ${S.dirMax} trade${S.dirMax>1?'s':''} the same way in a row per ${mk==='vol'?'index':'pair'},`:''} ${galeTxt()}, stake $${S.stake}, one trade per pair at a time.</p>`;
+  let h=`<div class="lbl">BACKTEST ON DERIV HISTORY · ${mk==='vol'?'VOLATILITY':'CURRENCIES'}</div><div class="card"><p class="mut" style="font-size:13px;margin:0">Replays the live rules on ${mk==='vol'?`up to ${(S.btPages*5000).toLocaleString()} real ticks of every Volatility index`:'about 3.5 days of real 1-minute prices for every Currencies pair'}: signal at ${S.minScore}/5${S.noCaut?' (caution skipped)':''}${mk==='vol'&&(lagS()||lagGS())?`, entries ${lagS()}s after the signal and each gale step ${lagGS()}s after the last one ends (Deriv delay)`:''}${S.reverse?' <b class="caut">REVERSED</b>':''}, ${fmtTf(E)} expiry,${S.dirMax?` at most ${S.dirMax} trade${S.dirMax>1?'s':''} the same way in a row per ${mk==='vol'?'index':'pair'},`:''} ${galeTxt()}, stake $${S.stake}, one trade per pair at a time.</p>`;
   if(!ok)return h+`<p class="mut" style="font-size:13px;margin:8px 0 0">For Currencies, pick a <b>3m, 4m, 5m or 15m</b> expiry. Shorter expiries can be tested on the Volatility tab, where Deriv keeps tick history.</p></div>`;
   h+=`<button class="btn" id="btGo" ${btRun?'disabled style="opacity:.6"':''}>${btRun?`Testing… ${BT.done}/${BT.total}`:`Run backtest · ${fmtTf(E)}${GL()?' · '+(nextMode()?'martingale ':'gale ')+GL():''}${S.reverse?' · reversed':''}`}</button>`;
   if(btRun&&BT.note)h+=`<p class="mut" style="font-size:12px;margin:8px 0 0">${esc(BT.note)}</p>`;
@@ -744,7 +754,7 @@ const bars=(n,d)=>`<div class="bars ${d||''}">${[1,2,3,4,5].map(i=>`<i class="${
 const tag=p=>p.mk==='otc'?'<span class="otc">OTC</span>':'';
 const chg=p=>{if(p.first==null||p.px==null)return'';const v=(p.px-p.first)/p.first*100;return`<span class="${v>=0?'grn-t':'dn-t'}">${v>=0?'+':''}${v.toFixed(2)}%</span>`};
 function spark(p){const c=p.m1.slice(-40).map(x=>x.c);if(c.length<2)return'<span style="width:90px;flex:none"></span>';const mn=Math.min(...c),mx=Math.max(...c),r=mx-mn||1;const pts=c.map((v,i)=>`${(i/(c.length-1)*100).toFixed(1)},${(28-(v-mn)/r*26).toFixed(1)}`).join(' ');const up=c.at(-1)>=c[0],col=up?'#2fd47a':'#ff4d63';return`<svg viewBox="0 0 100 30" preserveAspectRatio="none" style="width:90px;height:34px;flex:none"><polyline points="${pts}" fill="none" stroke="${col}" stroke-width="1.6"/></svg>`}
-function sigStatus(s){const p=pairs[s.k],L=s.lag||0,st=s.t0+L+s.g*(s.E+L),left=st+s.E-nowOf(p),age=nowOf(p)-st;return`<span class="status ${age<4?'st-sig':'st-late'} ${s.g?'gale':''}">${s.manual?'MY TRADE':s.g?'GALE '+s.g:'SIGNAL'} · ${mmss(left)}</span>`}
+function sigStatus(s){const p=pairs[s.k],L=s.lag||0,st=s.t0+L+s.g*(s.E+(s.lagG??L)),left=st+s.E-nowOf(p),age=nowOf(p)-st;return`<span class="status ${age<4?'st-sig':'st-late'} ${s.g?'gale':''}">${s.manual?'MY TRADE':s.g?'GALE '+s.g:'SIGNAL'} · ${mmss(left)}</span>`}
 function feedLine(){
   if(S.mk==='fx')return`<div class="feed"><span class="dot ${fxOn?'on':''}"></span>Currencies · ${esc(fxState)}${fxOn?' · real-market prices':''}</div>`;
   if(S.mk==='vol')return`<div class="feed"><span class="dot ${fxOn?'on':''}"></span>Deriv Volatility indices · ${esc(fxState)}${fxOn?' · open 24/7':''}</div>`;
@@ -852,7 +862,7 @@ function profileHTML(){
   ${nm('cycTp','Stop the cycle at total profit $','Total real Deriv P/L since you pressed Start auto-trading. 0 = off',0,1)}${nm('cycSl','Stop the cycle at total loss $','Also skips a gale step that would go past it. 0 = off',0,1)}</div>`}
   <div class="lbl">STAKE AND SCAN LIMITS</div><div class="card">
   ${tg('noCaut','Skip caution signals','Do not trade a pair that shows ⚠ Caution (price near support or resistance against the trade), even at 5/5. Also applies to shadow trades and the backtest')}
-  <div class="set" style="display:block"><span>Deriv delay<br><small class="mut">A Deriv contract starts a moment after the signal, and each gale step only after the last one has settled. Shadow trades, the trigger and the Volatility backtest wait this long too, so they use the same ticks as Deriv. The Auto tab shows the delay measured on your trades.</small></span><div class="chips" style="margin-top:8px">${[0,1,2,3,4].map(x=>`<button data-lag="${x}" class="${lagS()===x?'on':''}">${x}s</button>`).join('')}</div></div>
+  <div class="set" style="display:block"><span>Deriv delay<br><small class="mut">A Deriv contract starts a moment after the signal, and each gale step only after the last one has ended. Shadow trades, the trigger and the Volatility backtest use the same timing, so they judge the same ticks as Deriv. The Auto tab shows the delays measured on your trades.</small></span><div class="mut" style="font-size:12px;margin-top:8px">Entry after the signal</div><div class="chips" style="margin-top:4px">${[0,1,2,3,4].map(x=>`<button data-lag="${x}" class="${lagS()===x?'on':''}">${x}s</button>`).join('')}</div><div class="mut" style="font-size:12px;margin-top:8px">Gale step after the last one ends</div><div class="chips" style="margin-top:4px">${[0,1,2,3,4].map(x=>`<button data-lagg="${x}" class="${lagGS()===x?'on':''}">${x}s</button>`).join('')}</div></div>
   <div class="set" style="display:block"><span>Same direction in a row (per pair)<br><small class="mut">After this many trades the same way on one pair or index, that pair only takes a signal the other way. The count starts again when you press Start. Off = no limit</small></span><div class="chips" style="margin-top:8px">${[0,1,2,3,4,5].map(x=>`<button data-dm="${x}" class="${S.dirMax===x?'on':''}">${x||'Off'}</button>`).join('')}</div></div>
   ${cycOn()||S.trg?'':nm('maxTrades','Trades per session','Number of signals to take, then stop by itself after the last one finishes. Starts at 10. 0 = no limit',0,1)}${nm('stake','Stake $','Base stake per signal (gale steps multiply it)',0.35,0.01)}${nm('tp','Take profit $','Stop the scan when the session is this much up. Starts at $3. 0 = off',0,1)}${nm('sl','Stop loss $','Stop the scan when the session is this much down. Starts at $3. 0 = off',0,1)}
   <p class="mut" style="font-size:12px;margin:8px 0 0">The session counts from when you press Start. Trades already running still finish after the scan stops.</p></div>
@@ -882,7 +892,7 @@ function renderDet(){
   if(!a||a.wait){$('#dBody').innerHTML=`<div class="card empty">${p.lt?`Collecting prices · ${a?a.have:0}/${MIN_C} candles`:'No prices for this pair yet.'}</div>`;return}
   const d=s?s.dir:up?up.dir:tradeDir(p,a.dir),dl=d==='up'?'Up':d==='down'?'Down':'No trade';
   const revNote=revOn(p)&&a.dir?`<div class="pills"><span style="background:#2a1640;color:#d8b4fe">↺ Reversed: indicators say ${a.dir==='up'?'Up':'Down'}, trade ${flip(a.dir)==='up'?'Up':'Down'}</span></div>`:'';
-  let rl,rv;if(s){const L=s.lag||0,st=s.t0+L+s.g*(s.E+L);rl=s.g?`Gale ${s.g} · until expiry`:'Until expiry';rv=mmss(st+s.E-nowOf(p))}else if(up){rl=up.out==='W'?'Time is up · WIN':up.out==='L'?'Time is up · LOSS':'Time is up';rv='00:00'}else{rl='Next candle';rv=mmss(CFG[S.exp].b-nowOf(p)%CFG[S.exp].b)}
+  let rl,rv;if(s){const L=s.lag||0,st=s.t0+L+s.g*(s.E+(s.lagG??L));rl=s.g?`Gale ${s.g} · until expiry`:'Until expiry';rv=mmss(st+s.E-nowOf(p))}else if(up){rl=up.out==='W'?'Time is up · WIN':up.out==='L'?'Time is up · LOSS':'Time is up';rv='00:00'}else{rl='Next candle';rv=mmss(CFG[S.exp].b-nowOf(p)%CFG[S.exp].b)}
   const tfAll=a.tfT.every(x=>x.t===a.dir)&&a.dir,tfTile=x=>{const ok=a.dir&&x.t===a.dir,lab=x.t==null?'Not enough data':ok?'Agrees':x.t==='flat'?'Flat':'Disagrees';return`<div class="${ok?'up-t':x.t==null?'mut':'dn-t'}"><i>${ok?'✓':x.t==null?'…':'✗'}</i><span style="color:var(--ink)">${fmtTf(x.tf)}<small>${lab}</small></span></div>`};
   const cl=v=>v>0?'grn-t':v<0?'dn-t':'';
   $('#dBody').innerHTML=`<div class="card"><div class="row"><div class="bigarrow ${d||'none'}">${ICON[d||'none']}</div><div style="flex:1"><small class="mut">Direction</small><div class="big ${d==='up'?'up-t':d==='down'?'dn-t':'mut'}">${dl}</div></div><div style="text-align:right"><small class="mut">${rl}</small><div class="cd ${up&&!s?'mut':''}">${rv}</div></div></div>
@@ -966,7 +976,7 @@ document.addEventListener('click',e=>{
   const cm=T.closest('[data-cm]');if(cm){S.capMode=cm.dataset.cm;save();$('#view').innerHTML='';render();return}
   const gm=T.closest('[data-gm]');if(gm){S.galeMode=gm.dataset.gm;save();$('#view').innerHTML='';render();return}
   const trg_=T.closest('[data-trg-rg]');if(trg_){S.trgRG=+trg_.dataset.trgRg;save();$('#view').innerHTML='';render();return}
-  const lg=T.closest('[data-lag]');if(lg){S.lag=+lg.dataset.lag;save();$('#view').innerHTML='';render();toast('Deriv delay: '+S.lag+'s');return}
+  const lg=T.closest('[data-lag],[data-lagg]');if(lg){if(lg.dataset.lag!=null)S.lag=+lg.dataset.lag;if(lg.dataset.lagg!=null)S.lagG=+lg.dataset.lagg;save();$('#view').innerHTML='';render();toast(`Deriv delay: entry ${lagS()}s, gale gap ${lagGS()}s`);return}
   if(T.id==='trHide'){S.hideTr=!S.hideTr;save();render();return}
   if(T.id==='shHide'){S.hideSh=!S.hideSh;save();render();return}
   const tgg=T.closest('[data-tgg]');if(tgg){S.trgG=+tgg.dataset.tgg;save();$('#view').innerHTML='';render();return}
