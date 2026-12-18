@@ -42,4 +42,38 @@ test('Scott Reyes channel is the default and is found even if the title differs 
   b.w.__d=[{id:-1007,title:'Gold VIP',isChannel:true,entity:{}},{id:-1001,title:'Scott Reyes 📈 Trade Your Future!',isChannel:true,entity:{}}];
   b.run('client={getDialogs:async(o)=>o.folder?[]:window.__d,getMessages:async()=>[]}');const c=await b.BX.findChannel();assert.equal(c.id,'-1001');
   b.w.__d=[{id:-1002,title:'Scott Reyes | Official',isChannel:true,entity:{}}];const c2=await b.BX.findChannel();assert.equal(c2.id,'-1002','falls back to the name before |');b.close()});
+// ten days of sessions written the way the channel posts them
+function pastDays(n){const out=[];let id=1000;const day0=new Date();day0.setHours(0,0,0,0);
+ for(let d=n;d>=1;d--){const b=Math.floor(day0.getTime()/1000)-d*86400,P=(h,m,text)=>out.push({id:id++,t:b+h*3600+m*60,text});
+  P(10,0,READY);P(10,25,PAIR);P(10,31,SIG);P(10,33,"ℹ️ 1 min\n💲 700$ trade\n\nSELL AGAIN ↘️");P(10,40,BUYS);P(10,42,"✅ 336$");P(11,0,NOISE[2]);
+  P(17,30,READY.replace('3 0','3 0'));P(17,55,PAIR.replace('USD/CHF','EUR/USD'));P(18,1,BUYS);P(18,5,SIG);P(18,9,BUYS);P(18,30,'Thanks everyone, see you tomorrow')}
+ return out}
+test('history check: AGAIN means the one before lost; finds the weakest and strongest signal number',()=>{const b=boot();const A=b.BX.analyze(pastDays(10));
+  assert.equal(A.sessions.length,20);assert.equal(A.nSig,60);
+  const s=A.sessions[0];assert.equal(s.pair,'USD/CHF OTC');assert.equal(s.nDay,1);assert.deepEqual(s.sig.map(g=>g.res),['L','W','W']);assert.equal(s.sig[0].how,'next says AGAIN');assert.equal(s.sig[2].how,'channel posted a profit');
+  const s2=A.sessions[1];assert.equal(s2.pair,'EUR/USD OTC');assert.equal(s2.nDay,2);assert.deepEqual(s2.sig.map(g=>g.res),['W','W','?']);
+  assert.deepEqual([A.pos[0].all.w,A.pos[0].all.l],[10,10]);assert.equal(A.pos[0].all.p,50);assert.equal(A.pos[0].s1.p,0);assert.equal(A.pos[0].s2.p,100);
+  assert.equal(A.pos[1].all.p,100);assert.deepEqual([A.pos[2].all.w,A.pos[2].all.u],[10,10]);
+  assert.equal(A.verdict.worst.i,1);assert.equal(A.verdict.best.i,2);assert.equal(A.ex.again.p,100);assert.equal(A.ex.fresh.p,Math.round(100*30/40));
+  b.close()});
+test('history check: doubled stake, loss posts, gaps without a get-ready post',()=>{const b=boot(),t0=1.8e9;
+  const A=b.BX.analyze([{id:1,t:t0,text:'1 min 100$ trade BUY NOW'},{id:2,t:t0+120,text:'1 min 200$ trade BUY NOW'},{id:3,t:t0+300,text:'1 min 100$ trade SELL NOW'},{id:4,t:t0+400,text:'LOSS ❌'},{id:5,t:t0+600,text:'1 min BUY NOW'},
+   {id:6,t:t0+4*3600,text:'1 min SELL NOW'}]);
+  assert.equal(A.sessions.length,2,'a 4 h gap starts a new session');assert.deepEqual(A.sessions[0].sig.map(g=>g.res+':'+g.how.split(/[ ,]/)[1]),['L:stake','W:moved','L:posted','?:signal']);
+  assert.equal(b.BX.resultOf('✅ 336$'),'win');assert.equal(b.BX.resultOf('+250$'),'win');assert.equal(b.BX.resultOf('-350$'),'loss');assert.equal(b.BX.resultOf(PAIR),null);assert.equal(b.BX.resultOf(NOISE[2]),null);
+  assert.equal(b.BX.classify('BUY AGAIN').again,true);b.close()});
+test('history check reads the channel page by page, shows the result, and live alerts show the signal number',async()=>{const b=boot();const all=pastDays(14).reverse().map(m=>({id:m.id,date:m.t,message:m.text}));let calls=0;
+  b.w.__all=all;b.w.__calls=()=>calls++;b.run('client={getMessages:async(e,o)=>{window.__calls();const a=window.__all.filter(m=>!o.offsetId||m.id<o.offsetId);return a.slice(0,o.limit)}}');
+  b.BX.setChan({id:'-1001',title:'Scott Reyes | Trade your future',entity:{}});const d=b.w.document;d.getElementById('andays').value='7';
+  d.getElementById('ango').click();for(let i=0;i<100&&!/Read \d+ posts/.test(d.getElementById('anst').textContent);i++)await new Promise(r=>setTimeout(r,50));
+  assert.match(d.getElementById('anst').textContent,/Read \d+ posts/);assert.ok(calls>=1);const A=JSON.parse(b.LS.bx_an),cut=now()-7*86400,E=b.BX.analyze(all.filter(m=>m.date>=cut).map(m=>({id:m.id,t:m.date,text:m.message})));
+  assert.equal(A.sessions.length,E.sessions.length,'7 days only');assert.ok(A.sessions.length>=13&&A.sessions.length<=15);assert.ok(A.from>=cut);const w1=E.pos[0].all,w3=E.pos[2].all;
+  assert.match(d.getElementById('anres').textContent,new RegExp('Most reliable: signal #2.*Weakest: signal #1 — won '+w1.w+' of '+(w1.w+w1.l)+' \\('+w1.p+'%\\)'));
+  // live: today's session
+  const t=now()-200;b.BX.onPost({id:1,date:t-1800,message:READY},false);b.BX.onPost({id:2,date:t,message:PAIR},false);
+  b.BX.setChan({id:'-1001',title:'X'});await b.BX.onLive({chatId:'-1001',message:{id:3,date:now()-2,message:SIG}});
+  const ov=d.getElementById('ov');assert.match(ov.textContent,new RegExp('Signal #1 of this session · past: won '+w1.w+'/'+(w1.w+w1.l)+' \\('+w1.p+'%\\)'));b.run("document.querySelector('#ov button').click()");
+  d.getElementById('skip2').checked=true;await b.BX.onLive({chatId:'-1001',message:{id:4,date:now()-1,message:"ℹ️ 1 min\n💲 700$ trade\n\nSELL AGAIN ↘️"}});
+  assert.notEqual(ov.style.display,'flex','#2 skipped: no full-screen');assert.ok(b.notes.some(n=>/signal #2 \(quiet/.test(n[0])));assert.equal(b.BX.FEED[0].pos,2);assert.ok(b.BX.FEED[0].again);
+  await b.BX.onLive({chatId:'-1001',message:{id:5,date:now(),message:BUYS}});assert.match(ov.textContent,new RegExp('Signal #3 of this session · past: won '+w3.w+'/'+(w3.w+w3.l)));b.close()});
 (async()=>{for(const [n,f] of T){try{await f();pass++;console.log('✔',n)}catch(e){fail++;console.log('✘',n,'\n   ',e&&e.stack||e)}}console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0)})();
