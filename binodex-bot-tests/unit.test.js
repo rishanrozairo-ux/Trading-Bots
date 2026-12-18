@@ -37,4 +37,9 @@ test('settings persist (channel name, sounds, max age)',()=>{const b=boot();cons
   ['ch','snd_on','maxage'].forEach(i=>d.getElementById(i).dispatchEvent(new b.w.Event('change')));b.close();
   const b2=boot(b.LS),d2=b2.w.document;assert.equal(d2.getElementById('ch').value,'Scott Reyes');assert.equal(d2.getElementById('snd_on').checked,false);assert.equal(d2.getElementById('maxage').value,'30');
   assert.ok(Object.keys(b.LS).every(k=>k.startsWith('bx_')),'own keys, never touches the gold bot');b2.close()});
+test('Scott Reyes channel is the default and is found even if the title differs a little',async()=>{const b=boot(),d=b.w.document;assert.equal(d.getElementById('ch').value,'Scott Reyes | Trade your future');
+  const b0=boot({bx_cfg:JSON.stringify({ch:''})});assert.equal(b0.w.document.getElementById('ch').value,'Scott Reyes | Trade your future','blank saved name keeps the default');b0.close();
+  b.w.__d=[{id:-1007,title:'Gold VIP',isChannel:true,entity:{}},{id:-1001,title:'Scott Reyes 📈 Trade Your Future!',isChannel:true,entity:{}}];
+  b.run('client={getDialogs:async(o)=>o.folder?[]:window.__d,getMessages:async()=>[]}');const c=await b.BX.findChannel();assert.equal(c.id,'-1001');
+  b.w.__d=[{id:-1002,title:'Scott Reyes | Official',isChannel:true,entity:{}}];const c2=await b.BX.findChannel();assert.equal(c2.id,'-1002','falls back to the name before |');b.close()});
 (async()=>{for(const [n,f] of T){try{await f();pass++;console.log('✔',n)}catch(e){fail++;console.log('✘',n,'\n   ',e&&e.stack||e)}}console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0)})();

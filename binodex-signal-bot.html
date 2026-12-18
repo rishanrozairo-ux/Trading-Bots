@@ -50,7 +50,7 @@ summary{cursor:pointer;font-weight:700}
 <div id="st" class="m" style="margin-top:6px"></div><pre id="dbg" class="m" style="white-space:pre-wrap"></pre>
 </div>
 <div class="card" id="cfg">
-<label>Telegram channel name (only this channel is read)</label><input id="ch" placeholder="e.g. Scott Reyes | Trade your future">
+<label>Telegram channel name (only this channel is read)</label><input id="ch" value="Scott Reyes | Trade your future" placeholder="e.g. Scott Reyes | Trade your future">
 <button id="chgo" class="s">Find channel</button> <span id="chst" class="m"></span>
 <div class="row" style="margin-top:6px"><label><input type="checkbox" id="snd_on" checked>Alert sounds</label><label><input type="checkbox" id="spk" checked>Speak alerts</label><label><input type="checkbox" id="rep">Repeat sound until dismissed</label></div>
 <div class="g2"><div><label>Full-screen signal only if newer than (s)</label><input id="maxage" value="45" inputmode="numeric"></div><div><label>Auto-dismiss alert after (s, 0 = never)</label><input id="adis" value="20" inputmode="numeric"></div></div>
@@ -2266,7 +2266,7 @@ const done=new Set(FEED.map(e=>e.id));
 
 /* ---------- settings ---------- */
 const CFG=['ch','snd_on','spk','rep','maxage','adis'];
-(()=>{const c=J('cfg',{});CFG.forEach(k=>{const e=$(k);if(!e||!(k in c))return;if(e.type=='checkbox')e.checked=!!c[k];else e.value=c[k]});['aid','ahash','phone'].forEach(k=>{if(LS[K(k)])$(k).value=LS[K(k)]})})();
+(()=>{const c=J('cfg',{});CFG.forEach(k=>{const e=$(k);if(!e||!(k in c))return;if(e.type=='checkbox')e.checked=!!c[k];else if(k!='ch'||String(c[k]).trim())e.value=c[k]});['aid','ahash','phone'].forEach(k=>{if(LS[K(k)])$(k).value=LS[K(k)]})})();
 function saveCfg(){const c={};CFG.forEach(k=>{const e=$(k);c[k]=e.type=='checkbox'?e.checked:e.value});PUT('cfg',c)}
 CFG.forEach(k=>$(k).addEventListener('change',saveCfg));
 const num=(id,d)=>{const v=parseFloat($(id).value);return isFinite(v)?v:d};
@@ -2361,11 +2361,11 @@ const bad=e=>{const m=String(e&&e.message||e);if(/AUTH_KEY_DUPLICATED|AUTH_KEY_U
 const floodSecs=e=>{const m=String((e&&(e.errorMessage||''))+' '+(e&&e.message||e)).match(/FLOOD_WAIT_(\d+)|wait of (\d+) seconds/i);return m?+(m[1]||m[2]):null};
 async function findChannel(){const want=nrm($('ch').value);if(!want){$('chst').textContent='Type the channel name first.';return null}if(!client){$('chst').textContent='Log in first.';return null}
  $('chst').textContent='Searching your chats…';let ds=[];try{ds=await client.getDialogs({limit:300});try{ds=ds.concat(await client.getDialogs({limit:150,folder:1}))}catch(e){}}catch(e){$('chst').textContent='Could not read your chats: '+e.message;return null}
- const L=ds.filter(d=>nrm(d.title).includes(want)),d=L.find(x=>nrm(x.title)==want)||L.find(x=>x.isChannel)||L[0];
+ let L=ds.filter(d=>nrm(d.title).includes(want));const w2=nrm($('ch').value.split('|')[0]);if(!L.length&&w2.length>=4&&w2!=want)L=ds.filter(d=>nrm(d.title).includes(w2));const d=L.find(x=>nrm(x.title)==want)||L.find(x=>x.isChannel)||L[0];
  if(!d){$('chst').textContent='❌ Not found in your chats — check the name (you must have joined the channel).';chan=null;paint();return null}
  const changed=!chan||chan.id!==String(d.id);chan={id:String(d.id),title:d.title,entity:d.entity};PUT('chid',chan.id);$('chst').textContent='✅ '+d.title+(L.length>1?' ('+L.length+' matches — using this one)':'');
- if(changed){lastId=0;await history()}paint();return chan}
-async function history(){if(!chan)return;try{const ms=await client.getMessages(chan.entity,{limit:40});[...ms].reverse().forEach(m=>{if(m&&isToday(+m.date))onPost(m,false);if(m&&m.id>lastId)lastId=m.id})}catch(e){stat.err='history: '+e.message}render()}
+ if(changed){lastId=0;await loadHistory()}paint();return chan}
+async function loadHistory(){if(!chan)return;try{const ms=await client.getMessages(chan.entity,{limit:40});[...ms].reverse().forEach(m=>{if(m&&isToday(+m.date))onPost(m,false);if(m&&m.id>lastId)lastId=m.id})}catch(e){stat.err='history: '+e.message}render()}
 async function poll(){if(!chan||polling||!client)return;polling=true;try{const ms=await client.getMessages(chan.entity,{limit:10});[...ms].filter(m=>m&&m.id>lastId).sort((a,b)=>a.id-b.id).forEach(m=>onPost(m,true));stat.poll=new Date().toLocaleTimeString();stat.err=''}
  catch(e){const s=floodSecs(e);stat.err=s!=null?'Telegram asked to wait '+s+'s':'check failed: '+String(e.message||e).slice(0,60);if(s)await sleep(Math.min(s+1,300)*1000)}finally{polling=false}}
 async function onLive(ev){try{const m=ev.message;if(!m||!chan||String(ev.chatId)!==chan.id)return;stat.live=new Date().toLocaleTimeString();onPost(m,true)}catch(e){console.error(e)}}
