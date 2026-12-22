@@ -2323,9 +2323,9 @@ function clean(t){return String(t||'').normalize('NFKC').replace(/[\uFE0F\u20E3\
 const TM='([01]?\\d|2[0-3])\\s*[:h.]\\s*([0-5]\\d)';
 // "USD/INR; 09:25; PUT 🟥 · TIME TO 09:30 · 1st GALE — TIME TO 09:35 · 2nd GALE —> TIME TO 09:40"
 const CCY=new Set('USD EUR GBP JPY CHF AUD NZD CAD INR BRL MXN ZAR TRY SGD HKD NOK SEK DKK PLN CNY CNH RUB IDR PHP THB KRW ARS COP EGP NGN PKR BDT MYR SAR AED QAR KWD BHD OMR JOD ILS HUF CZK XAU XAG BTC ETH LTC'.split(' '));
-function parseSig(raw){const t=clean(raw);if(!t.trim())return{why:'no text (picture only)'};
- let pm=t.match(/\b([A-Z]{3})\s*\/\s*([A-Z]{3})\b(\s*[-(]?\s*otc\b\)?)?/i);
- if(!pm){const re=/\b([A-Z]{3})([A-Z]{3})\b(\s*[-_(]?\s*otc\b\)?)?/gi;let x;while((x=re.exec(t))){if(CCY.has(x[1].toUpperCase())&&CCY.has(x[2].toUpperCase())){pm=x;break}}}   // "NZDCHF-OTC"
+function parseSig(raw){const t=clean(raw);if(!t.trim())return{why:'no text (picture only)'};if(/\bresult\b/i.test(t)&&/\b(win|loss|lose|lost)\b/i.test(t))return{why:'result post'};
+ let pm=t.match(/\b([A-Z]{3})\s*\/\s*([A-Z]{3})\b(\s*[-(]?\s*otc[a-z]?\b\)?)?/i);
+ if(!pm){const re=/\b([A-Z]{3})([A-Z]{3})\b(\s*[-_(]?\s*otc[a-z]?\b\)?)?/gi;let x;while((x=re.exec(t))){if(CCY.has(x[1].toUpperCase())&&CCY.has(x[2].toUpperCase())){pm=x;break}}}   // "NZDCHF-OTC"
  if(!pm)return{why:'no currency pair'};
  const rest=t.slice(pm.index+pm[0].length),tm=rest.match(new RegExp('(?:^|[^\\d])'+TM+'(?![\\d])'));if(!tm)return{why:'pair but no trade time'};
  const W=rest.match(/\b(put|sell|down|lower|call|buy|up|higher)\b/i);let side=W?(/^(put|sell|down|lower)$/i.test(W[1])?'SELL':'BUY'):null;
@@ -2336,7 +2336,9 @@ function parseSig(raw){const t=clean(raw);if(!t.trim())return{why:'no text (pict
  const gales=(t.match(/gale/gi)||[]).length;
  return{type:'signal',pair:(pm[1]+'/'+pm[2]).toUpperCase(),otc:!!pm[3]||/\botc\b/i.test(t),side,word:W?W[1].toUpperCase():(side=='BUY'?'CALL':'PUT'),hh,mm,len,gales}}
 // "DIRECT WIN ✅", "WIN WITH GALE ✅", "LOSS ❌"
-function resultPost(raw){const t=clean(raw).trim();if(!t)return null;if(/[❌✖]/.test(t)&&t.length<=150&&parseSig(t).type!='signal')return{res:'loss',text:t};if(t.length>60)return null;
+function resultPost(raw){const t=clean(raw).trim();if(!t)return null;
+ if(/\bresult\b/i.test(t)&&t.length<=800){const w=t.match(/\b(win|loss|lose|lost)\b(?:\s*(?:on|in|with)?\s*(\d)\s*(?:mtg|gale|martingale)\b)?/i);   // "========== RESULT ===== … ✅✅✅ WIN 1 MTG ✅✅✅"
+  if(w)return/^l/i.test(w[1])?{res:'loss',text:'LOSS'+(w[2]?' '+w[2]+' MTG':'')+' ❌'}:{res:'win',gale:w[2]?+w[2]:0,text:'WIN ✅'+(w[2]&&+w[2]?w[2]:'')}}if(/[❌✖]/.test(t)&&t.length<=150&&parseSig(t).type!='signal')return{res:'loss',text:t};if(t.length>60)return null;
  if(/\b(loss|lost|red)\b|❌|✖/i.test(t))return{res:'loss',text:t};
  if(/\bwin\b|\bgain\b|\bgreen\b|✅/i.test(t)){const sup=t.match(/✅\s*([1-3])\s*$/);if(sup)return{res:'win',gale:+sup[1],text:t};   // "WIN ✅²" = won on gale 2
   return{res:'win',gale:/gale/i.test(t)?(/2\s*(nd)?\s*gale/i.test(t)?2:/1\s*(st)?\s*gale/i.test(t)?1:'gale'):0,text:t}}
@@ -2375,7 +2377,7 @@ function log(s){const d=document.createElement('div');d.textContent=s;$('log').p
 function onPost(m,live){const r=onPost0(m,live);saveCh();return r}
 function onPost0(m,live){const dk=(chan?chan.id:'')+':'+(m&&m.id);if(!m||m.id==null||done.has(dk))return null;done.add(dk);if(m.id>lastId)lastId=m.id;
  const text=m.message||'',t=+m.date||nowS(),p=parseSig(text);
- if(!text.trim()&&isPic(m)){if(dupRes('win',t)){log(hms(t)+' · ignored — repeated GAIN banner');return null}const s=SIGS.find(x=>!x.test&&mc(x)&&x.t<=t&&t-x.t<3600&&!x.chres);if(s){s.chres='GAIN banner (picture)';s.chPic=1;alRes(s.id,'win');saveSigs();render()}noteRes('win',t,s);winIn();return null}
+ if(!text.trim()&&isPic(m)){const s0=SIGS.find(x=>!x.test&&mc(x));if(!s0||t-s0.t<150)return null;if(dupRes('win',t)){log(hms(t)+' · ignored — repeated GAIN banner');return null}const s=SIGS.find(x=>!x.test&&mc(x)&&x.t<=t&&t-x.t<3600&&t-x.t>=150&&!x.chres);if(!s)return null;s.chres='GAIN banner (picture)';s.chPic=1;alRes(s.id,'win');saveSigs();render();noteRes('win',t,s);winIn();return null}
  if(p.type!='signal'){const sp=parseSession(text);if(sp){onSession(sp,t,text,live);return null}const r=resultPost(text);const dr=r&&dupRes(r.res,t,r.text);if(dr){if(dr=='dup')log(hms(t)+' · ignored — repeated result post: '+r.text.slice(0,50));return null}if(r){const s=SIGS.find(x=>!x.test&&mc(x)&&x.t<=t&&t-x.t<3600&&(!x.chres||x.chPic&&r.res=='win'));if(s){s.chres=r.text;s.chPic=0;alRes(s.id,r.res);saveSigs();render()}noteRes(r.res,t,s);
   if(r.res=='loss'){const on=lossIn(t,r.text,s);if(live&&on&&$('amode').value=='loss')bigAlert({kind:'loss',t,text:r.text,s,chT:chan&&chan.title,n:lstreak});else if(live)notify((CHANS.length>1&&chan?short(chan.title)+': ':'')+'LOSS posted'+($('amode').value=='loss'?' ('+lstreak+' of '+Math.max(1,num('lossn',1))+' in a row)':''),r.text)}else if(r.res=='win')winIn();return null}
   log(hms(t)+' · ignored — '+p.why+(text?': '+text.replace(/\s+/g,' ').slice(0,70):''));return null}
@@ -2643,7 +2645,7 @@ let EDGE=J('edge',null),EDGES=J('edges',[]),edBusy=false;
 function edge(msgs,opt){opt=opt||{};const E=[],RR=[];let ns=0,dupS=0,dupR=0;[...msgs].sort((a,b)=>a.t-b.t||a.id-b.id).forEach(m=>{const p=parseSig(m.text||'');if(p.type=='signal'){
   const k=p.pair+'|'+p.hh+':'+p.mm+'|'+p.side;const pv=E[E.length-1];if(pv&&pv.k==k&&m.t-pv.t<=1800){dupS++;return}E.push({k,id:m.id,t:m.t,pair:p.pair,word:p.word,res:null,how:'',ns});ns=0;return}
   if(parseSession(m.text||'')){ns=1;return}
-  const r=!(m.text||'').trim()&&m.pic?{res:'win',text:'GAIN banner (picture)',pic:1}:resultPost(m.text||'');if(!r)return;
+  const lastS=E[E.length-1],r=!(m.text||'').trim()&&m.pic?(lastS&&m.t-lastS.t>=150?{res:'win',text:'GAIN banner (picture)',pic:1}:null):resultPost(m.text||'');if(!r)return;   // a chart right after the signal is not a win banner
   // the channel sometimes posts a result twice: same outcome again with no new signal in between = a copy (a gale text after a banner still fills in the detail)
   const lr=RR[0],sid=E.length;if(lr&&lr.res==r.res&&lr.sid==sid&&m.t-lr.t<=600){const x=lr.e;if(x&&x.pic&&!r.pic){x.how=r.text;x.pic=0}else dupR++;lr.t=m.t;return}
   let hit=null;for(let i=E.length-1;i>=0&&m.t-E[i].t<=3600;i--){if(!E[i].res||E[i].pic&&r.res=='win'&&!r.pic){E[i].res=r.res;E[i].how=r.text;E[i].pic=r.pic;hit=E[i];break}}RR[0]={res:r.res,t:m.t,sid,e:hit}});

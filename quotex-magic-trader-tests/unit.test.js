@@ -98,7 +98,7 @@ test('the channel\'s real win/loss posts: ❌ sentence = loss, GAIN banner pictu
   const LOSS="❌ Guys. We're continuing the analysis.",SIG2="💰 5 minute expiration\nNZD/USD; 01:10; PUT 🟥\n\n🕐 TIME TO 01:15\n1st GALE —> TIME TO 01:20\n2nd GALE — TIME TO 01:25\n\n📲 Click to open the broker\n🙋‍♂️ Don't know how to trade yet? Click here";
   assert.equal(b.MT.resultPost(LOSS).res,'loss');assert.deepEqual(b.MT.parseSig(SIG2),{type:'signal',pair:'NZD/USD',otc:false,side:'SELL',word:'PUT',hh:1,mm:10,len:5,gales:2});
   assert.equal(b.MT.times(b.MT.parseSig(SIG2),at(9,9)).entry,at(9,10),'posted 09:09 → enter 09:10 your time');
-  await ready(b,{auto:false,mode:'loss'});await post(b,1,live('USD/CHF'));await b.MT.onLive({chatId:'-1001',message:{id:2,date:now(),message:'',photo:{}}});assert.equal(S(b,1).chres,'GAIN banner (picture)');
+  await ready(b,{auto:false,mode:'loss'});await post(b,1,live('USD/CHF'),now()-400);await b.MT.onLive({chatId:'-1001',message:{id:2,date:now(),message:'',photo:{}}});assert.equal(S(b,1).chres,'GAIN banner (picture)');
   await post(b,3,'WIN WITH GALE ✅');assert.equal(S(b,1).chres,'WIN WITH GALE ✅','text after the banner adds direct/gale');assert.equal(b.MT.armed,null);
   await post(b,4,live('EUR/USD'));await post(b,5,LOSS);assert.ok(b.MT.armed);assert.equal(d.getElementById('ov').className,'loss');
   // edge test with banners
@@ -241,4 +241,20 @@ test('each channel\'s gale count comes from its own WIN posts: only ✅¹ → 1 
   const tx=d.getElementById('edres').textContent;assert.match(tx,/1 gale \(from its WIN posts\)/);
   // after 1+: One Gale: +0.70 (gale 1) −3 (1+2) +0.85 = −1.45 · Plain: +0.85 −1 +0.85 = +0.70
   assert.match(tx,/Plain Bot0[\d%]*.*\+\$0\.70/);assert.match(tx,/One Gale Bot1[\d%]*.*−\$1\.45/);b2.close()});
+test('QUOTEX AO VIVO and @Secret_Quotex_Bot formats: OTCq pairs, RESULT boxes with "WIN 1 MTG"/"LOSS 1 MTG", a chart picture right after the signal is not a win',async()=>{const b=boot(),d=b.w.document,MT=b.MT;
+  const AO=(pair,hhmm,dir)=>`QUOTEX AO VIVO\n💳 ${pair}\n🔥 M1\n⌛ ${hhmm}:00\n🔼 ${dir}\n\n↳Main Channel @unstoppable_trader\n1MTG BOT @quotex0o  @binollaofficiall\n@pocketoption0o\n↳https://broker-qx.pro/sign-up/?lid=468148`;
+  const SQ=(pair,hhmm,dir)=>`@Secret_Quotex_Bot\n╭━━━━━━━ ◥◆◤ ━━━━━━━╮\n┃ 📊 PAIR      ➔ ${pair}\n┃ 🕐 TIME      ➔ ${hhmm}\n┃ ⏳ EXPIRY    ➔ M1\n┃ 🟢 DIRECTION ➔ ${dir}\n┃ 🎯 PRICE     ➔ 1.27809\n╰━━━━━━━ ◢◆◣ ━━━━━━━╯\n\n------ Trade Summary ------\n✅ Success Rate : 64.29%\n❌ Loss Rate : 35.71%\n---------------------------\n↳\n✅ Signal Sent Successfully`;
+  const RES=(pair,hhmm,w)=>`========== RESULT ==========\n╭━━━━ ◥◆◤ ━━━━╮\n┃ 🐯 ${pair} | 🕐 ${hhmm}\n╰━━━━ ◢◆◣ ━━━━╯\n• ${w=='WIN'?'✅✅✅':'❌❌❌'} ${w} 1 MTG ${w=='WIN'?'✅✅✅':'❌❌❌'}\n🔵 Telegram Click Here\n✅ Result Sent Successfully`;
+  assert.deepEqual(MT.parseSig(AO('USDCHF-OTCq','07:18','PUT')),{type:'signal',pair:'USD/CHF',otc:true,side:'SELL',word:'PUT',hh:7,mm:18,len:1,gales:0});
+  assert.deepEqual(MT.parseSig(SQ('GBPUSD-OTCq','22:33','CALL')),{type:'signal',pair:'GBP/USD',otc:true,side:'BUY',word:'CALL',hh:22,mm:33,len:1,gales:0});
+  assert.equal(MT.parseSig(RES('GBPUSD-OTCq','22:33','WIN')).type,undefined,'a RESULT box is not a signal');
+  assert.deepEqual(MT.resultPost(RES('GBPUSD-OTCq','22:33','WIN')),{res:'win',gale:1,text:'WIN ✅1'});assert.deepEqual(MT.resultPost(RES('GBPUSD-OTCq','23:00','LOSS')),{res:'loss',text:'LOSS 1 MTG ❌'});
+  assert.equal(MT.lvl({res:'win',how:'WIN ✅1'}),'g1');assert.equal(MT.resultPost(SQ('GBPUSD-OTCq','22:33','CALL')),null,'"Loss Rate" in a signal is not a loss');
+  // edge: signal, chart picture 20 s later (not a win), result box
+  let id=1;const H=[],t0=1.8e9;['WIN','LOSS','LOSS','LOSS','WIN','WIN'].forEach((w,i)=>{const t=t0+i*1800;H.push({id:id++,t,text:SQ('GBPUSD-OTCq',vt(i),'CALL')},{id:id++,t:t+20,text:'',pic:true},{id:id++,t:t+150,text:RES('GBPUSD-OTCq',vt(i),w)})});
+  const A=MT.edge(H);assert.equal(A.posted.seq,'WLLLWW');assert.deepEqual(A.lvS[3],{d:0,g1:1,g2:0,g:0,u:0,L:0,q:0},'after 3 losses: won on 1 MTG');
+  // live: the chart must not reset the loss count
+  await ready(b,{auto:false});d.getElementById('lossn').value='2';const sig=async(i,w)=>{const x=new Date(Date.now());await post(b,id++,live('GBP/USD','CALL'),now()-200+i);await b.MT.onLive({chatId:'-1001',message:{id:id++,date:now(),message:'',photo:{}}})};
+  await sig(0);await post(b,id++,RES('GBPUSD-OTCq','22:33','LOSS'));assert.equal(MT.lstreak,1);await post(b,id++,live('EUR/USD','PUT'),now()-30);await b.MT.onLive({chatId:'-1001',message:{id:id++,date:now(),message:'',photo:{}}});
+  assert.equal(MT.lstreak,1,'chart right after the signal did not reset the count');await post(b,id++,RES('EURUSD-OTCq','22:40','LOSS'));assert.equal(MT.lstreak,2);assert.equal(d.getElementById('ov').className,'loss');b.close()});
 (async()=>{for(const [n,f] of T){try{await f();pass++;console.log('✔',n)}catch(e){fail++;console.log('✘',n,'\n   ',e&&e.stack||e)}}console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0)})();
