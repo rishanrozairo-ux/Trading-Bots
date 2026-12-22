@@ -188,13 +188,21 @@ test('another channel\'s format (QUOTEX SIGNALS BOT 5M): NZDCHF-OTC / M5 / 02:05
   assert.deepEqual(['WIN ✅²','WIN ✅¹','WIN ✅'].map(h=>MT.lvl({res:'win',how:MT.resultPost(h).text})),['g2','g1','d']);
   // history: W L W2 L L W1 W  → after a loss: W2, L, W1 · after 2 losses: W1
   const R=['WIN ✅','💔 Loss','WIN ✅²','💔 Loss','💔 Loss','WIN ✅¹','WIN ✅'];let id=1;const H=[],t0=1.8e9;R.forEach((r,i)=>{const t=t0+i*1500;H.push({id:id++,t,text:Q5('NZDCHF-OTC',vt(i),'put')},{id:id++,t:t+1200,text:r})});
-  const A=MT.edge(H,{gapMin:90});assert.equal(A.posted.seq,'WLWLLWW');assert.deepEqual(A.sess.lvAL,{d:0,g1:1,g2:1,g:0,u:0,L:1,q:0});assert.deepEqual(A.sess.lvAL2,{d:0,g1:1,g2:0,g:0,u:0,L:0,q:0});
+  const A=MT.edge(H,{gapMin:90});assert.equal(A.posted.seq,'WLWLLWW');assert.deepEqual(A.lvS[1],{d:0,g1:0,g2:1,g:0,u:0,L:1,q:0});assert.deepEqual(A.lvS[2],{d:0,g1:1,g2:0,g:0,u:0,L:0,q:0});
   b.LS.mt_edge=JSON.stringify(Object.assign(A,{title:'QUOTEX SIGNALS BOT 5M'}));const b2=boot(b.LS);b.close();await ready(b2,{auto:false});const tx=b2.w.document.getElementById('edres').textContent;
   // after a loss with gales: +0.70 (g1) +0.40 (g2) −7 = −5.90
-  assert.match(tx,/➡ After a loss−\$5\.90/);assert.match(tx,/➡ After 2 losses in a row/);assert.equal(b2.MT.resultPost('HOW TO MAKE MONEY? - START HERE!!'),null);b2.close()});
+  assert.match(tx,/After N losses in a row/);assert.match(tx,/1\+32167%0110.*1\+−\$5\.90/,'after 1+: W2, L, W1 → +0.40+0.70−7');assert.match(tx,/2\+\+\$0\.70/);assert.equal(b2.MT.resultPost('HOW TO MAKE MONEY? - START HERE!!'),null);b2.close()});
 test('switching to another channel resets the learned time zone, session and loss watch',async()=>{const b=boot(),d=b.w.document;await ready(b,{auto:false});
   b.LS.mt_chid='-1001';b.LS.mt_utc='-180';b.LS.mt_armed=JSON.stringify({t:1,text:'❌'});
   b.run("client={getDialogs:async()=>[{id:'-2002',title:'QUOTEX SIGNALS BOT 5M🤖',isChannel:true,entity:{}}],getMessages:async()=>[]}");d.getElementById('ch').value='QUOTEX SIGNALS BOT';
   const c=await b.MT.findChannel();assert.equal(c.id,'-2002');assert.equal(b.LS.mt_utc,undefined);assert.equal(b.LS.mt_armed,undefined);assert.equal(b.LS.mt_chid,'-2002');assert.match(d.getElementById('log').textContent,/New channel/);
   b.LS.mt_utc='-180';await b.MT.findChannel();assert.equal(b.LS.mt_utc,'-180','same channel again: kept');b.close()});
+test('live: alert only after N losses in a row; a WIN resets the count; a lost "your trade" keeps you armed',async()=>{const b=boot(),d=b.w.document;await ready(b,{auto:false});const ov=d.getElementById('ov'),shut=()=>clearOv(b),open=()=>ov.style.display=='flex';
+  d.getElementById('lossn').value='2';d.getElementById('lossn').dispatchEvent(new b.w.Event('change'));assert.match(d.getElementById('arml').textContent,/after 2 losses in a row/);
+  const pairs=['EUR/USD','GBP/USD','USD/CHF','AUD/USD','EUR/JPY','USD/CAD','NZD/USD'];let id=1;const sig=async i=>{await post(b,id++,live(pairs[i%7],i%2?'CALL':'PUT'))};
+  await sig(0);await post(b,id++,'💔 Loss');assert.ok(!open(),'1 loss of 2: no full alert');assert.equal(b.MT.lstreak,1);assert.match(d.getElementById('arm1').textContent,/1 of 2/);
+  await sig(1);assert.ok(!open(),'not armed yet');await post(b,id++,'💔 Loss');assert.equal(ov.className,'loss');shut();assert.ok(b.MT.armed);
+  await sig(2);assert.ok(open());assert.match(ov.textContent,/YOUR TRADE — after 2 losses in a row/);shut();
+  await post(b,id++,'💔 Loss');assert.equal(b.MT.lstreak,3);assert.ok(b.MT.armed,'streak 3 ≥ 2: next signal alerts too');shut();await sig(3);assert.ok(open());shut();
+  await post(b,id++,'WIN ✅');assert.equal(b.MT.lstreak,0);await sig(4);assert.ok(!open());await post(b,id++,'💔 Loss');assert.ok(!open());assert.equal(b.MT.armed,null);b.close()});
 (async()=>{for(const [n,f] of T){try{await f();pass++;console.log('✔',n)}catch(e){fail++;console.log('✘',n,'\n   ',e&&e.stack||e)}}console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0)})();
