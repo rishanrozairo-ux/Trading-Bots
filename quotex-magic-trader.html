@@ -90,7 +90,7 @@ table.an{width:100%;border-collapse:collapse;margin:8px 0;font-size:12px}table.a
 <div class="m" id="tzst"></div>
 <div class="row" style="margin-top:6px"><label><input type="checkbox" id="snd_on" checked>Alert sounds</label><label><input type="checkbox" id="spk" checked>Speak alerts</label></div>
 <div style="margin-top:6px"><b>Which signals alert you</b> <span class="m">(full-screen; also the only ones auto-trade would take)</span></div>
-<div class="g2"><div><label>Alert me for</label><select id="amode"><option value="first" selected>The first signals of each session</option><option value="loss">The first signal after a loss</option><option value="all">Every signal</option></select></div><div><label>How many signals per session</label><input id="firstn" value="3" inputmode="numeric"></div></div>
+<div class="g2"><div><label>Alert me for</label><select id="amode"><option value="loss" selected>The first signal after a loss</option><option value="first">The first signals of each session</option><option value="all">Every signal</option></select></div><div><label>How many signals per session</label><input id="firstn" value="3" inputmode="numeric"></div></div>
 <label><input type="checkbox" id="infer"> Count "no WIN posted before the next signal" as a loss</label>
 <div class="row"><button id="tready" class="s">Test session alert</button><button id="tloss" class="s">Test loss alert</button><button id="ttake" class="s">Test next-trade alert</button></div>
 <div class="row"><button id="notif" class="s">Enable notifications</button></div>
@@ -2492,7 +2492,8 @@ function alAdd(s){const L=AL().filter(x=>x.id!==s.id);L.unshift({id:s.id,t:s.t,p
 function alRes(id,res){const L=AL(),x=L.find(y=>y.id===id);if(x){x.res=res;PUT('al',L);paintArm()}}
 function paintArm(){const mode=$('amode').value,N=Math.max(1,num('firstn',3)),c=$('arm1'),n=nowS();
  $('arml').textContent=mode=='loss'?'LOSS WATCH':mode=='first'?'FIRST '+N+' SIGNALS OF EACH SESSION':'EVERY SIGNAL';
- if(mode=='loss'){c.className=armed?'bad':'m';c.textContent=armed?'🔴 LOSS posted '+hm(armed.t)+(armed.pair?' ('+armed.pair+')':'')+' — the NEXT signal will alert as your trade':'Waiting for the channel to post a loss…';$('arm2').textContent=armed?'“'+armed.text+'”':''}
+ if(mode=='loss'){c.className=armed?'bad':'m';const ss=SESS&&n<=SESS.end+3600?SESS:null,sl=ss?(n<ss.start?'⏰ '+ss.name+' starts '+hm(ss.start)+' your time (in '+durf(ss.start-n)+')':'🟢 '+ss.name+' running — until about '+hm(ss.end)+' · signals so far: '+(ss.n||0)):'No session announced right now.';
+  c.textContent=armed?'🔴 LOSS posted '+hm(armed.t)+(armed.pair?' ('+armed.pair+')':'')+' — the NEXT signal will alert as your trade':'Waiting for the channel to post a loss…';$('arm2').textContent=(armed?'“'+armed.text+'” · ':'')+sl}
  else{const ss=SESS&&n<=SESS.end+3600?SESS:null;c.className=ss?'good':'m';
   c.textContent=ss?(n<ss.start?'⏰ '+ss.name+' starts '+hm(ss.start)+' your time (in '+durf(ss.start-n)+')':'🟢 '+ss.name+' — until about '+hm(ss.end))+' · signals so far: '+(ss.n||0)+(mode=='first'?' (alerting #1–#'+N+')':''):'Waiting for the channel\'s next session announcement (sessions without one start after a 1.5 h gap)…';
   $('arm2').textContent=ss?(ss.durH+' h'+(ss.cnt?' · channel says '+ss.cnt+' signals':'')):''}
@@ -2505,7 +2506,7 @@ function bigAlert(a){ovQ.push(a);const s=a.s,w=s?(s.side=='BUY'?'CALL':'PUT'):''
 function nextOv(){clearInterval(ovT);const o=$('ov'),a=ovQ.shift();if(!a){o.style.display='none';try{speechSynthesis.cancel()}catch(e){}return}
  const s=a.s,w=s?(s.side=='BUY'?'CALL':'PUT'):'',A=(c,t)=>{const d=document.createElement('div');d.className=c;d.textContent=t;o.appendChild(d);return d};o.textContent='';o.style.display='flex';
  if(a.kind=='ready'){const ss=a.ss,N=Math.max(1,num('firstn',3));o.className='ready';A('big','⏰ '+ss.name);A('sub','starts '+hm(ss.start)+' your time');const cd=A('sub','');const tk=()=>{const d=ss.start-nowS();cd.textContent=d>0?'in '+durf(d):'started '+durf(-d)+' ago'};tk();ovT=setInterval(tk,1000);
-  A('sub','lasts '+ss.durH+' h'+(ss.cnt?' · '+ss.cnt+' signals':''));if($('amode').value=='first')A('m2','The bot will alert the first '+N+' signals of this session');A('tx',ss.title);chime([523,659,784,1046]);say(ss.name.toLowerCase()+' starts at '+hm(ss.start))}
+  A('sub','lasts '+ss.durH+' h'+(ss.cnt?' · '+ss.cnt+' signals':''));const md=$('amode').value;A('m2',md=='first'?'The bot will alert the first '+N+' signals of this session':md=='loss'?'The bot will alert you when the channel posts a LOSS, then the next signal as your trade':'The bot will alert every signal');A('tx',ss.title);chime([523,659,784,1046]);say(ss.name.toLowerCase()+' starts at '+hm(ss.start))}
  else if(a.kind=='loss'){o.className='loss';A('big','🔴 LOSS');A('sub','The channel just posted a loss'+(s?' on '+s.pair:''));A('sub','➡ The NEXT signal is your trade — the bot will alert it');A('tx',a.text);
   chime([392,330,262,392,330,262]);say('Loss posted. The next signal is your trade.')}
  else{o.className=s.side;A('lbl2',($('amode').value=='all'?'Signal — ':'🎯 YOUR TRADE — ')+(s.takeWhy||'first signal after a loss'));A('big',w+' '+s.pair+(s.otc?' OTC':''));

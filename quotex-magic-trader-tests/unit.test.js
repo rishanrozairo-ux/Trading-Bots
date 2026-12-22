@@ -9,7 +9,7 @@ const at=(h,m,s)=>{const d=new Date();d.setHours(h,m,s||0,0);return Math.floor(d
 const chNow=(add)=>{const d=new Date(Date.now()+(add||0)*60000-8*3600000);return pad(d.getHours())+':'+pad(d.getMinutes())};
 const plus=(hhmm,k)=>{const[h,m]=hhmm.split(':').map(Number),x=(h*60+m+k+1440)%1440;return pad(Math.floor(x/60))+':'+pad(x%60)};
 const live=(pair,word)=>{const c=chNow();return SIGTXT(pair,c,word||'PUT',plus(c,5),plus(c,10),plus(c,15))};
-async function ready(b,o){o=o||{};const d=b.w.document;d.getElementById('pat').value='tok';d.getElementById('appid').value='1';d.getElementById('late').value='90';d.getElementById('auto').checked=o.auto!==false;if(o.mode){d.getElementById('amode').value=o.mode;d.getElementById('amode').dispatchEvent(new b.w.Event('change'))}
+async function ready(b,o){o=o||{};const d=b.w.document;d.getElementById('pat').value='tok';d.getElementById('appid').value='1';d.getElementById('late').value='90';d.getElementById('auto').checked=o.auto!==false;if(!o.mode&&o.auto!==false)o.mode='all';if(o.mode){d.getElementById('amode').value=o.mode;d.getElementById('amode').dispatchEvent(new b.w.Event('change'))}
   if(o.gales!=null)d.getElementById('gales').value=String(o.gales);d.getElementById('dcon').click();await until(()=>d.getElementById('acc').options.length>0);
   if(o.real){d.getElementById('acc').value='CR9'}b.MT.setChan({id:'-1001',title:'Magic Trader Signals. 📊',entity:{}})}
 const post=(b,id,text,date)=>b.MT.onLive({chatId:'-1001',message:{id,date:date||now(),message:text}});
@@ -120,19 +120,19 @@ const clearOv=b=>{for(let i=0;i<20&&b.w.document.getElementById('ov').style.disp
 const SESSPOST=(hhmm,name)=>`‼️ SET YOUR ALARMS ‼️\n\nTHE "${name||'OVERNIGHT SESSION'}" WILL START IN 60 MINUTES\n\nSTARTS AT ${hhmm} (UTC-3)\n\n🇬🇧 UK – Starts at 4:00 AM\n🇺🇸 Miami – Starts at 11:00 PM\n🇮🇳 India – Starts at 8:30 AM\n🇵🇭 Philippines – Starts at 11:00 AM\n\nDuration: 3 hours\n\nWE WILL SEND 5 TO 7 HIGH-QUALITY SIGNALS`;
 test('session post: name, start in your time from "UTC-3", get-ready alert; first 3 signals alert, the 4th does not',async()=>{const b=boot(),d=b.w.document;
   assert.deepEqual(b.MT.parseSession(SESSPOST('00:00')),{type:'session',name:'OVERNIGHT SESSION',hh:0,mm:0,utc:-180,mins:60,durH:3,cnt:'5–7'});assert.equal(b.MT.parseSession(SHOT),null);assert.equal(b.MT.parseSig(SESSPOST('00:00')).type,undefined);
-  await ready(b,{auto:false});assert.equal(d.getElementById('amode').value,'first','default: first signals of each session');
+  await ready(b,{auto:false,mode:'first'});
   // channel clock = UTC-3; the session starts 60 min after the post
   const utcNow=new Date(Date.now()+60*60e3),ch=new Date(utcNow.getTime()-3*3600e3),hhmm=pad(ch.getUTCHours())+':'+pad(ch.getUTCMinutes());
   await post(b,1,SESSPOST(hhmm));const ss=b.MT.SESS;assert.ok(Math.abs(ss.start-(now()+3600))<=60,'starts in 60 min, your time');assert.equal(ss.end-ss.start,3*3600);assert.equal(b.LS.mt_utc,'-180');
   const ov=d.getElementById('ov');assert.equal(ov.className,'ready');assert.match(ov.textContent,/OVERNIGHT SESSION.*starts .* your time.*lasts 3 h · 5–7 signals.*first 3 signals/);b.run("document.querySelector('#ov button').click()");
   assert.match(d.getElementById('tzst').textContent,/UTC−3/);assert.match(d.getElementById('arm1').textContent,/OVERNIGHT SESSION starts/);
   // signals inside the session (pretend the session started now)
-  ss.start=now()-60;ss.end=now()+3*3600;b.LS.mt_sesn=JSON.stringify(ss);const b2=boot(b.LS),d2=b2.w.document;b.close();await ready(b2,{auto:false});const ov2=d2.getElementById('ov');
+  ss.start=now()-60;ss.end=now()+3*3600;b.LS.mt_sesn=JSON.stringify(ss);const b2=boot(b.LS),d2=b2.w.document;b.close();await ready(b2,{auto:false,mode:'first'});const ov2=d2.getElementById('ov');
   const L=[];for(let i=1;i<=4;i++){await post(b2,10+i,liveU3(['EUR/USD','GBP/USD','USD/CHF','EUR/USD'][i-1]));L.push(ov2.style.display=='flex'?ov2.textContent:'');clearOv(b2)}
   assert.deepEqual([1,2,3,4].map(i=>S(b2,10+i).pos),[1,2,3,4]);assert.deepEqual([1,2,3,4].map(i=>!!S(b2,10+i).take),[true,true,true,false]);
   assert.match(L[0],/YOUR TRADE — signal #1 of the session \(OVERNIGHT SESSION\) · alerting #1–#3.*PUT EUR\/USD/);assert.match(L[2],/signal #3/);assert.equal(L[3],'','#4: no alert');
   assert.match(d2.getElementById('arm1').textContent,/signals so far: 4/);b2.close()});
-test('without a session post, a 1.5 h gap starts a new session; "every signal" mode alerts all; auto-trade takes only alerted signals',async()=>{const b=boot(),d=b.w.document;await ready(b,{auto:false});
+test('without a session post, a 1.5 h gap starts a new session; "every signal" mode alerts all; auto-trade takes only alerted signals',async()=>{const b=boot(),d=b.w.document;await ready(b,{auto:false,mode:'first'});
   d.getElementById('firstn').value='2';await post(b,1,live('EUR/USD'),now()-7200);await post(b,2,live('EUR/USD'));await post(b,3,live('GBP/USD'));await post(b,4,live('USD/CHF'));
   assert.deepEqual([1,2,3,4].map(i=>S(b,i).pos),[1,1,2,3],'2 h gap → new session');assert.deepEqual([2,3,4].map(i=>!!S(b,i).take),[true,true,false]);
   clearOv(b);d.getElementById('amode').value='all';await post(b,5,live('EUR/USD'));assert.ok(S(b,5).take);assert.match(d.getElementById('ov').textContent,/Signal — signal #4 of the session/);b.close();
@@ -172,4 +172,12 @@ test('the session tracker never overwrites the Telegram login; a login damaged b
   await post(b,1,SESSPOST('00:00'));assert.equal(b.LS.mt_sess,tg,'login untouched');assert.ok(JSON.parse(b.LS.mt_sesn).name,'tracker in its own key');b.close();
   const L2={...b.LS};L2.mt_sess=JSON.stringify({t:1,name:'OVERNIGHT SESSION',start:1,end:2,n:0});delete L2.mt_sesn;const b2=boot(L2);await tick(300);
   assert.equal(b2.LS.mt_sess,undefined,'damaged login removed (log in again)');assert.equal(JSON.parse(b2.LS.mt_sesn).name,'OVERNIGHT SESSION');assert.doesNotMatch(b2.w.document.getElementById('lst')?.textContent||'',/not valid/i);b2.close()});
+test('default flow: session post → get-ready alert; LOSS → loss alert; next signal → your trade; the one after → no alert',async()=>{const b=boot(),d=b.w.document;await ready(b,{auto:false});const ov=d.getElementById('ov'),shut=()=>clearOv(b);
+  assert.equal(d.getElementById('amode').value,'loss','default: first signal after a loss');
+  const utcNow=new Date(Date.now()+60*60e3),ch=new Date(utcNow.getTime()-3*3600e3);await post(b,1,SESSPOST(pad(ch.getUTCHours())+':'+pad(ch.getUTCMinutes())));
+  assert.equal(ov.className,'ready');assert.match(ov.textContent,/alert you when the channel posts a LOSS, then the next signal/);shut();assert.match(d.getElementById('arm2').textContent,/OVERNIGHT SESSION starts/);
+  await post(b,2,live('EUR/USD'));assert.notEqual(ov.style.display,'flex','ordinary signal: no alert');
+  await post(b,3,"❌ Guys. We're continuing the analysis.");assert.equal(ov.className,'loss');shut();
+  await post(b,4,live('GBP/USD','CALL'));assert.equal(ov.style.display,'flex');assert.match(ov.textContent,/YOUR TRADE — first signal after a loss.*CALL GBP\/USD/);shut();
+  await post(b,5,live('USD/CHF'));assert.notEqual(ov.style.display,'flex');b.close()});
 (async()=>{for(const [n,f] of T){try{await f();pass++;console.log('✔',n)}catch(e){fail++;console.log('✘',n,'\n   ',e&&e.stack||e)}}console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0)})();
