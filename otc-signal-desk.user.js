@@ -1,0 +1,968 @@
+// ==UserScript==
+// @name         OTC Signal Desk
+// @namespace    otc-signal-desk
+// @version      2.4.1
+// @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
+// @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
+// @description  Trend-bounce or round-number rejection signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
+// @match        *://quotex.com/*
+// @match        *://*.quotex.com/*
+// @match        *://qxbroker.com/*
+// @match        *://*.qxbroker.com/*
+// @match        *://quotex.io/*
+// @match        *://*.quotex.io/*
+// @match        *://market-qx.pro/*
+// @match        *://*.market-qx.pro/*
+// @match        *://market-qx.trade/*
+// @match        *://*.market-qx.trade/*
+// @run-at       document-start
+// @grant        none
+// ==/UserScript==
+
+/* THE METHOD (one strategy, scored out of 5 on the signal candles: 15 s or 1 min, your choice)
+   1 Trend     SELL: price below EMA 20, EMA 20 below EMA 50.   BUY: the mirror.
+   2 Bounce    SELL: the last two candles reached a resistance level (a recent swing high or low,
+               within 0.3 × ATR) and the last candle closed back below it, red or with an upper wick.
+               BUY: the mirror at support.
+   3 RSI 14    SELL: between 20 and 50 (downward momentum, not exhausted).   BUY: between 50 and 80.
+   4 MACD      SELL: MACD line below its signal line.   BUY: above.
+   5 Bollinger SELL: %B between 0 and 50% (lower half, inside the band).   BUY: between 50 and 100%.
+   Trend and Bounce are required. A signal needs at least the minimum score (4/5 or 5/5) and,
+   if switched on, the trend one timeframe up (1 min for 15 s candles, 5 min for 1 min candles;
+   price vs EMA 20 vs EMA 50) must point the same way.
+   The signal fires when a signal candle closes; the trade lasts the chosen length.
+   Live results: entry = price `delay` seconds after the signal, exit = price `length` seconds later.
+   SECOND STRATEGY (choose in Settings): ROUND-NUMBER REJECTION
+   SELL: price rose into the candle (close above the close 3 candles back), and the candle's upper wick
+   tip (the high) sits ON a round-number line, within the chosen allowance (default 2 points); the body
+   stays below the line and the candle closes below it. A line crossing the middle of the wick does
+   not count. Upper wick at least as long as the body and at least 40% of
+   the candle, lower wick at most 30%. Optional: only with the trend (EMA 20 below EMA 50).
+   Optional RSI 14 filter: 'Room to fall/rise' = SELL needs RSI above 30 (BUY below 70);
+   'Turning from high/low' = SELL needs RSI at least 55 (BUY at most 45).
+   BUY: the mirror (dip into the candle, lower wick on a round line). Strong = wick at least 2x the body.
+   Round lines every N points (Auto: the smallest of 10/20/50/100/200/500/1000 points that is at
+   least 2 x ATR, so lines are about as far apart as Quotex's grid).
+   Settings can run either strategy or both at once (separate results; opposite signals on the same
+   candle cancel each other out).
+   GET READY: while a signal candle is forming (from 30% of its time on), the window checks it every
+   second as if it closed now. If it would give a signal, a "get ready" alert names the pair and side
+   before the candle closes, so you can open that pair (on your phone too). It is only a heads-up:
+   the real signal comes, or not, when the candle closes. The panel counts how many turned into signals.
+   TELEGRAM (optional): link your own bot (token from @BotFather). One Quotex window talks to Telegram.
+   It sends signals, get-ready alerts and results to your chat, and answers when you send a pair name
+   or tap a pair button with what your windows see for that pair right now (no setup = it says so).
+   THIRD STRATEGY: BAND + STOCHASTIC REVERSAL on 5-second candles (for 5-30 s trades, 15 s default).
+   SELL (BUY is the mirror): 1 the high pokes above the upper Bollinger band (20, 2) and the close is
+   back at or inside it, on this candle or the one before; 2 rejection wick on that poke candle: upper
+   wick at least half the body; 3 Stochastic (5, 3, 3) reached 80 or more around the poke and %K now
+   turns down under %D (on the poke candle or the next one); 4 at a level: the poke's high is
+   within 0.3 ATR of a recent swing high or touches a round line (round-line spacing setting);
+   5 not a runaway: band width grew less than 1.5x over 5 candles and EMA 50 rose less than 1 ATR
+   over 10 candles. 1, 3 and 5 are required; 5/5 = strong, 4/5 = normal.
+   Reverse mode (this strategy only): the same setups, traded the opposite way.
+   LOG AND EXPORT: every setup is logged with its checks, RSI, payout and settings, including setups
+   that were not shown (below your minimum strength, low payout, no edge, or the two strategies
+   disagreeing), so they can be compared. Up to 3000 entries. "Export CSV" downloads them all.
+   History check: on the signal candles Quotex sends, close of the signal candle vs close `length` later. */
+
+(function () {
+  'use strict';
+
+  /* ---------------- settings and state ---------------- */
+  const KEY = 'otcsd_';
+  const get = (k, d) => { try { const v = localStorage.getItem(KEY + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
+  const put = (k, v) => { try { localStorage.setItem(KEY + k, JSON.stringify(v)); } catch (e) {} };
+
+  const DEF = { strat: 'tb', rStep: 0, rTol: 2, rTrend: true, rRsi: 'room', bExp: 15, bRev: false, tf: 15, exp: 15, del: 3, minS: 5, mtf: true, pay: 85, edge: false, snd: false, big: true, alw: 'window', dn: false, pre: 'desk', tgTok: '', tgName: '', tgChat: null, tgSig: true, tgPre: true, tgRes: true, minPay: 0, min: false, x: null, y: 80 };
+  const cfg = Object.assign({}, DEF, get('cfg2', {}));
+  const SP = () => cfg.tf === 60 ? 60 : 15;          // signal candles
+  const CP = () => SP() === 15 ? 60 : 300;            // confirmation candles, one timeframe up
+  const SN = { tb: 'Trend bounce', rn: 'Round-number rejection', bs: 'Band + Stochastic reversal', both: 'Trend bounce + round number', all: 'All three strategies' };
+  const LET = { tb: 'B', rn: 'R', bs: 'S' }, GRP = { tb: 'Bounce', rn: 'Round', bs: 'Band' };
+  const ACT = () => ({ both: ['tb', 'rn'], all: ['tb', 'rn', 'bs'], rn: ['rn'], bs: ['bs'] })[cfg.strat] || ['tb'];
+  const SPg = g => g === 'bs' ? 5 : SP();                // each strategy's signal candles
+  const EXg = g => g === 'bs' ? +cfg.bExp : +cfg.exp;     // and trade length
+  const SPS = () => [...new Set(ACT().map(SPg))];
+  const lab = (st, sc) => st === 'rn' ? (sc >= 5 ? 'Strong' : 'Normal') : sc + '/5';
+  const RV = x => x && x.rev ? ' · REVERSE' : '';
+  const tfn = P => P < 60 ? P + 's' : P / 60 + 'm';
+  const TAB = Math.random().toString(36).slice(2, 8);
+  let sel = (() => { try { return sessionStorage.getItem(KEY + 'sel') || ''; } catch (e) { return ''; } })();
+  const setSel = a => { sel = a; try { sessionStorage.setItem(KEY + 'sel', a); } catch (e) {} };
+
+  let log = get('log2', []).filter(s => s.id);
+  const A = {}, R = {}, raw = [], pinged = new Set();
+  let msgs = 0, ticks = 0;
+
+  const be = pay => 1 / (1 + (pay || cfg.pay) / 100);   // breakeven win rate at the pair's payout (or your setting)
+  const pct = x => x == null ? '--' : (x * 100).toFixed(1) + '%';
+  const hm = s => new Date(s * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const hms = s => new Date(s * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const nice = a => a.replace(/^BRLUSD/i, 'USDBRL').replace(/_otc$/i, ' (OTC)').replace(/^([A-Z]{3})([A-Z]{3})/, '$1/$2');
+  const px = (a, v) => v == null ? '' : (+v).toFixed(a && a.dec ? a.dec : 5);
+
+  /* ---------------- read the prices the page receives (nothing is sent to Quotex) ---------------- */
+  const desc = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data');
+  if (desc && desc.get) {
+    Object.defineProperty(MessageEvent.prototype, 'data', {
+      configurable: true, enumerable: desc.enumerable,
+      get() {
+        const d = desc.get.call(this);
+        try { if (!this.__sd && typeof WebSocket !== 'undefined' && this.target instanceof WebSocket) { this.__sd = 1; onMsg(d); } } catch (e) {}
+        return d;
+      }
+    });
+  }
+  function onMsg(d) {
+    msgs++;
+    if (typeof d === 'string') return parseText(d);
+    if (d instanceof ArrayBuffer) return parseText(new TextDecoder().decode(d));
+    if (typeof Blob !== 'undefined' && d instanceof Blob) d.text().then(parseText).catch(() => {});
+  }
+  function parseText(t) {
+    raw.unshift(t.slice(0, 400)); if (raw.length > 8) raw.pop();
+    const i = t.search(/[[{]/); if (i < 0) return;
+    let j; try { j = JSON.parse(t.slice(i)); } catch (e) { return; }
+    walk(j, 0);
+  }
+  const ASSET = /^[A-Z0-9#]{3,14}(_otc)?$/i;
+  const toSec = t => t > 1e12 ? t / 1000 : t;
+  const isTime = t => typeof t === 'number' && toSec(t) > 1.5e9 && toSec(t) < 4e9;
+  function walk(o, depth) {
+    if (depth > 5 || o == null || typeof o !== 'object') return;
+    if (Array.isArray(o)) {
+      if (o.length >= 3 && typeof o[0] === 'string' && ASSET.test(o[0]) && isTime(o[1]) && typeof o[2] === 'number' && o[2] > 0) { tick(o[0], toSec(o[1]), o[2]); return; }
+      for (const x of o) walk(x, depth + 1);
+      return;
+    }
+    if (typeof o.asset === 'string' && ASSET.test(o.asset) && (Array.isArray(o.candles) || Array.isArray(o.history))) { history(o); return; }
+    for (const k in o) walk(o[k], depth + 1);
+  }
+
+  /* ---------------- candles: 15 s, 1 min and 5 min, from ticks, Quotex history and a local cache ---------------- */
+  const PERIODS = [5, 15, 60, 300];
+  const ckey = (n, P) => 'k_' + n + '_' + P;
+  function loadCache(n, P) {
+    const rows = get(ckey(n, P), []);
+    if (!rows.length || rows[rows.length - 1][0] < Date.now() / 1000 - (P === 5 ? 600 : P === 15 ? 1800 : P === 60 ? 3 * 3600 : 12 * 3600)) return [];
+    return rows.map(r => ({ t: r[0], o: r[1], h: r[2], l: r[3], c: r[4] })).filter(c => c.t % P === 0);
+  }
+  function saveCache(n, P) { const k = A[n] && A[n].k[P]; if (k && k.length) put(ckey(n, P), k.slice(P === 300 ? -300 : -400).map(c => [c.t, c.o, c.h, c.l, c.c])); }
+  function asset(n) {
+    if (A[n]) return A[n];
+    const a = A[n] = { k: { 5: loadCache(n, 5), 15: loadCache(n, 15), 60: loadCache(n, 60), 300: loadCache(n, 300) }, f: { 5: null, 15: null, 60: null, 300: null }, ticks: 0, px: null, last: 0, dec: 0, I: {}, J: {}, bt: {}, st: { tb: newSt(), rn: newSt(), bs: newSt() }, lb: {}, sp: null };
+    for (const P of PERIODS) if (a.k[P].length) recalc(n, P);
+    return a;
+  }
+  function decOf(a, p) { const s = String(p), i = s.indexOf('.'), d = i < 0 ? 0 : Math.min(6, s.length - i - 1); if (d > a.dec) a.dec = d; }
+
+  function tick(name, t, q) {
+    ticks++;
+    const a = asset(name); a.ticks++; a.px = q; a.last = Date.now(); decOf(a, q);
+    secTick(a, t, q);
+    preCheck(name);
+    for (const P of PERIODS) {
+      const b = Math.floor(t / P) * P, k = a.k[P], lc = k[k.length - 1], f = a.f[P];
+      if (lc && b <= lc.t) continue;
+      if (!f) a.f[P] = { t: b, o: q, h: q, l: q, c: q };
+      else if (b === f.t) { f.h = Math.max(f.h, q); f.l = Math.min(f.l, q); f.c = q; }
+      else if (b > f.t) { closeCandle(name, P); a.f[P] = { t: b, o: q, h: q, l: q, c: q }; }
+    }
+  }
+  setInterval(() => {      // close candles even when no tick arrives right after the boundary
+    const now = Date.now() / 1000;
+    for (const n in A) for (const P of PERIODS) { const f = A[n].f[P]; if (f && now >= f.t + P + 1.5) { closeCandle(n, P); A[n].f[P] = null; } }
+  }, 500);
+
+  function history(o) {
+    const name = o.asset, a = asset(name);
+    let P = o.period;
+    if (!P && Array.isArray(o.candles) && o.candles.length > 2 && Array.isArray(o.candles[0]) && Array.isArray(o.candles[1])) P = Math.round(toSec(o.candles[1][0]) - toSec(o.candles[0][0]));
+    const maps = {};
+    if (Array.isArray(o.candles) && PERIODS.includes(P)) {
+      const m = maps[P] = new Map();
+      for (const r of o.candles) {
+        if (!Array.isArray(r) || r.length < 5 || !isTime(r[0])) continue;
+        const v = r.slice(1, 5).map(Number); if (v.some(isNaN)) continue;
+        const b = Math.floor(toSec(r[0]) / P) * P; decOf(a, v[1]);
+        m.set(b, { t: b, o: v[0], c: v[1], h: Math.max(...v), l: Math.min(...v) });
+      }
+    }
+    if (Array.isArray(o.history)) for (const Q of PERIODS) {
+      if (maps[Q]) continue;
+      const m = maps[Q] = new Map();
+      for (const r of o.history) {
+        if (!Array.isArray(r) || !isTime(r[0]) || typeof r[1] !== 'number') continue;
+        const b = Math.floor(toSec(r[0]) / Q) * Q, p = r[1], c = m.get(b); decOf(a, p);
+        if (!c) m.set(b, { t: b, o: p, h: p, l: p, c: p }); else { c.h = Math.max(c.h, p); c.l = Math.min(c.l, p); c.c = p; }
+      }
+    }
+    for (const Q in maps) {
+      const m = maps[Q], q = +Q; if (!m.size) continue;
+      for (const c of a.k[q]) m.set(c.t, c);
+      if (a.f[q]) m.delete(a.f[q].t);
+      const nowB = Math.floor(Date.now() / 1000 / q) * q;
+      a.k[q] = [...m.values()].filter(c => c.t < nowB).sort((x, y) => x.t - y.t).slice(-800);
+      saveCache(name, q); recalc(name, q);
+    }
+    for (const g of ACT()) { const k = a.k[SPg(g)]; if (k.length) a.J[g] = judge(a, k.length - 1, g); }   // checklist ready before the next close
+    a.last = Date.now();
+  }
+
+  function closeCandle(name, P) {
+    const a = A[name], f = a.f[P]; if (!f) return;
+    a.k[P].push(f); if (a.k[P].length > 800) a.k[P].shift();
+    saveCache(name, P); recalc(name, P);
+    if (SPS().includes(P)) onCloseSig(name, P);
+  }
+
+  /* ---------------- payout: read from Quotex's page (the % shown next to the pair's name) ---------------- */
+  const normL = t => String(t).replace(/\s+/g, '').toUpperCase();
+  function readPayouts() {
+    const live = Object.keys(A).filter(n => Date.now() - A[n].last < 15000); if (!live.length || !document.body) return;
+    const want = {}; for (const n of live) want[n] = normL(nice(n));
+    const votes = {};
+    const tw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, { acceptNode: x => /^\s*\+?\d{1,3}\s*%\s*$/.test(x.nodeValue) ? 1 : 3 });
+    let node, cnt = 0;
+    while ((node = tw.nextNode()) && cnt++ < 400) {
+      const v = parseInt(node.nodeValue.replace(/\D/g, ''), 10); if (!(v >= 10 && v <= 100)) continue;
+      let el = node.parentElement;
+      for (let up = 0; el && up < 4; up++, el = el.parentElement) {
+        const tx = el.textContent || ''; if (tx.length > 160) break;
+        const T = normL(tx), hits = live.filter(n => T.includes(want[n]));
+        if (hits.length === 1) { const n = hits[0]; (votes[n] = votes[n] || {})[v] = (votes[n][v] || 0) + 1; break; }
+        if (hits.length > 1) break;
+      }
+    }
+    for (const n in votes) { const best = Object.entries(votes[n]).sort((x, y) => y[1] - x[1])[0]; A[n].pay = +best[0]; A[n].payT = Date.now(); }
+  }
+  setInterval(readPayouts, 4000);
+  const payOf = n => { const a = A[n]; if (a && a.pay && Date.now() - a.payT < 60000) return a.pay; const r = R[n]; return r && r.pay ? r.pay : null; };
+  const payTxt = p => p ? `Payout ${p}%` : `Payout not read (using your ${cfg.pay}%)`;
+
+  /* ---------------- indicators ---------------- */
+  function ema(a, p) { const k = 2 / (p + 1), o = [a[0]]; for (let i = 1; i < a.length; i++) o[i] = a[i] * k + o[i - 1] * (1 - k); return o; }
+  function sma(a, p) { const o = []; let s = 0; for (let i = 0; i < a.length; i++) { s += a[i]; if (i >= p) s -= a[i - p]; o[i] = i >= p - 1 ? s / p : NaN; } return o; }
+  function rsi(c, p = 14) { const o = Array(c.length).fill(NaN); let g = 0, l = 0; for (let i = 1; i < c.length; i++) { const d = c[i] - c[i - 1], u = Math.max(d, 0), w = Math.max(-d, 0); if (i <= p) { g += u; l += w; if (i === p) { g /= p; l /= p; o[i] = l === 0 ? 100 : 100 - 100 / (1 + g / l); } } else { g = (g * (p - 1) + u) / p; l = (l * (p - 1) + w) / p; o[i] = l === 0 ? 100 : 100 - 100 / (1 + g / l); } } return o; }
+  function boll(c, p = 20, m = 2) { const mid = sma(c, p), u = [], lo = []; for (let i = 0; i < c.length; i++) { if (i < p - 1) { u[i] = lo[i] = NaN; continue; } let s = 0; for (let j = i - p + 1; j <= i; j++) s += (c[j] - mid[i]) ** 2; const sd = Math.sqrt(s / p); u[i] = mid[i] + m * sd; lo[i] = mid[i] - m * sd; } return { u, lo }; }
+  function atr(h, l, c, p = 14) { const o = []; let a = 0; for (let i = 0; i < c.length; i++) { const tr = i ? Math.max(h[i] - l[i], Math.abs(h[i] - c[i - 1]), Math.abs(l[i] - c[i - 1])) : h[i] - l[i]; a = i < p ? (a * i + tr) / (i + 1) : (a * (p - 1) + tr) / p; o[i] = a; } return o; }
+  const PIV = 3, LOOK = 120;   // swing = highest/lowest of 3 candles on each side, from the last 120 candles
+  function calc(cs) {
+    const t = cs.map(x => x.t), o = cs.map(x => x.o), h = cs.map(x => x.h), l = cs.map(x => x.l), c = cs.map(x => x.c), n = c.length;
+    const e12 = ema(c, 12), e26 = ema(c, 26), macd = e12.map((v, i) => v - e26[i]), bb = boll(c);
+    const piv = [];
+    for (let j = PIV; j < n - PIV; j++) {
+      let hi = true, lo = true;
+      for (let k = j - PIV; k <= j + PIV; k++) { if (k === j) continue; if (h[k] >= h[j]) hi = false; if (l[k] <= l[j]) lo = false; }
+      if (hi) piv.push({ j, p: h[j] }); if (lo) piv.push({ j, p: l[j] });
+    }
+    const raw = c.map((v, i) => { if (i < 4) return 50; let hh = -Infinity, ll = Infinity; for (let j = i - 4; j <= i; j++) { if (h[j] > hh) hh = h[j]; if (l[j] < ll) ll = l[j]; } return hh > ll ? 100 * (v - ll) / (hh - ll) : 50; });
+    const sk = sma(raw, 3).map(v => isNaN(v) ? 50 : v), sdd = sma(sk, 3).map(v => isNaN(v) ? 50 : v);
+    return { sk, sdd, t, o, h, l, c, e20: ema(c, 20), e50: ema(c, 50), rsi: rsi(c), macd, sig: ema(macd, 9), bu: bb.u, bl: bb.lo, at: atr(h, l, c), piv };
+  }
+  function recalc(name, P) { const a = A[name]; if (a.k[P].length < 2) return; a.I[P] = calc(a.k[P]); if (SPS().includes(P)) backtest(a); }
+
+  /* ---------------- the method ---------------- */
+  // nearest swing level touched by the last two candles, on the signal's side, known by candle i
+  function bounce(I, i, d) {
+    const hi = Math.max(I.h[i], I.h[i - 1]), lo = Math.min(I.l[i], I.l[i - 1]), tol = 0.3 * I.at[i], c = I.c[i];
+    let best = null;
+    for (const v of I.piv) {
+      if (v.j + PIV > i - 1 || v.j < i - LOOK) continue;                 // must be known before the touch
+      const touch = d < 0 ? Math.abs(hi - v.p) <= tol && c < v.p : Math.abs(lo - v.p) <= tol && c > v.p;
+      if (touch && (!best || Math.abs(c - v.p) < Math.abs(c - best))) best = v.p;
+    }
+    const body = Math.abs(I.c[i] - I.o[i]), uw = I.h[i] - Math.max(I.o[i], I.c[i]), lw = Math.min(I.o[i], I.c[i]) - I.l[i];
+    const turn = d < 0 ? (I.c[i] < I.o[i] || uw >= body) : (I.c[i] > I.o[i] || lw >= body);
+    return { ok: best != null && turn, lvl: best };
+  }
+  function checks(I, i, d) {
+    const c = I.c[i], pb = (c - I.bl[i]) / ((I.bu[i] - I.bl[i]) || 1e-12), b = bounce(I, i, d), r = I.rsi[i];
+    return {
+      b, pb, r,
+      C: [
+        { k: d < 0 ? 'Downtrend (EMA 20 < 50)' : 'Uptrend (EMA 20 > 50)', ok: d < 0 ? c < I.e20[i] && I.e20[i] < I.e50[i] : c > I.e20[i] && I.e20[i] > I.e50[i] },
+        { k: b.lvl != null ? (d < 0 ? 'Bounced off resistance ' : 'Bounced off support ') : (d < 0 ? 'At resistance' : 'At support'), lvl: b.lvl, ok: b.ok },
+        { k: 'RSI ' + (isNaN(r) ? '--' : r.toFixed(1)), ok: d < 0 ? r < 50 && r > 20 : r > 50 && r < 80 },
+        { k: 'MACD ' + (I.macd[i] < I.sig[i] ? 'below' : 'above') + ' signal', ok: d < 0 ? I.macd[i] < I.sig[i] : I.macd[i] > I.sig[i] },
+        { k: 'Bollinger %B ' + (isFinite(pb) ? Math.round(pb * 100) + '%' : '--'), ok: d < 0 ? pb > 0 && pb < 0.5 : pb > 0.5 && pb < 1 }]
+    };
+  }
+  // 1-minute trend at time tEnd (last 1-minute candle closed by then)
+  function oneMin(a, tEnd, d) {
+    const Q = CP(), q = tfn(Q), k = a.k[Q], I = a.I[Q];
+    if (!I) return { ok: false, txt: q + ': no candles yet' };
+    let m = k.length - 1; while (m >= 0 && k[m].t + Q > tEnd) m--;
+    if (m < 51) return { ok: false, txt: `${q}: collecting ${Math.max(0, m + 1)}/52` };
+    const ok = d < 0 ? I.c[m] < I.e20[m] && I.e20[m] < I.e50[m] : I.c[m] > I.e20[m] && I.e20[m] > I.e50[m];
+    return { ok, txt: q + ' trend ' + (ok ? 'agrees' : 'does not agree') };
+  }
+  const STEPS = [10, 20, 50, 100, 200, 500, 1000];
+  function stepOf(a, I, i) {
+    const pt = Math.pow(10, -(a.dec || 5));
+    if (+cfg.rStep) return { st: +cfg.rStep * pt, pt };
+    for (const n of STEPS) if (n * pt >= 2 * I.at[i]) return { st: n * pt, pt };
+    return { st: 1000 * pt, pt };
+  }
+  function judgeRN(a, i, I0) {
+    const I = I0 || a.I[SP()], o = I.o[i], h = I.h[i], l = I.l[i], c = I.c[i], rg = h - l;
+    const body = Math.abs(c - o), top = Math.max(o, c), bot = Math.min(o, c), uw = h - top, lw = bot - l;
+    const { st, pt } = stepOf(a, I, i), tol = Math.max(pt, st * 0.05);
+    let J = null;
+    for (const d of (FD ? [FD] : [-1, 1])) {
+      const wick = d < 0 ? uw : lw, other = d < 0 ? lw : uw;
+      const shape = rg > 0 && wick >= body && wick >= 0.4 * rg && other <= 0.3 * rg;
+      // the wick TIP must sit on a round line (within cfg.rTol points); body stays on the near side of the line
+      const tip = d < 0 ? h : l, L = Math.round(tip / st) * st, tt = Math.max(1, +cfg.rTol || 2) * pt + 1e-12;
+      const onLine = Math.abs(tip - L) <= tt && (d < 0 ? top <= L + tt && c <= L : bot >= L - tt && c >= L);
+      const push = d < 0 ? c > I.c[i - 3] || I.h[i] > Math.max(I.h[i - 1], I.h[i - 2], I.h[i - 3]) : c < I.c[i - 3] || I.l[i] < Math.min(I.l[i - 1], I.l[i - 2], I.l[i - 3]);
+      const trend = d < 0 ? I.e20[i] < I.e50[i] : I.e20[i] > I.e50[i];
+      const ratio = body > 0 ? wick / body : 99, rs = I.rsi[i], rsOff = cfg.rRsi === 'off';
+      const rsOk = rsOff || (cfg.rRsi === 'turn' ? (d < 0 ? rs >= 55 : rs <= 45) : (d < 0 ? rs > 30 : rs < 70));
+      const C = [
+        { k: (d < 0 ? 'Upper' : 'Lower') + ' wick ' + (body > 0 ? ratio.toFixed(1) + '× body' : 'on a doji'), ok: shape },
+        { k: 'Wick tip on round line ' + px(a, L) + (onLine ? '' : ` (tip ${px(a, tip)}, off by ${Math.round(Math.abs(tip - L) / pt)} pts)`) + ` · lines every ${px(a, st)}, allow ±${Math.max(1, +cfg.rTol || 2)} pts`, ok: onLine },
+        { k: d < 0 ? 'Price pushed up into it' : 'Price dipped into it', ok: push },
+        { k: d < 0 ? 'Downtrend (EMA 20 < 50)' : 'Uptrend (EMA 20 > 50)', ok: trend || !cfg.rTrend, opt: !cfg.rTrend },
+        { k: 'RSI ' + (isNaN(rs) ? '--' : rs.toFixed(1)) + (rsOff ? '' : cfg.rRsi === 'turn' ? (d < 0 ? ' (needs ≥ 55)' : ' (needs ≤ 45)') : (d < 0 ? ' (needs > 30)' : ' (needs < 70)')), ok: rsOk, opt: rsOff }];
+      const n = C.filter(x => x.ok).length;
+      const X = { d, C, n, L, ratio, sc: shape && ratio >= 2 ? 5 : 4, ok: shape && onLine && push && (trend || !cfg.rTrend) && rsOk, rs };
+      if (!J || X.ok > J.ok || (X.ok === J.ok && n > J.n)) J = X;
+    }
+    J.m = cfg.mtf ? oneMin(a, I.t[i] + SP(), J.d) : { ok: true, txt: tfn(CP()) + ' check off' };
+    J.base = J.ok && J.m.ok;
+    J.sig = J.base && J.sc >= cfg.minS;
+    J.why = `Price ${J.d < 0 ? 'rose into' : 'fell into'} the round line ${px(a, J.L)} and was rejected: ${J.d < 0 ? 'upper' : 'lower'} wick ${J.ratio >= 99 ? 'on a doji' : J.ratio.toFixed(1) + '× the body'}, closed at ${px(a, c)}. ` +
+      (cfg.rTrend ? (J.d < 0 ? 'Downtrend (EMA 20 below EMA 50). ' : 'Uptrend (EMA 20 above EMA 50). ') : '') + (cfg.rRsi !== 'off' && !isNaN(J.rs) ? `RSI ${J.rs.toFixed(1)}. ` : '') + J.m.txt + '.';
+    return J;
+  }
+  function judgeBS(a, i, I) {
+    let J = null;
+    const o = I.o[i], h = I.h[i], l = I.l[i], c = I.c[i], body = Math.abs(c - o), at = I.at[i];
+    const bw = I.bu[i] - I.bl[i], bw5 = I.bu[i - 5] - I.bl[i - 5], { st, pt } = stepOf(a, I, i), tol = Math.max(pt, st * 0.05);
+    for (const d of (FD ? [FD] : [-1, 1])) {
+      const pk = j => d < 0 ? I.h[j] > I.bu[j] && I.c[j] <= I.bu[j] : I.l[j] < I.bl[j] && I.c[j] >= I.bl[j];
+      const pj = pk(i) ? i : pk(i - 1) && (d < 0 ? I.c[i] <= I.c[i - 1] : I.c[i] >= I.c[i - 1]) ? i - 1 : -1, poke = pj >= 0, q = poke ? pj : i;   // poke now, or one candle ago and not continuing
+      const qo = I.o[q], qc = I.c[q], qh = I.h[q], ql = I.l[q], qb = Math.abs(qc - qo);
+      const wick = d < 0 ? qh - Math.max(qo, qc) : Math.min(qo, qc) - ql, wk = wick > 0 && wick >= 0.5 * qb;
+      const k0 = I.sk[i], k1 = I.sk[i - 1], d0 = I.sdd[i];
+      const ext = Math.max(...[i - 2, i - 1, i].map(j => d < 0 ? Math.max(I.sk[j], I.sdd[j]) : -Math.min(I.sk[j], I.sdd[j])));
+      const stoch = d < 0 ? ext >= 80 && k0 < d0 && k0 < k1 : ext >= -20 && k0 > d0 && k0 > k1;
+      const tip = d < 0 ? qh : ql;
+      let lvl = null;
+      for (const v of I.piv) { if (v.j + PIV > q - 1 || v.j < q - LOOK) continue; if (Math.abs(tip - v.p) <= 0.3 * at && (d < 0 ? v.p >= I.h[v.j] : v.p <= I.l[v.j])) { lvl = v.p; break; } }
+      const L = Math.round(tip / st) * st, onRound = Math.abs(tip - L) <= tol || (d < 0 ? L <= qh && L >= Math.max(qo, qc) : L >= ql && L <= Math.min(qo, qc));
+      const level = lvl != null || onRound;
+      const slope = (I.e50[i] - I.e50[i - 10]) * -d;            // EMA 50 move against the trade
+      const calm = bw5 > 0 && bw / bw5 < 1.5 && slope < at;
+      const C = [
+        { k: (d < 0 ? 'Poked above upper band, closed back' : 'Poked below lower band, closed back') + (pj === i - 1 ? ' (previous candle)' : ''), ok: poke },
+        { k: 'Rejection wick ' + (qb > 0 ? (wick / qb).toFixed(1) + '× body' : 'on a doji'), ok: wk },
+        { k: `Stochastic ${k0.toFixed(0)}/${d0.toFixed(0)} ` + (d < 0 ? 'turning down from 80+' : 'turning up from 20-'), ok: stoch },
+        { k: 'At a level ' + (lvl != null ? px(a, lvl) : onRound ? px(a, L) + ' (round)' : ''), ok: level },
+        { k: 'Not a runaway (bands ' + (bw5 > 0 ? (bw / bw5).toFixed(1) : '--') + '×, EMA 50 ' + (at > 0 ? (slope / at).toFixed(1) : '--') + ' ATR)', ok: calm }];
+      const sc = C.filter(x => x.ok).length, X = { d, C, sc, ok: poke && stoch && calm && sc >= 4, k0 };
+      if (!J || X.ok > J.ok || (X.ok === J.ok && sc > J.sc)) J = X;
+    }
+    J.m = { ok: true, txt: 'no higher-timeframe check' };
+    J.base = J.ok; J.sig = J.base && J.sc >= cfg.minS; J.rs = I.rsi[i];
+    const setupD = J.d;
+    J.why = `Price ${J.d < 0 ? 'poked above the upper' : 'poked below the lower'} Bollinger band and closed back inside. Stochastic ${J.d < 0 ? 'turned down from above 80' : 'turned up from below 20'}. ` +
+      J.C.filter((x, k) => k === 1 || k === 3).map(x => (x.ok ? '' : 'Not: ') + x.k.trim()).join('. ') + '.';
+    if (cfg.bRev) {          // reverse mode: same setup, opposite trade
+      J.d = -setupD; J.rev = true;
+      J.m = { ok: true, txt: `REVERSE mode: setup says ${setupD < 0 ? 'SELL' : 'BUY'}, signal is ${J.d < 0 ? 'SELL' : 'BUY'}` };
+      J.why = `REVERSE mode: the setup says ${setupD < 0 ? 'SELL' : 'BUY'}, this signal trades ${J.d < 0 ? 'SELL' : 'BUY'}. ` + J.why;
+    }
+    return J;
+  }
+  let FD = 0;   // when set, judge only this setup direction (used to explain a get-ready that failed)
+  function judge(a, i, g, I0) {
+    const I = I0 || a.I[SPg(g)]; if (!I || i < 55 || i >= I.c.length) return null;
+    if (g === 'rn') return judgeRN(a, i, I);
+    if (g === 'bs') return judgeBS(a, i, I);
+    let J = null;
+    for (const d of (FD ? [FD] : [1, -1])) { const X = checks(I, i, d), sc = X.C.filter(x => x.ok).length; if (!J || sc > J.sc || (sc === J.sc && X.C[0].ok)) J = Object.assign({ d, sc }, X); }
+    const tEnd = I.t[i] + SP();
+    J.m = cfg.mtf ? oneMin(a, tEnd, J.d) : { ok: true, txt: tfn(CP()) + ' check off' };
+    J.base = J.C[0].ok && J.C[1].ok && J.sc >= 4 && J.m.ok;      // counted in the results
+    J.sig = J.base && J.sc >= cfg.minS;                            // shown as a signal
+    J.why = (J.d < 0 ? 'Price is below EMA 20 and EMA 20 is below EMA 50: a downtrend. ' : 'Price is above EMA 20 and EMA 20 is above EMA 50: an uptrend. ') +
+      (J.b.lvl != null ? `Price touched ${J.d < 0 ? 'resistance' : 'support'} ${px(a, J.b.lvl)} and turned ${J.d < 0 ? 'down' : 'up'}. ` : '') +
+      `RSI ${isNaN(J.r) ? '--' : J.r.toFixed(1)}, MACD ${J.C[3].ok ? (J.d < 0 ? 'below' : 'above') : (J.d < 0 ? 'above' : 'below')} signal, %B ${isFinite(J.pb) ? Math.round(J.pb * 100) : '--'}%. ${J.m.txt}.`;
+    return J;
+  }
+
+  const newSt = () => ({ 4: { w: 0, l: 0 }, 5: { w: 0, l: 0 } });
+  const rateFrom = (t, min) => { if (!t) return { r: null, n: 0 }; let w = 0, l = 0; for (const s of [4, 5]) if (s >= min) { w += t[s].w; l += t[s].l; } return { r: w + l ? w / (w + l) : null, n: w + l }; };
+  function backtest(a) { for (const g of ['tb', 'rn', 'bs']) a.bt[g] = ACT().includes(g) ? backtest1(a, g) : null; }
+  function backtest1(a, g) {
+    const k = a.k[SPg(g)], t = newSt(), ah = Math.max(1, Math.round(EXg(g) / SPg(g)));
+    let lastI = -9;
+    for (let i = 55; i + ah < k.length; i++) { const J = judge(a, i, g); if (!J || !J.base || i - lastI < 2) continue; lastI = i; const mv = k[i + ah].c - k[i].c; if (!mv) continue; Math.sign(mv) === J.d ? t[J.sc].w++ : t[J.sc].l++; }
+    return t;
+  }
+  // live results (with your delay) once there are 30, otherwise the history check
+  function rateOf(a, min, g) { const L = rateFrom(a.st[g], min); return L.n >= 30 ? Object.assign(L, { src: 'live' }) : Object.assign(rateFrom(a.bt[g], min), { src: 'history' }); }
+
+  /* ---------------- per-second prices: score every signal with your delay ---------------- */
+  let stKey = '';
+  function secTick(a, t, q) {
+    const sec = Math.floor(t), S = a.sp || (a.sp = { last: null, cur: q, p: [], n: 0, pend: [] });
+    if (S.last === null) { S.last = sec; S.cur = q; return; }
+    if (sec > S.last) {
+      if (sec - S.last > 30) { S.p = []; S.pend = S.pend.filter(x => x.id); }   // tab was asleep
+      else for (let k = S.last; k < sec; k++) pushSec(a, S.cur);
+      S.last = sec;
+    }
+    S.cur = q;
+  }
+  function pushSec(a, q) {
+    const S = a.sp; S.p.push(q); if (S.p.length > 600) S.p.shift();
+    const j = S.n++, base = S.n - S.p.length, P = i => S.p[i - base];
+    let changed = false;
+    S.pend = S.pend.filter(x => {
+      if (j < x.j + x.d + x.e) return true;
+      const en = P(x.j + x.d), ex = P(x.j + x.d + x.e);
+      if (en == null || ex == null) return false;
+      const res = ex === en ? 'draw' : Math.sign(ex - en) === x.sd ? 'win' : 'loss';
+      if (x.id) { const L = log.find(y => y.id === x.id); if (L && !L.res) { L.entry = en; L.exit = ex; L.res = res; changed = true; } }
+      else if (res !== 'draw') res === 'win' ? a.st[x.g][x.sc].w++ : a.st[x.g][x.sc].l++;
+      return false;
+    });
+    if (changed) saveLog();
+  }
+
+  /* ---------------- get ready: would the forming candle give a signal if it closed now? ---------------- */
+  let pres = [];   // recent get-ready alerts from all windows: {id, a, st, dir, sc, tf, end, hit}
+  function preCheck(name) {
+    if (cfg.pre === 'off') return;
+    const a = A[name], nowS = Date.now() / 1000;
+    if (nowS - (a.preT || 0) < 1) return;
+    a.preT = nowS;
+    for (const P of SPS()) {
+    const f = a.f[P]; if (!f) continue;
+    const age = nowS - f.t; if (age < P * 0.3 || age > P) continue;
+    const k = a.k[P]; if (k.length < 56 || k[k.length - 1].t !== f.t - P) continue;
+    const I = calc(k.slice(-300).concat([{ t: f.t, o: f.o, h: f.h, l: f.l, c: f.c }])), i = I.c.length - 1;
+    for (const g of ACT().filter(g => SPg(g) === P)) {
+      if (f.t - (a.lb[g] || 0) <= P) continue;       // the real signal would be skipped (one setup, one signal)
+      const id = name + '|' + g + P + '|' + f.t;
+      if (pres.some(x => x.id === id)) continue;
+      const J = judge(a, i, g, I); if (!J || !J.sig) continue;
+      if (cfg.minPay && payOf(name) && payOf(name) < cfg.minPay) continue;
+      if (cfg.edge) { const r = rateOf(a, J.sc, g); if (!(r.r != null && r.r > be(payOf(name)) && r.n >= 30)) continue; }
+      const pr = { id, a: name, st: g, dir: J.d, sc: J.sc, tf: P, end: f.t + P, hit: false, pay: payOf(name), rev: !!J.rev };
+      addPre(pr); bc({ type: 'pre', pr }); preNote(pr);
+    }
+    }
+  }
+  function addPre(pr) {
+    if (pres.some(x => x.id === pr.id)) return;
+    pres.unshift(pr); pres = pres.slice(0, 200); tgOnPre(pr);
+    if (cfg.snd && document.visibilityState === 'visible') try { const ac = new (window.AudioContext || window.webkitAudioContext)(), o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = 520; g.gain.value = .1; o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + .15); } catch (e) {}
+  }
+  function setMiss(id, why, cl) {
+    const p = pres.find(x => x.id === id); if (!p || p.hit || p.miss) return;
+    p.miss = why; p.cl = cl;
+    if (tgLead && cfg.tgChat && cfg.tgPre && tgPreSent.has(id)) tgSend(`✖ Not confirmed: ${p.dir > 0 ? 'BUY' : 'SELL'} ${esc(nice(p.a))} · candle closed at ${esc(cl)}\n<i>${esc(why)}</i>\nNo signal. Do not trade it.`);
+  }
+  function markPre(sig) { const p = pres.find(x => x.id === sig.id); if (!p) return; if (p.dir === sig.dir) p.hit = true; else p.miss = p.miss || 'the candle turned: the signal went the other way'; }   // same id: pair, strategy, candle
+  function preNote(pr) {
+    if (cfg.pre !== 'desk' || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    try {
+      const n = new Notification(`Get ready: ${pr.dir > 0 ? 'BUY' : 'SELL'} ${nice(pr.a)}?`, { body: `${SN[pr.st]} · ${lab(pr.st, pr.sc)} so far · candle closes ${hms(pr.end)}. Open the pair now; the signal comes only if it holds.`, tag: pr.id });
+      n.onclick = () => { try { window.focus(); } catch (e) {} n.close(); };
+      setTimeout(() => n.close(), Math.max(3000, (pr.end + 3 - Date.now() / 1000) * 1000));
+    } catch (e) {}
+  }
+
+  function onCloseSig(name, P) {
+    const a = A[name], key = cfg.strat + '|' + cfg.rStep + '|' + cfg.rTol + '|' + cfg.rTrend + '|' + cfg.rRsi + '|' + cfg.tf + '|' + cfg.exp + '|' + cfg.bExp + '|' + cfg.bRev + '|' + cfg.del + '|' + cfg.mtf;
+    if (key !== stKey) { stKey = key; for (const n in A) A[n].st = { tb: newSt(), rn: newSt(), bs: newSt() }; }
+    const i = a.k[P].length - 1, S = a.sp, c = a.k[P][i], ct = c.t, out = [];
+    const miss = {};   // why a get-ready on this candle did not become a signal
+    for (const g of ACT().filter(g => SPg(g) === P)) {
+      const J = judge(a, i, g); a.J[g] = J;
+      if (!J) { miss[g] = 'not enough candles yet'; continue; }
+      if (!J.base) {
+        const pr = pres.find(x => x.id === name + '|' + g + P + '|' + ct); let JJ = J;
+        if (pr && J.d !== pr.dir) { FD = g === 'bs' && pr.rev ? -pr.dir : pr.dir; try { JJ = judge(a, i, g) || J; } finally { FD = 0; } }
+        miss[g] = 'the closed candle failed: ' + JJ.C.filter(x => !x.ok && !x.opt).map(x => x.k).concat(cfg.mtf && JJ.m && !JJ.m.ok ? [JJ.m.txt] : []).join('; '); continue; }
+      if (!S || !S.p.length) { miss[g] = 'no live prices in this tab'; continue; }
+      if (ct - (a.lb[g] || 0) <= P) { miss[g] = 'it came right after the previous signal on this pair (one setup, one signal)'; continue; }
+      a.lb[g] = ct;
+      const j = S.n - 1;
+      S.pend.push({ j, g, sd: J.d, sc: J.sc, d: +cfg.del, e: EXg(g) });
+      const r = rateOf(a, J.sc, g), edge = r.r != null && r.r > be(payOf(name)) && r.n >= 30;
+      // not shown, but logged for analysis: why it was held back
+      const hid = !J.sig ? 'strength' : (cfg.minPay && payOf(name) && payOf(name) < cfg.minPay) ? 'payout' : (cfg.edge && !edge) ? 'no edge' : '';
+      out.push({ g, J, r, j, hid });
+    }
+    // both strategies on the same candle: opposite directions cancel out, same direction is marked
+    const shown = out.filter(x => !x.hid);
+    if (shown.length === 2 && shown[0].J.d !== shown[1].J.d) for (const x of shown) x.hid = 'conflict';
+    const both = out.filter(x => !x.hid).length === 2;
+    const I = a.I[P];
+    for (const { g, J, r, j, hid } of out) {
+      const sig = { id: name + '|' + g + P + '|' + ct, a: name, tf: P, st: g, both, pay: payOf(name), dir: J.d, sc: J.sc, rate: r.r, n: r.n, src: r.src, t: ct + P, lt: Date.now() / 1000, p: EXg(g), d: +cfg.del, res: null, why: J.why,
+        ck: J.C.map(c => c.opt ? '-' : c.ok ? '1' : '0').join('') + (cfg.mtf ? (J.m.ok ? '1' : '0') : '-'), rsi: I ? +(+I.rsi[i]).toFixed(1) : null,
+        cf: { minS: cfg.minS, mtf: cfg.mtf, rStep: cfg.rStep, rTol: cfg.rTol, rTrend: cfg.rTrend, rRsi: cfg.rRsi, minPay: cfg.minPay, edge: cfg.edge, tf: P, bRev: g === 'bs' ? cfg.bRev : undefined } };
+      if (J.rev) sig.rev = true;
+      if (hid) sig.hid = hid;
+      S.pend.push({ j, g, sd: J.d, sc: J.sc, d: +cfg.del, e: EXg(g), id: sig.id });
+      addSig(sig);
+      if (!hid) { markPre(sig); bc({ type: 'sig', sig }); ping(sig.id, sig); deskNote(sig); }
+      else miss[g] = hid === 'strength' ? `it closed at ${lab(g, J.sc)}, and Minimum strength asks for more` : hid === 'payout' ? `payout ${payOf(name)}% is under your minimum` : hid === 'no edge' ? 'no measured edge (Hide signals with no measured edge is on)' : 'the other strategy gave the opposite direction on the same candle';
+    }
+    for (const g in miss) { const id = name + '|' + g + P + '|' + ct; if (pres.some(x => x.id === id && !x.hit)) { setMiss(id, miss[g], px(a, c.c)); bc({ type: 'miss', id, why: miss[g], cl: px(a, c.c) }); } }
+    if (out.length) saveLog();
+  }
+
+  /* ---------------- shared log across tabs ---------------- */
+  function addSig(s) { if (!log.some(x => x.id === s.id)) { log.unshift(s); log.sort((x, y) => y.t - x.t); log = log.slice(0, 3000); if (!s.hid) tgOnSig(s); } }
+  function saveLog() {
+    const byId = new Map();
+    for (const s of get('log2', [])) if (s.id) byId.set(s.id, s);
+    for (const s of log) { const o = byId.get(s.id); byId.set(s.id, o && o.res && !s.res ? o : s); }
+    log = [...byId.values()].sort((x, y) => y.t - x.t).slice(0, 3000);
+    put('log2', log);
+  }
+
+  function summary(name) {
+    const a = A[name], G = {};
+    for (const g of ACT()) {
+      const J = a.J[g], r = rateOf(a, +cfg.minS, g);
+      G[g] = { sc: J ? J.sc : null, sig: J ? !!J.sig : false, nok: J ? J.C.filter(c => c.ok).length : 0, d: J ? J.d : 0, rate: r.r, rn: r.n, src: r.src,
+        chk: J ? J.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k + (c.opt ? ' (off)' : '') + (c.lvl != null ? px(a, c.lvl) : '')).join(' · ') + ' · ' + (J.m.ok ? '✓ ' : '✗ ') + J.m.txt : '' };
+    }
+    const need = [...new Set([...SPS(), ...(ACT().some(g => g !== 'bs') && cfg.mtf ? [CP()] : [])])].sort((x, y) => x - y);
+    const nTxt = need.map(P => `${tfn(P)} ${a.k[P].length}/${P === CP() && !SPS().includes(P) ? 52 : 56}`).join(' · ');
+    return { a: name, G, pay: payOf(name), px: px(a, a.px), n: Math.min(...SPS().map(P => a.k[P].length)), n1: a.k[CP()].length, nTxt, need: need.map(tfn).join(' and then '), ts: a.last };
+  }
+
+  /* ---------------- tabs talk to each other ---------------- */
+  let ch = null;
+  try { ch = new BroadcastChannel('otc-signal-desk-2'); } catch (e) {}
+  const bc = m => { try { ch && ch.postMessage(Object.assign({ tab: TAB }, m)); } catch (e) {} };
+  if (ch) ch.onmessage = e => {
+    const m = e.data; if (!m || m.tab === TAB) return;
+    if (m.type === 'sum') for (const s of m.items) if (ASSET.test(s.a)) R[s.a] = Object.assign(s, { ts: Date.now() });
+    if (m.type === 'sig' && m.sig && ASSET.test(m.sig.a)) { addSig(m.sig); markPre(m.sig); ping(m.sig.id, m.sig); }
+    if (m.type === 'pre' && m.pr && ASSET.test(m.pr.a)) addPre(m.pr);
+    if (m.type === 'miss' && m.id) setMiss(m.id, m.why, m.cl);
+  };
+  setInterval(() => { const items = Object.keys(A).filter(n => Date.now() - A[n].last < 15000).map(summary); if (items.length) bc({ type: 'sum', items }); }, 2000);
+  addEventListener('storage', e => {
+    if (e.key === KEY + 'log2') { try { const s = JSON.parse(e.newValue || '[]'); if (!s.length) log = []; for (const x of s) { if (!x.id) continue; const o = log.find(y => y.id === x.id); if (!o) log.push(x); else if (x.res && !o.res) Object.assign(o, x); } log.sort((x, y) => y.t - x.t); } catch (er) {} }
+    if (e.key === KEY + 'cfg2') { Object.assign(cfg, get('cfg2', {})); for (const n in A) backtest(A[n]); syncControls(); }
+  });
+
+  /* ---------------- Telegram: your own bot, one window talks to it ---------------- */
+  // Requests go straight from this page to api.telegram.org. If Quotex's page blocks that, the small
+  // helper script (otc-signal-desk-telegram.user.js) makes the request instead.
+  let tgLead = false, tgSince = 0, tgPolling = false, tgStat = '', tgErr = '', tgBusy = false;
+  const tgSent = new Set(), tgDone = new Set(), tgPreSent = new Set();
+  const esc = v => String(v).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  let tgReq = 0; const tgWait = {};
+  addEventListener('otcsd-tg-res', e => { try { const r = JSON.parse(e.detail); const w = tgWait[r.id]; if (w) { delete tgWait[r.id]; w(r); } } catch (er) {} });
+  async function tgCall(method, params, timeoutS) {
+    if (!cfg.tgTok) throw new Error('no token');
+    const body = new URLSearchParams();
+    for (const k in params || {}) body.set(k, typeof params[k] === 'object' ? JSON.stringify(params[k]) : String(params[k]));
+    const url = 'https://api.telegram.org/bot' + cfg.tgTok + '/' + method;
+    let txt;
+    if (document.documentElement && document.documentElement.dataset.otcsdTg) {        // helper script present
+      const id = ++tgReq;
+      txt = await new Promise((res, rej) => {
+        tgWait[id] = r => r.ok ? res(r.text) : rej(new Error(r.err || 'helper error'));
+        setTimeout(() => { if (tgWait[id]) { delete tgWait[id]; rej(new Error('timeout')); } }, ((timeoutS || 0) + 20) * 1000);
+        dispatchEvent(new CustomEvent('otcsd-tg-req', { detail: JSON.stringify({ id, url, body: body.toString() }) }));
+      });
+    } else {
+      let r;
+      try { r = await fetch(url, { method: 'POST', body }); }
+      catch (e) { tgErr = 'blocked'; throw e; }
+      txt = await r.text();
+    }
+    const j = JSON.parse(txt);
+    if (!j.ok) { tgErr = (j.error_code === 401 || j.error_code === 404) ? 'token' : (j.description || 'error'); throw new Error(j.description || 'telegram error'); }
+    tgErr = '';
+    return j.result;
+  }
+  const tgSend = (text, kb) => cfg.tgChat ? tgCall('sendMessage', Object.assign({ chat_id: cfg.tgChat, text, parse_mode: 'HTML', disable_web_page_preview: true }, kb ? { reply_markup: kb } : {})).catch(() => {}) : Promise.resolve();
+
+  // leader: the window that talks to Telegram (takes over if the leader goes quiet for 75 s)
+  function tgBeat() {
+    if (!cfg.tgTok) { tgLead = false; return; }
+    const L = get('tglead', null), now = Date.now();
+    if (!L || L.tab === TAB || now - L.ts > 75000) { put('tglead', { tab: TAB, ts: now }); }
+    const me = (get('tglead', {}) || {}).tab === TAB;
+    if (me && !tgLead) { tgLead = true; tgSince = Date.now() / 1000; for (const x of log) if (x.res) tgDone.add(x.id); tgPoll(); }
+    if (!me) tgLead = false;
+  }
+  setInterval(tgBeat, 3000);
+  addEventListener('beforeunload', () => { if (tgLead) put('tglead', null); });
+
+  async function tgPoll() {
+    if (tgPolling) return; tgPolling = true;
+    while (tgLead && cfg.tgTok) {
+      try {
+        const off = get('tgoff', 0);
+        const ups = await tgCall('getUpdates', { offset: off, timeout: 25, allowed_updates: ['message', 'callback_query'] }, 25);
+        put('tglead', { tab: TAB, ts: Date.now() });
+        for (const u of ups) { put('tgoff', u.update_id + 1); try { await tgHandle(u); } catch (e) {} }
+      } catch (e) { await new Promise(r => setTimeout(r, tgErr === 'token' ? 60000 : 5000)); }
+    }
+    tgPolling = false;
+  }
+
+  function pairKey(n) { return nice(n).replace(/[^A-Z0-9]/gi, '').toUpperCase(); }
+  function pairsKb(list) {
+    const rows = []; list = list.slice(0, 24);
+    for (let i = 0; i < list.length; i += 2) rows.push(list.slice(i, i + 2).map(n => ({ text: nice(n), callback_data: 'p:' + n })));
+    rows.push([{ text: '↻ Pair list', callback_data: 'list' }]);
+    return { inline_keyboard: rows };
+  }
+  function analysis(n) {
+    const P = pairs(), s = P[n], now = Date.now() / 1000;
+    if (!s) return `<b>${esc(nice(n))}</b>\nNot being scanned right now. Open it in a Quotex window.`;
+    let t = `<b>${esc(nice(n))}</b> · ${esc(s.px)} · ${payTxt(s.pay)}\n`;
+    if (s.n < 56) return t + `Still collecting candles: ${s.nTxt || s.n + '/56'}. Switch this pair's chart to ${s.need || tfn(SP())} once.`;
+    const open = log.find(x => !x.hid && x.a === n && !x.res && now < (x.lt || 0) + x.d + x.p + 1);
+    const pre = pres.find(x => x.a === n && now < x.end + 1);
+    let best = 0;
+    for (const g of Object.keys(s.G || {})) {
+      const x = s.G[g];
+      if (x.sc == null) { t += `\n<b>${SN[g]}</b>: waiting for the next candle to close.\n`; continue; }
+      const score = g === 'rn' ? (x.sig ? lab('rn', x.sc) : x.nok + '/4 checks') : x.sc + '/5';
+      t += `\n<i>${tfn(SPg(g))} candles</i>`;
+      t += `\n<b>${SN[g]}</b>: ${x.d > 0 ? '▲ up' : '▼ down'} side · ${score}${x.sig ? ' · <b>setup</b>' : ''}\n${esc(x.chk.replace(/ · /g, '\n'))}\nTested ${pct(x.rate)} over ${x.rn} (${x.src}) · breakeven ${pct(be(s.pay))}\n`;
+      if (x.sig) best = 2; else if (g === 'tb' ? x.sc >= 4 : x.nok >= 3) best = Math.max(best, 1);
+    }
+    if (open) { const T = times(open); t += `\n<b>Signal active: ${open.dir > 0 ? '▲ BUY' : '▼ SELL'}</b> · ${tfn(open.p)} trade · enter by ${hms(T.entry)}${T.late ? ' (too late now)' : ''} · ends ${hms(T.exp)}`; }
+    else if (pre) t += `\n<b>Get ready: ${pre.dir > 0 ? 'BUY' : 'SELL'}?</b> Candle closes ${hms(pre.end)}. Signal only if it holds.`;
+    else t += best === 1 ? '\nClose to a setup, but not there. No trade yet: wait for an alert.' : '\nNo setup right now. No trade: wait for an alert.';
+    return t;
+  }
+  async function tgHandle(u) {
+    const cq = u.callback_query, m = u.message || (cq && cq.message), chat = m && m.chat && m.chat.id;
+    if (!chat) return;
+    if (!cfg.tgChat) {
+      if (u.message && /^\/start/.test(u.message.text || '')) {
+        cfg.tgChat = chat; put('cfg2', cfg);
+        await tgSend('Linked to OTC signal desk. Signals and get-ready alerts will come here.\nSend a pair name (like <code>usdbrl</code>) or tap a pair below to see what the scanner sees now.', pairsKb(Object.keys(pairs()).sort()));
+      }
+      return;
+    }
+    if (chat !== cfg.tgChat) return;                       // private: only your linked chat
+    if (cq) {
+      tgCall('answerCallbackQuery', { callback_query_id: cq.id }).catch(() => {});
+      if (cq.data === 'list') return tgSend(Object.keys(pairs()).length ? 'Pairs being scanned:' : 'No pairs open in Quotex right now.', pairsKb(Object.keys(pairs()).sort()));
+      if (cq.data.startsWith('p:')) { const n = cq.data.slice(2); return tgSend(analysis(n), { inline_keyboard: [[{ text: '↻ Refresh ' + nice(n), callback_data: 'p:' + n }], [{ text: 'Pair list', callback_data: 'list' }]] }); }
+      return;
+    }
+    const txt = (u.message.text || '').trim();
+    if (/^\/(start|pairs|list)/i.test(txt)) return tgSend('Pairs being scanned:', pairsKb(Object.keys(pairs()).sort()));
+    if (/^\/help/i.test(txt)) return tgSend('Send a pair name (<code>usdbrl</code>, <code>eurusd otc</code>) or tap a pair. I answer with what the scanner sees right now. Alerts arrive by themselves.\n/pairs: pair buttons');
+    const q = txt.replace(/[^A-Z0-9]/gi, '').toUpperCase(); if (!q) return;
+    const names = Object.keys(pairs()).sort(), hit = names.filter(n => pairKey(n).startsWith(q) || pairKey(n).replace(/OTC$/, '') === q || pairKey(n).includes(q));
+    if (hit.length === 1) return tgSend(analysis(hit[0]), { inline_keyboard: [[{ text: '↻ Refresh ' + nice(hit[0]), callback_data: 'p:' + hit[0] }]] });
+    if (hit.length > 1) return tgSend('Which one?', pairsKb(hit));
+    return tgSend(`I'm not scanning "${esc(txt)}". Open it in a Quotex window.` + (names.length ? '\nScanning now:' : ''), names.length ? pairsKb(names) : null);
+  }
+  function tgOnSig(s) {
+    if (!tgLead || !cfg.tgChat || !cfg.tgSig || tgSent.has(s.id) || Date.now() / 1000 - (s.lt || 0) > 20) return;
+    tgSent.add(s.id);
+    const T = times(s), good = s.rate != null && s.rate > be(s.pay) && s.n >= 30;
+    tgSend(`<b>${s.dir > 0 ? '▲ BUY' : '▼ SELL'} ${esc(nice(s.a))}</b> · ${tfn(s.p)} trade · ${s.pay ? '<b>' + s.pay + '%</b>' : 'payout ?'}\nEnter by <b>${hms(T.entry)}</b> · ends ${hms(T.exp)}\n${SN[s.st || 'tb']}${RV(s)} · ${lab(s.st, s.sc)}${s.both ? ' · both strategies agree' : ''}\nTested ${pct(s.rate)} over ${s.n}${s.src === 'history' ? ' (history)' : ''} · breakeven ${pct(be(s.pay))}${good ? '' : ' · no measured edge'}\n${payTxt(s.pay)}\n<i>${esc(s.why || '')}</i>`);
+  }
+  function tgOnPre(pr) {
+    if (!tgLead || !cfg.tgChat || !cfg.tgPre || tgPreSent.has(pr.id) || Date.now() / 1000 > pr.end) return;
+    tgPreSent.add(pr.id);
+    tgSend(`Get ready: <b>${pr.dir > 0 ? 'BUY' : 'SELL'} ${esc(nice(pr.a))}?</b>${pr.pay ? ' · ' + pr.pay + '%' : ''}\n${SN[pr.st]}${RV(pr)} · ${lab(pr.st, pr.sc)} so far · candle closes ${hms(pr.end)}. Open the pair; trade only if the signal comes.`);
+  }
+  setInterval(() => {      // results of signals this window sent
+    if (!tgLead || !cfg.tgChat || !cfg.tgRes) return;
+    for (const x of log) if (x.res && tgSent.has(x.id) && !tgDone.has(x.id)) {
+      tgDone.add(x.id);
+      tgSend(`${x.res === 'win' ? '✅ WIN' : x.res === 'loss' ? '❌ LOSS' : '➖ DRAW'} · ${x.dir > 0 ? 'BUY' : 'SELL'} ${esc(nice(x.a))} · ${px(A[x.a], x.entry)} → ${px(A[x.a], x.exit)}`);
+    }
+  }, 3000);
+  function tgStatus() {
+    if (!cfg.tgTok) return 'Not set up.';
+    if (tgErr === 'token') return 'Telegram refused the token. Check it and connect again.';
+    if (tgErr === 'blocked') return "Quotex's page blocked the connection to Telegram. Install the Telegram helper script, then reload.";
+    if (tgErr) return 'Telegram error: ' + tgErr;
+    const nm = cfg.tgName ? '@' + cfg.tgName : 'your bot';
+    if (!cfg.tgChat) return `Open ${nm} in Telegram and send /start to link your chat.`;
+    return `Linked to ${nm}. ` + (tgLead ? 'This window talks to Telegram.' : 'Another Quotex window talks to Telegram.');
+  }
+
+  /* ---------------- alerts ---------------- */
+  function times(s) {
+    const now = Date.now() / 1000, entry = (s.lt || s.t) + s.d, exp = entry + s.p, late = now > entry + 2;
+    return { now, entry, exp, late, txt: `${late ? 'Too late · ' : 'Place now · '}${s.p}s trade · enter by ${hms(entry)} · ends ${hms(exp)}` };
+  }
+  const fresh = s => Date.now() / 1000 - (s.lt || 0) < (s.d || 0) + 2;
+  function ping(id, sig) {
+    if (pinged.has(id)) return; pinged.add(id);
+    if (sig) { bigAlert(sig); flashTitle(sig); }
+    if (!cfg.snd || document.visibilityState !== 'visible') return;
+    try { navigator.vibrate && navigator.vibrate([120, 60, 120]); } catch (e) {}
+    try { const ac = new (window.AudioContext || window.webkitAudioContext)(), o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = 880; g.gain.value = .15; o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + .25); } catch (e) {}
+  }
+  // system notification (shows over other windows and apps); only the window that found the signal sends it
+  function deskNote(sig) {
+    if (!cfg.dn || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    try {
+      const T = times(sig), n = new Notification(`${sig.dir > 0 ? '▲ BUY' : '▼ SELL'} ${nice(sig.a)} · ${tfn(sig.p)}`, { body: `${SN[sig.st || 'tb']}${RV(sig)} · ${lab(sig.st, sig.sc)}${sig.both ? ' · both agree' : ''}\nEnter by ${hms(T.entry)} · ends ${hms(T.exp)}`, tag: sig.id, requireInteraction: false });
+      n.onclick = () => { try { window.focus(); } catch (e) {} n.close(); };
+      setTimeout(() => n.close(), 20000);
+    } catch (e) {}
+  }
+  let alertSig = null, alertTimer = null;
+  function bigAlert(sig) { if (!cfg.big || !root || !fresh(sig)) return; alertSig = sig; clearTimeout(alertTimer); alertTimer = setTimeout(closeAlert, 15000); drawAlert(); }
+  function closeAlert() { alertSig = null; if (root) { $('al').className = 'al'; $('p').classList.remove('alerting'); document.documentElement.style.removeProperty('overflow'); } }
+  function drawAlert() {
+    if (!root || !alertSig) return;
+    const s = alertSig, T = times(s), el = $('al');
+    const full = cfg.alw === 'window';
+    el.className = 'al on ' + (s.dir > 0 ? 'bu' : 'se') + (full ? ' full' : ''); $('p').classList.toggle('alerting', !full);
+    el.innerHTML = `<div class="box"><div class="ad">${s.dir > 0 ? '▲ BUY' : '▼ SELL'}</div><div class="ap">${nice(s.a)}</div><div>${s.both ? 'Both strategies agree · ' : ''}${SN[s.st || 'tb']}${RV(s)} · ${lab(s.st, s.sc)} · tested ${pct(s.rate)} over ${s.n}</div><div class="aw">${T.txt}</div><div class="m" style="color:#e6f4f8">Expires in ${Math.max(0, Math.ceil(T.exp - T.now))}s</div><div class="m">Tap to close</div></div>`;
+  }
+  let titleTimer = null, baseTitle = null;
+  function flashTitle(sig) {
+    if (baseTitle == null) baseTitle = document.title;
+    const t = `${sig.dir > 0 ? '▲ BUY' : '▼ SELL'} ${nice(sig.a)}`, end = Date.now() + 20000; let on = true;
+    clearInterval(titleTimer);
+    titleTimer = setInterval(() => { if (Date.now() > end) { clearInterval(titleTimer); document.title = baseTitle; baseTitle = null; return; } document.title = on ? t : baseTitle; on = !on; }, 800);
+  }
+
+  /* ---------------- panel ---------------- */
+  const CSS = `
+  :host{all:initial}
+  .p{position:fixed;z-index:2147483647;width:340px;max-width:calc(100vw - 16px);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#e6f4f8;background:#06222e;border:1px solid #1b4a5c;border-radius:14px;box-shadow:0 10px 30px #0008;overflow:hidden}
+  .p.alerting{overflow:visible;min-height:280px}
+  .h{display:flex;align-items:center;gap:8px;padding:10px 12px;background:#0b3040;cursor:move;touch-action:none;user-select:none}
+  .h b{flex:1;font-size:15px}.dot{width:8px;height:8px;border-radius:50%;background:#ff6b70}.dot.on{background:#2fd3a0}
+  button{font:600 13px system-ui,sans-serif;color:#e6f4f8;background:#1b4a5c;border:0;border-radius:8px;padding:8px 10px;min-height:36px;cursor:pointer}
+  .b{padding:12px;display:grid;gap:10px;max-height:78vh;overflow:auto}
+  .g{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  label{display:grid;gap:2px;font-size:12px;color:#9cc0cc}
+  select,input{font:14px system-ui,sans-serif;color:#e6f4f8;background:#0b3040;border:1px solid #1b4a5c;border-radius:8px;padding:7px;min-height:36px;width:100%;box-sizing:border-box}
+  .chk{display:flex;align-items:center;gap:8px;color:#e6f4f8;font-size:13px;margin-top:6px}.chk input{width:18px;min-height:0}
+  .sig{border:1px solid #1b4a5c;border-radius:12px;padding:10px;display:grid;gap:4px}
+  .sig.live{border-color:#ff2e7e;box-shadow:inset 0 0 0 1px #ff2e7e}
+  .dir{font-size:34px;font-weight:800;line-height:1}
+  .up{color:#2fd3a0}.dn{color:#ff6b70}.m{color:#9cc0cc;font-size:12px}
+  .bar{height:8px;border-radius:4px;background:#1b4a5c;position:relative;overflow:hidden}.bar i{position:absolute;inset:0 auto 0 0;background:#2fd3a0}.bar i.bad{background:#ff6b70}.bar s{position:absolute;top:0;bottom:0;width:2px;background:#fff}
+  .row{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline}
+  table{width:100%;border-collapse:collapse;color:#e6f4f8;font-size:12px;font-variant-numeric:tabular-nums}td{padding:4px 2px;border-bottom:1px solid #1b4a5c}
+  .scan tr{cursor:pointer}.scan tr.on td{background:#0b3040}.scan td:first-child{font-weight:700}
+  .why{font-size:13px;color:#e6f4f8;line-height:1.4}
+  pre{white-space:pre-wrap;word-break:break-all;font:11px ui-monospace,monospace;background:#0b3040;padding:6px;border-radius:6px;max-height:140px;overflow:auto;margin:4px 0}
+  details summary{cursor:pointer;color:#9cc0cc}
+  .tag{font-size:11px;font-weight:700;border-radius:5px;padding:1px 6px;background:#1b4a5c}.tag.hot{background:#ff2e7e;color:#fff}
+  .pre{border:2px dashed #ffd84a;border-radius:12px;padding:8px 10px;margin-bottom:6px;color:#ffd84a;font-weight:700}.pre .m{font-weight:400}
+  .al{position:absolute;inset:0;z-index:5;display:none;place-items:center;background:#06222ef2;border-radius:14px;cursor:pointer;min-height:280px}
+  .al.on{display:grid}
+  .box{background:#06222e;border:4px solid #fff;border-radius:16px;padding:18px 14px;text-align:center;display:grid;gap:6px;width:calc(100% - 20px);box-sizing:border-box;color:#fff}
+  .bu .box{border-color:#2fd3a0}.se .box{border-color:#ff6b70}
+  .ad{font-size:54px;font-weight:900;line-height:1}.bu .ad{color:#2fd3a0}.se .ad{color:#ff6b70}
+  .ap{font-size:22px;font-weight:800}.aw{font-size:15px;font-weight:700;color:#ffd84a}
+  .al.full{position:fixed;inset:0;z-index:10;border-radius:0;min-height:0;background:#06222ee0}
+  .al.full .box{width:min(620px,92vw);padding:40px 24px;gap:12px;border-width:6px}
+  .al.full .ad{font-size:min(120px,22vw)}.al.full .ap{font-size:42px}.al.full .aw{font-size:24px}.al.full div{font-size:20px}.al.full .m{font-size:16px}
+  .bu.full{background:#0b3a2ee6}.se.full{background:#3a0b14e6}
+  @media (prefers-reduced-motion:no-preference){.al.on .box{animation:pop .25s ease-out}@keyframes pop{from{transform:scale(.85)}to{transform:scale(1)}}}
+  `;
+  const HTML = `<div class="p" id="p"><div class="h" id="h"><span class="dot" id="dot"></span><b>OTC signal desk</b><button id="mn">–</button></div>
+  <div class="b" id="b">
+    <div id="pre"></div>
+    <div class="sig" id="sig"></div>
+    <div><div class="m">Scanning · pair, price, score, tested rate / signals</div><table class="scan" id="scan"></table></div>
+    <div id="det"></div>
+    <details id="setd"><summary>Settings</summary>
+      <div class="g" style="margin-top:8px">
+        <label style="grid-column:1/-1">Strategy<select id="sg"><option value="tb">Trend bounce (5 checks)</option><option value="rn">Round-number rejection</option><option value="both">Trend bounce + round number</option><option value="bs">Band + Stochastic reversal (5s)</option><option value="all">All three</option></select></label>
+        <label data-s="tb rn">Signal candles<select id="tf"><option value="15">15 s (1m check)</option><option value="60">1 min (5m check)</option></select></label>
+        <label data-s="tb rn">Trade length<select id="ex"><option value="15">15 s</option><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option><option value="180">3 min</option><option value="300">5 min</option></select></label>
+        <label>Your delay<select id="dl"><option value="0">0 s</option><option value="1">1 s</option><option value="2">2 s</option><option value="3">3 s</option><option value="5">5 s</option></select></label>
+        <label>Minimum strength<select id="ms"><option value="5">5/5 only</option><option value="4">4/5 and up</option></select></label>
+        <label>Payout % (if not read)<input id="pa" type="number" min="1" max="100"></label>
+        <label>Skip pairs paying under<select id="mp"><option value="0">Off</option><option value="70">70%</option><option value="75">75%</option><option value="80">80%</option><option value="85">85%</option><option value="90">90%</option></select></label>
+        <label data-s="bs" style="margin-top:6px">Band reversal trade length<select id="bx"><option value="5">5 s</option><option value="10">10 s</option><option value="15">15 s</option><option value="30">30 s</option></select></label>
+        <label data-s="bs" style="margin-top:6px">Band reversal direction<select id="bv"><option value="0">Normal (trade the setup)</option><option value="1">Reverse (trade the opposite way)</option></select></label>
+        <label data-s="rn bs">Round lines every<select id="rs"><option value="0">Auto (≈ Quotex grid)</option><option value="10">10 points</option><option value="20">20 points</option><option value="50">50 points</option><option value="100">100 points</option><option value="500">500 points</option><option value="1000">1000 points</option></select></label>
+        <label data-s="rn">Wick tip must be within<select id="rtl"><option value="1">1 point of the line</option><option value="2">2 points of the line</option><option value="3">3 points of the line</option><option value="5">5 points of the line</option></select></label>
+      </div>
+      <label class="chk" data-s="rn"><input id="rt" type="checkbox">Only with the trend (EMA 20/50)</label>
+      <label data-s="rn" style="margin-top:6px">RSI filter (round number)<select id="rr"><option value="room">Room to move (SELL RSI &gt; 30, BUY &lt; 70)</option><option value="turn">Turning from high/low (SELL RSI ≥ 55, BUY ≤ 45)</option><option value="off">Off</option></select></label>
+      <label class="chk"><input id="mt" type="checkbox"><span id="mtl">Higher timeframe trend must agree</span></label>
+      <label class="chk"><input id="ed" type="checkbox">Hide signals with no measured edge</label>
+      <label class="chk"><input id="sn" type="checkbox">Sound on signal</label>
+      <label style="margin-top:6px">Signal alert<select id="bg"><option value="window">Whole window</option><option value="panel">In the panel</option><option value="off">Off</option></select></label>
+      <label class="chk"><input id="dn" type="checkbox">Desktop notification (shows over other windows)</label>
+      <label style="margin-top:6px">Get-ready alert (before the candle closes)<select id="pr"><option value="desk">Panel + desktop notification</option><option value="panel">Panel only</option><option value="off">Off</option></select></label>
+      <div class="m" style="margin-top:6px" data-s="tb">Trend and Bounce are always required. Results count from the price after your delay.</div><div class="m" style="margin-top:6px" data-s="rn">Wick shape, wick on a round line and the push into it are always required. A point is the last decimal of the price (0.00001 on most pairs). Results count from the price after your delay.</div>
+    </details>
+    <details id="tgd"><summary>Telegram</summary>
+      <div class="m" style="margin:6px 0">Your own bot: in Telegram, message @BotFather, send /newbot and copy the token here. Keep the token private.</div>
+      <label>Bot token<input id="tgt" type="password" autocomplete="off" placeholder="123456:ABC..."></label>
+      <div style="display:flex;gap:6px;margin-top:6px"><button id="tgc">Connect</button><button id="tgx">Send test</button><button id="tgu">Unlink</button></div>
+      <div class="m" id="tgs" style="margin-top:6px"></div>
+      <label class="chk"><input id="tg1" type="checkbox">Send signals</label>
+      <label class="chk"><input id="tg2" type="checkbox">Send get-ready alerts</label>
+      <label class="chk"><input id="tg3" type="checkbox">Send results (win/loss)</label>
+    </details>
+    <div id="res"></div>
+    <details><summary>Connection details</summary><div class="m" id="dbg"></div><pre id="raw"></pre><button id="csv">Export CSV</button> <button id="cp">Copy details</button> <button id="clr">Clear log</button> <span class="m" id="cpm"></span></details>
+    <div class="m">Signals only. Tested = live results with your delay once there are 30, before that the check on Quotex's candle history. It is not a promise.</div>
+  </div></div>`;
+
+  let root, $, host, timer;
+  function syncControls() {
+    if (!root) return;
+    $('sg').value = cfg.strat; $('rs').value = cfg.rStep; $('rtl').value = cfg.rTol; $('rt').checked = cfg.rTrend; $('rr').value = cfg.rRsi; for (const el of root.querySelectorAll('[data-s]')) el.style.display = el.dataset.s.split(' ').some(x => ACT().includes(x)) ? '' : 'none';
+    $('bx').value = cfg.bExp; $('bv').value = cfg.bRev ? '1' : '0';
+    const ms = $('ms').options; ms[0].text = { tb: '5/5 only', rn: 'Strong only', bs: '5/5 only', both: '5/5 or Strong only', all: '5/5 or Strong only' }[cfg.strat]; ms[1].text = { tb: '4/5 and up', rn: 'Strong and normal', bs: '4/5 and up', both: 'Also 4/5 and Normal', all: 'Also 4/5 and Normal' }[cfg.strat];
+    $('tf').value = SP(); $('ex').value = cfg.exp; $('mtl').textContent = tfn(CP()) + ' trend must agree'; $('dl').value = cfg.del; $('ms').value = cfg.minS; $('pa').value = cfg.pay; $('mp').value = cfg.minPay;
+    $('mt').checked = cfg.mtf; $('ed').checked = cfg.edge; $('sn').checked = cfg.snd; $('bg').value = cfg.big ? (cfg.alw === 'panel' ? 'panel' : 'window') : 'off'; $('pr').value = cfg.pre; $('tg1').checked = cfg.tgSig; $('tg2').checked = cfg.tgPre; $('tg3').checked = cfg.tgRes; $('tgt').placeholder = cfg.tgTok ? 'Saved · paste to replace' : '123456:ABC...'; $('dn').checked = cfg.dn && typeof Notification !== 'undefined' && Notification.permission === 'granted';
+  }
+  function mount() {
+    if ((host && host.isConnected) || !document.body) return;
+    clearInterval(timer);
+    host = document.createElement('div'); host.id = 'otc-signal-desk';
+    document.body.appendChild(host);
+    root = host.attachShadow({ mode: 'open' });
+    const st = document.createElement('style'); st.textContent = CSS; root.appendChild(st);
+    const w = document.createElement('div'); w.innerHTML = HTML; root.appendChild(w.firstElementChild);
+    $ = id => root.getElementById(id);
+    const p = $('p');
+    const al = document.createElement('div'); al.id = 'al'; al.className = 'al'; p.appendChild(al); al.addEventListener('click', closeAlert);
+    p.style.left = (cfg.x == null ? Math.max(8, innerWidth - 350) : Math.min(cfg.x, innerWidth - 60)) + 'px';
+    p.style.top = Math.min(cfg.y, innerHeight - 50) + 'px';
+    $('b').style.display = cfg.min ? 'none' : '';
+    syncControls();
+
+    let drag = null;
+    $('h').addEventListener('pointerdown', e => { if (e.target.id === 'mn') return; drag = { dx: e.clientX - p.offsetLeft, dy: e.clientY - p.offsetTop }; $('h').setPointerCapture(e.pointerId); });
+    $('h').addEventListener('pointermove', e => { if (!drag) return; cfg.x = Math.max(0, Math.min(innerWidth - 60, e.clientX - drag.dx)); cfg.y = Math.max(0, Math.min(innerHeight - 40, e.clientY - drag.dy)); p.style.left = cfg.x + 'px'; p.style.top = cfg.y + 'px'; });
+    $('h').addEventListener('pointerup', () => { drag = null; put('cfg2', cfg); });
+    $('mn').addEventListener('click', () => { cfg.min = !cfg.min; $('b').style.display = cfg.min ? 'none' : ''; put('cfg2', cfg); });
+
+    const save = () => {
+      const tf = +$('tf').value; if (tf !== SP()) { cfg.tf = tf; $('ex').value = tf; }   // new timeframe: trade length = one candle
+      cfg.strat = $('sg').value; cfg.rStep = +$('rs').value; cfg.rTol = +$('rtl').value; cfg.rTrend = $('rt').checked; cfg.rRsi = $('rr').value; cfg.bExp = +$('bx').value; cfg.bRev = $('bv').value === '1';
+      cfg.exp = +$('ex').value; cfg.del = +$('dl').value; cfg.minS = +$('ms').value; cfg.minPay = +$('mp').value; cfg.pay = Math.min(100, Math.max(1, +$('pa').value || 85));
+      cfg.mtf = $('mt').checked; cfg.edge = $('ed').checked; cfg.snd = $('sn').checked; cfg.big = $('bg').value !== 'off'; if (cfg.big) cfg.alw = $('bg').value; cfg.dn = $('dn').checked; cfg.pre = $('pr').value;
+      put('cfg2', cfg);
+    };
+    for (const id of ['sg', 'rs', 'rt', 'rr', 'bx', 'bv', 'tf', 'ex', 'dl', 'ms', 'pa', 'mp', 'mt', 'ed', 'sn', 'bg', 'dn', 'pr']) $(id).addEventListener('change', async () => {
+      if (id === 'pr' && $('pr').value === 'desk' && typeof Notification !== 'undefined' && Notification.permission === 'default') { try { await Notification.requestPermission(); } catch (e) {} }
+      if (id === 'dn' && $('dn').checked && typeof Notification !== 'undefined' && Notification.permission !== 'granted') { try { await Notification.requestPermission(); } catch (e) {} if (Notification.permission !== 'granted') { $('dn').checked = false; $('dn').parentNode.lastChild.textContent = 'Desktop notification: blocked by Chrome. Allow notifications from the icon left of the address bar, then tick again.'; } } save(); for (const n in A) { backtest(A[n]); A[n].J = {}; for (const g of ACT()) { const k = A[n].k[SPg(g)]; if (k.length) A[n].J[g] = judge(A[n], k.length - 1, g); } } syncControls(); if (id === 'sn' && cfg.snd) { pinged.delete('test'); ping('test'); } render(); });
+    for (const id of ['tg1', 'tg2', 'tg3']) $(id).addEventListener('change', () => { cfg.tgSig = $('tg1').checked; cfg.tgPre = $('tg2').checked; cfg.tgRes = $('tg3').checked; put('cfg2', cfg); });
+    $('tgc').addEventListener('click', async () => {
+      const v = $('tgt').value.trim(); if (!v && !cfg.tgTok) { $('tgs').textContent = 'Paste the token first.'; return; }
+      const old = cfg.tgTok; if (v) { cfg.tgTok = v; if (v !== old) { cfg.tgChat = null; put('tgoff', 0); } }
+      $('tgs').textContent = 'Checking…';
+      try { const me = await tgCall('getMe', {}); cfg.tgName = me.username || ''; put('cfg2', cfg); $('tgt').value = ''; put('tglead', null); tgBeat(); }
+      catch (e) { if (v && tgErr === 'token') { cfg.tgTok = old; } put('cfg2', cfg); }
+      syncControls();
+    });
+    $('tgx').addEventListener('click', () => { if (!cfg.tgChat) { $('tgs').textContent = 'Link your chat first: send /start to your bot.'; return; } tgSend('Test from OTC signal desk: Telegram is working.'); });
+    $('tgu').addEventListener('click', () => { cfg.tgTok = ''; cfg.tgName = ''; cfg.tgChat = null; put('cfg2', cfg); put('tglead', null); put('tgoff', 0); tgLead = false; syncControls(); });
+    $('scan').addEventListener('click', e => { const tr = e.target.closest('tr[data-a]'); if (tr) { setSel(tr.dataset.a); render(); } });
+    $('clr').addEventListener('click', () => { if (confirm('Clear the whole signal log? Export it first if you want to keep it.')) { log = []; put('log2', log); render(); } });
+    $('csv').addEventListener('click', exportCsv);
+    $('cp').addEventListener('click', async () => {
+      const t = `messages ${msgs}, ticks ${ticks}\nthis tab: ${Object.keys(A).map(n => n + ' 15s:' + A[n].k[15].length + ' 1m:' + A[n].k[60].length + ' 5m:' + A[n].k[300].length).join(', ')}\nother tabs: ${Object.keys(R).join(', ')}\n---\n` +
+        log.filter(s => !s.hid).slice(0, 50).map(s => [hms(s.t), s.a, s.st || 'tb', tfn(s.tf || 15), s.dir > 0 ? 'BUY' : 'SELL', lab(s.st, s.sc), pct(s.rate), s.res || 'open'].join(' ')).join('\n') + '\n---\n' + raw.join('\n---\n');
+      try { await navigator.clipboard.writeText(t); $('cpm').textContent = 'Copied'; } catch (e) { $('cpm').textContent = 'Copy blocked; select the text above'; }
+    });
+    timer = setInterval(render, 500);
+    render();
+  }
+
+  const CKN = { tb: ['trend', 'bounce', 'rsi', 'macd', 'bollinger', 'htf'], rn: ['wick_shape', 'round_line', 'push', 'trend', 'rsi', 'htf'], bs: ['band_poke', 'wick', 'stochastic', 'level', 'not_runaway', 'htf'] };
+  function exportCsv() {
+    const cols = ['signal_time_utc', 'signal_time_local', 'pair', 'strategy', 'candle', 'strength', 'direction', 'shown', 'held_back_reason', 'both_agree', 'payout', 'breakeven',
+      'reverse', 'tested_rate', 'tested_n', 'tested_from', 'rsi', 'checks', 'trade_len_s', 'delay_s', 'min_strength', 'htf_check', 'round_step_pts', 'round_trend', 'round_rsi', 'min_payout',
+      'entry', 'exit', 'result', 'why'];
+    const q = v => { v = v == null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+    const rows = log.slice().sort((x, y) => x.t - y.t).map(x => {
+      const g = x.st || 'tb', ck = x.ck ? CKN[g].map((nm, k) => nm + ':' + (x.ck[k] === '1' ? 'ok' : x.ck[k] === '0' ? 'no' : 'off')).join(' ') : '', cf = x.cf || {};
+      return [new Date(x.t * 1000).toISOString(), new Date(x.t * 1000).toLocaleString(), nice(x.a), { tb: 'trend_bounce', rn: 'round_number', bs: 'band_stochastic' }[g], tfn(x.tf || 15), lab(g, x.sc),
+        x.dir > 0 ? 'BUY' : 'SELL', x.hid ? 'no' : 'yes', x.hid || '', x.both ? 'yes' : '', x.pay || '', x.pay ? (be(x.pay) * 100).toFixed(1) : '', x.rev ? 'yes' : '',
+        x.rate == null ? '' : (x.rate * 100).toFixed(1), x.n, x.src || '', x.rsi == null ? '' : x.rsi, ck, x.p, x.d, cf.minS == null ? '' : cf.minS, cf.mtf == null ? '' : cf.mtf ? 'on' : 'off',
+        g !== 'tb' ? (cf.rStep === 0 ? 'auto' : cf.rStep) : '', g === 'rn' && cf.rTrend != null ? (cf.rTrend ? 'on' : 'off') : '', g === 'rn' ? cf.rRsi || '' : '', cf.minPay || '',
+        x.entry == null ? '' : x.entry, x.exit == null ? '' : x.exit, x.res || 'open', x.why || ''].map(q).join(',');
+    });
+    const blob = new Blob([[cols.join(','), ...rows].join('\n')], { type: 'text/csv' }), u = URL.createObjectURL(blob), el = document.createElement('a');
+    el.href = u; el.download = 'otc-signals-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.csv';
+    document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000);
+  }
+
+  function pairs() {
+    const out = {}, now = Date.now();
+    for (const n in R) if (now - R[n].ts < 15000) out[n] = Object.assign({ remote: true }, R[n]);
+    for (const n in A) if (now - A[n].last < 15000) out[n] = summary(n);
+    return out;
+  }
+
+  function render() {
+    if (!root) return;
+    drawAlert();
+    const now = Date.now() / 1000, P = pairs(), names = Object.keys(P).sort();
+    $('dot').className = 'dot' + (names.length ? ' on' : '');
+    if (!sel || !P[sel]) setSel(names.find(x => /(USDBRL|BRLUSD).*otc/i.test(x)) || names[0] || '');
+
+    const live = log.filter(s => !s.hid && !s.res && now < (s.lt || 0) + s.d + s.p + 1).sort((x, y) => y.t - x.t)[0];
+    let h, cls = 'sig';
+    if (live) {
+      const good = live.rate != null && live.rate > be(live.pay) && live.n >= 30, T = times(live);
+      cls += ' live';
+      h = `<div class="m">${T.txt} · ends in ${Math.max(0, Math.ceil(T.exp - now))}s</div>
+        <div class="row"><span class="dir ${live.dir > 0 ? 'up' : 'dn'}">${live.dir > 0 ? '▲ BUY' : '▼ SELL'}</span><span style="font-size:18px;font-weight:800">${nice(live.a)}</span><span class="tag">${lab(live.st, live.sc)}</span>${live.rev ? '<span class="tag hot">REVERSE</span>' : ''}<span class="tag">${tfn(live.tf || 15)} candles</span></div>
+        <div class="why">${live.why}</div>
+        <div>Tested <b class="${good ? 'up' : 'dn'}">${pct(live.rate)}</b> over ${live.n}${live.src === 'history' ? ' (history)' : ''} · ${payTxt(live.pay)} · breakeven ${pct(be(live.pay))}${good ? '' : ' · <span class="dn">no measured edge</span>'}</div>
+        <div class="bar"><i class="${good ? '' : 'bad'}" style="width:${(live.rate || 0) * 100}%"></i><s style="left:${be(live.pay) * 100}%"></s></div>`;
+    } else if (!names.length) {
+      h = `<div class="m">No prices yet</div><div>Open a Quotex chart. Every pair open in a Quotex tab is scanned here.</div>`;
+    } else {
+      h = `<div class="m">${SN[cfg.strat]} · ${ACT().map(g => LET[g] + ' ' + tfn(SPg(g)) + ' candles, ' + tfn(EXg(g)) + ' trades' + (g === 'bs' && cfg.bRev ? ', REVERSE' : '')).join(' · ')} · ${cfg.minS < 5 ? '4/5 (normal) and up' : '5/5 (strong) only'} · ${ACT().some(g => g !== 'bs') ? tfn(CP()) + (cfg.mtf ? ' must agree · ' : ' check off · ') : ''}${cfg.del}s delay</div><div style="font-size:18px;font-weight:700">Waiting for a signal on ${names.length} pair${names.length > 1 ? 's' : ''}</div>`;
+    }
+    $('sig').className = cls; $('sig').innerHTML = h;
+    $('pre').innerHTML = cfg.pre === 'off' ? '' : pres.filter(x => now < x.end + 1 && !log.some(y => !y.hid && y.a === x.a && y.st === x.st && y.t === x.end)).map(x =>
+      `<div class="pre">GET READY · ${x.dir > 0 ? '▲ BUY' : '▼ SELL'} ${nice(x.a)}?<div class="m">${SN[x.st]}${RV(x)} · ${lab(x.st, x.sc)} so far · candle closes ${hms(x.end)} (in ${Math.max(0, Math.ceil(x.end - now))}s). Signal only if it holds.</div></div>`).join('') +
+      pres.filter(x => x.miss && now < x.end + 90).map(x => `<div class="pre" style="border-color:#7a8a93;color:#c9d6dc">NOT CONFIRMED · ${x.dir > 0 ? 'BUY' : 'SELL'} ${nice(x.a)} (${hms(x.end)}, closed ${x.cl})<div class="m">${esc(x.miss)}. No signal, do not trade it.</div></div>`).join('');
+
+    $('scan').innerHTML = names.map(n => {
+      const s = P[n], open = log.find(x => !x.hid && x.a === n && !x.res && now < (x.lt || 0) + x.d + x.p + 1);
+      const gs = Object.keys(s.G || {}), two = gs.length > 1, pre = g => two ? `<span class="m">${LET[g]} </span>` : '';
+      const sc = s.n < 56 ? `<span class="m">${s.n}/56</span>` : gs.map(g => { const x = s.G[g]; return x.sc == null ? '' : pre(g) + (g === 'rn' ? `<span class="${x.sig ? (x.d > 0 ? 'up' : 'dn') : 'm'}">${x.sig ? lab('rn', x.sc) : x.nok + '/4'}${x.d > 0 ? '▲' : '▼'}</span>` : `<span class="${x.sc >= cfg.minS ? (x.d > 0 ? 'up' : 'dn') : 'm'}">${x.sc}/5${x.d > 0 ? '▲' : '▼'}</span>`); }).join('<br>');
+      const rt = gs.map(g => { const x = s.G[g]; return pre(g) + `<span class="${x.rate != null && x.rate > be(s.pay) && x.rn >= 30 ? 'up' : 'm'}">${pct(x.rate)}<span class="m"> /${x.rn}</span></span>`; }).join('<br>');
+      return `<tr data-a="${n}" class="${n === sel ? 'on' : ''}"><td>${nice(n)}${s.pay ? `<span class="m"> ${s.pay}%</span>` : ''}</td><td>${s.px}</td><td>${sc}</td><td>${rt}</td><td>${open ? `<span class="tag hot">${open.dir > 0 ? 'BUY' : 'SELL'}</span>` : ''}</td></tr>`;
+    }).join('');
+
+    const s = P[sel];
+    $('det').innerHTML = !s ? '' : `<div class="m"><b style="color:#e6f4f8">${nice(sel)}</b>${s.remote ? ' (from another tab)' : ''}</div>` +
+      (s.n < 56 ? `<div class="m">Collecting candles: ${s.nTxt || s.n + '/56'}. Switch this pair's Quotex chart to ${s.need || tfn(SP())} once: Quotex sends the history and this fills at once.${SPS().includes(5) ? ' 5s candles also fill on their own in about 5 minutes.' : ''}</div>` :
+        Object.keys(s.G || {}).map(g => `<div class="m"><b style="color:#e6f4f8">${SN[g]}</b> · last ${tfn(SPg(g))} candle · tested from ${s.G[g].src}<br>${s.G[g].chk}</div>`).join(''));
+
+    const shownLog = log.filter(x => !x.hid), done = shownLog.filter(x => x.res === 'win' || x.res === 'loss'), w = done.filter(x => x.res === 'win').length, pl = (w * cfg.pay / 100 - (done.length - w)) * 10;
+    const by = ['tb', 'rn', 'bs', 'bsr'].flatMap(g => [5, 15, 60].flatMap(f => [5, 4].map(k => { const d = done.filter(x => (x.st || 'tb') + (x.rev ? 'r' : '') === g && x.sc === k && (x.tf || 15) === f), ww = d.filter(x => x.res === 'win').length; return d.length ? `${g === 'bsr' ? 'Band reverse' : GRP[g]} ${tfn(f)} ${lab(g === 'bsr' ? 'bs' : g, k)}: ${ww}/${d.length} (${pct(ww / d.length)})` : ''; }))).filter(Boolean).join('<br>');
+    const pd = pres.filter(x => now > x.end + 3), ph = pd.filter(x => x.hit || log.some(y => !y.hid && y.a === x.a && y.st === x.st && y.t === x.end)).length;
+    $('res').innerHTML = `<div class="m">Log: ${log.length} setups (${shownLog.length} shown) · Export CSV is under Connection details</div>` + (pd.length ? `<div class="m">Get-ready alerts this session: ${pd.length} · became signals: ${ph} (${pct(ph / pd.length)})</div>` : '') + `<div class="row"><span>Live: <b>${w}</b> won / <b>${done.length - w}</b> lost${done.length ? ' · ' + pct(w / done.length) : ''}</span><span class="m">${done.length ? (pl >= 0 ? '+$' : '−$') + Math.abs(pl).toFixed(2) + ' at $10/trade' : ''}</span></div>${by ? `<div class="m">${by}</div>` : ''}` +
+      (shownLog.length ? `<table>${shownLog.slice(0, 8).map(x => `<tr><td>${hm(x.t)}</td><td>${nice(x.a)}</td><td>${LET[x.st || 'tb']}${x.rev ? 'r' : ''} ${tfn(x.tf || 15)}</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? 'BUY' : 'SELL'}</td><td>${lab(x.st, x.sc)}</td><td>${pct(x.rate)}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${x.res || 'open'}</td></tr>`).join('')}</table>` : '');
+    $('tgs').textContent = tgStatus();
+    $('dbg').textContent = `This tab: ${msgs} messages, ${ticks} price ticks · ${Object.keys(A).map(n => nice(n) + ' 15s:' + A[n].k[15].length + ' 1m:' + A[n].k[60].length + ' 5m:' + A[n].k[300].length).join(', ') || 'no pairs'} · other tabs: ${Object.keys(R).map(nice).join(', ') || 'none'}`;
+    $('raw').textContent = raw.slice(0, 4).join('\n---\n');
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
+  addEventListener('load', mount);
+  setInterval(mount, 2000);
+})();
