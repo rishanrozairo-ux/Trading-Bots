@@ -9,7 +9,7 @@ const at=(h,m,s)=>{const d=new Date();d.setHours(h,m,s||0,0);return Math.floor(d
 const chNow=(add)=>{const d=new Date(Date.now()+(add||0)*60000-8*3600000);return pad(d.getHours())+':'+pad(d.getMinutes())};
 const plus=(hhmm,k)=>{const[h,m]=hhmm.split(':').map(Number),x=(h*60+m+k+1440)%1440;return pad(Math.floor(x/60))+':'+pad(x%60)};
 const live=(pair,word)=>{const c=chNow();return SIGTXT(pair,c,word||'PUT',plus(c,5),plus(c,10),plus(c,15))};
-async function ready(b,o){o=o||{};const d=b.w.document;d.getElementById('pat').value='tok';d.getElementById('appid').value='1';d.getElementById('late').value='90';
+async function ready(b,o){o=o||{};const d=b.w.document;d.getElementById('pat').value='tok';d.getElementById('appid').value='1';d.getElementById('late').value='90';d.getElementById('auto').checked=o.auto!==false;
   if(o.gales!=null)d.getElementById('gales').value=String(o.gales);d.getElementById('dcon').click();await until(()=>d.getElementById('acc').options.length>0);
   if(o.real){d.getElementById('acc').value='CR9'}b.MT.setChan({id:'-1001',title:'Magic Trader Signals. 📊',entity:{}})}
 const post=(b,id,text,date)=>b.MT.onLive({chatId:'-1001',message:{id,date:date||now(),message:text}});
@@ -62,7 +62,36 @@ test('channel results are shown next to the signal; settings persist; own storag
   const d=b.w.document;d.getElementById('stake').value='2';d.getElementById('gales').value='1';d.getElementById('tz').value='8';['stake','gales','tz'].forEach(i=>d.getElementById(i).dispatchEvent(new b.w.Event('change')));b.close();
   const b2=boot(b.LS),d2=b2.w.document;assert.equal(d2.getElementById('stake').value,'2');assert.equal(d2.getElementById('gales').value,'1');assert.equal(d2.getElementById('tz').value,'8');assert.equal(d2.getElementById('ch').value,'Magic Trader Signals');
   assert.ok(Object.keys(b.LS).every(k=>k.startsWith('mt_')));b2.close()});
-test('defaults: demo account, $1 stake, 2 gales ×2, real-account box off',async()=>{const b=boot(),d=b.w.document;await ready(b);
-  assert.equal(d.getElementById('acc').value,'VRTC1');assert.equal(d.getElementById('stake').value,'1');assert.equal(d.getElementById('gales').value,'2');assert.equal(d.getElementById('gmult').value,'2');assert.equal(d.getElementById('realok').checked,false);
+test('defaults: demo account, $1 stake, 2 gales ×2, real-account box off, auto-trade off',async()=>{const b=boot(),d=b.w.document;await ready(b);
+  assert.equal(d.getElementById('acc').value,'VRTC1');assert.equal(d.getElementById('stake').value,'1');assert.equal(d.getElementById('gales').value,'2');assert.equal(d.getElementById('gmult').value,'2');assert.equal(d.getElementById('realok').checked,false);assert.equal(boot().w.document.getElementById('auto').checked,false,'auto-trade off by default');
   b.MT.paintSB();assert.match(d.getElementById('sb3').textContent,/Stake \$1 → gales \$2 → \$4 · worst chain −\$7/);b.close()});
+test('loss watch: a LOSS post alerts, and the next signal alerts as "your trade" (only that one)',async()=>{const b=boot(),d=b.w.document;await ready(b,{auto:false});const ov=d.getElementById('ov');
+  await post(b,1,live('USD/CHF'));assert.notEqual(ov.style.display,'flex','ordinary signal: no full-screen alert');await post(b,2,'DIRECT WIN ✅');assert.equal(b.MT.armed,null);
+  await post(b,3,live('EUR/USD','CALL'));await post(b,4,'LOSS ❌');assert.ok(b.MT.armed);assert.equal(S(b,3).chres,'LOSS ❌');
+  assert.equal(ov.style.display,'flex');assert.equal(ov.className,'loss');assert.match(ov.textContent,/LOSS.*NEXT signal is your trade/);assert.ok(b.notes.some(n=>/LOSS posted/.test(n[0])));
+  assert.match(d.getElementById('arm1').textContent,/LOSS posted .*\(EUR\/USD\)/);b.run("document.querySelector('#ov button').click()");
+  await post(b,5,live('GBP/USD','PUT'));assert.ok(S(b,5).afterLoss);assert.equal(b.MT.armed,null);assert.equal(ov.className,'SELL');assert.match(ov.textContent,/YOUR TRADE.*PUT GBP\/USD.*Enter at \d\d:\d\d \(channel\)/);
+  assert.ok(b.notes.some(n=>/YOUR TRADE: PUT GBP\/USD/.test(n[0])));b.run("document.querySelector('#ov button').click()");
+  await post(b,7,'WIN WITH GALE ✅');await post(b,6,live('USD/CHF'));assert.ok(!S(b,6).afterLoss);assert.notEqual(ov.style.display,'flex','only the first signal after the loss');
+assert.equal(b.MT.AL()[0].res,'win');assert.match(d.getElementById('arm3').textContent,/Signals after a loss .*: 1 · channel posted WIN for 1/);
+  const b2=boot(b.LS);assert.equal(b2.MT.AL().length,1,'tally kept after reload');b2.close();await tick(50);b.MT.render();assert.match(d.getElementById('feed').textContent,/after a loss/);b.close()});
+test('loss watch: the armed state survives a reload; "no WIN posted" counts as a loss only when ticked',async()=>{let b=boot();await ready(b,{auto:false});await post(b,1,live('USD/CHF'));await post(b,2,'LOSS ❌');const LS=b.LS;b.close();
+  b=boot(LS);await ready(b,{auto:false});assert.ok(b.MT.armed);assert.match(b.w.document.getElementById('arm1').textContent,/LOSS posted/);await post(b,3,live('EUR/USD'));assert.ok(S(b,3).afterLoss);b.close();
+  b=boot();await ready(b,{auto:false});await post(b,1,live('USD/CHF'));await post(b,2,live('EUR/USD'));assert.ok(!S(b,2).afterLoss,'off by default');
+  b.w.document.getElementById('infer').checked=true;await post(b,3,live('GBP/USD'));assert.ok(S(b,3).afterLoss,'EUR/USD had no WIN post → counts as a loss');assert.match(S(b,3).lossText,/no WIN was posted for the EUR\/USD signal/);b.close()});
+test('edge test: 2 losses in a row, longest losing run, win rate after a loss',()=>{const b=boot();let id=1;const M=[],t0=1.8e9;
+  // W W L W L L W ? L W W L L L W  (? = no result posted)
+  'WWLWLLW?LWWLLLW'.split('').forEach((r,i)=>{const t=t0+i*1800;M.push({id:id++,t,text:SIGTXT('EUR/USD','10:00','CALL','10:05','10:10','10:15')});if(r!='?')M.push({id:id++,t:t+900,text:r=='W'?(i%2?'WIN WITH GALE ✅':'DIRECT WIN ✅'):'LOSS ❌'});
+   M.push({id:id++,t:t+1000,text:'HOW TO MAKE MONEY? - START HERE!!'})});
+  const A=b.MT.edge(M),R=A.posted;assert.equal(A.n,15);assert.deepEqual(R.C,{W:7,L:7,'?':1});assert.equal(R.seq,'WWLWLLW?LWWLLLW');
+  assert.equal(R.pairs,3,'L→L happened 3 times');assert.equal(R.runs2,2);assert.equal(R.maxRun,3);assert.equal(R.pWin,50);
+  assert.deepEqual([R.afterLoss.W,R.afterLoss.L,R.afterLoss['?']],[4,3,0]);assert.equal(R.afterLoss.p,57);
+  const S2=A.strict;assert.deepEqual(S2.C,{W:7,L:8,'?':0});assert.equal(S2.maxRun,3);assert.equal(S2.pairs,4,'counting the silent one as a loss adds L→L');
+  assert.equal(A.direct+A.gale,7);b.close()});
+test('edge test reads the channel page by page and shows the result',async()=>{const b=boot();await ready(b,{auto:false});const d=b.w.document;let id=1;const M=[],t0=now()-20*86400;
+  for(let i=0;i<40;i++){const t=t0+i*7200,r=i%5==1||i%5==2?'L':'W';M.push({id:id++,date:t,message:SIGTXT('EUR/USD','10:00','PUT','10:05','x','x')});M.push({id:id++,date:t+600,message:r=='W'?'DIRECT WIN ✅':'LOSS ❌'})}
+  b.w.__all=M.reverse();b.run('client={getMessages:async(e,o)=>window.__all.filter(m=>!o.offsetId||m.id<o.offsetId).slice(0,o.limit)}');d.getElementById('edgo').click();
+  assert.ok(await until(()=>/Read 80 posts/.test(d.getElementById('edst').textContent),6000),d.getElementById('edst').textContent);
+  const R=JSON.parse(b.LS.mt_edge).posted;assert.equal(R.pairs,8);assert.equal(R.maxRun,2);assert.equal(R.afterLoss.p,50);
+  assert.match(d.getElementById('edres').textContent,/2 losses in a row: 8 times · longest losing streak: 2/);assert.match(d.getElementById('edres').textContent,/After a loss, the next signal won 8 of 16 \(50%\) vs 60% for all signals → worse than average/);b.close()});
 (async()=>{for(const [n,f] of T){try{await f();pass++;console.log('✔',n)}catch(e){fail++;console.log('✘',n,'\n   ',e&&e.stack||e)}}console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0)})();
