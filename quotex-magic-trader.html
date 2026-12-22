@@ -2324,11 +2324,12 @@ function parseSig(raw){const t=clean(raw);if(!t.trim())return{why:'no text (pict
  const gales=(t.match(/gale/gi)||[]).length;
  return{type:'signal',pair:(pm[1]+'/'+pm[2]).toUpperCase(),otc:!!pm[3]||/\botc\b/i.test(t),side,word:W?W[1].toUpperCase():(side=='BUY'?'CALL':'PUT'),hh,mm,len,gales}}
 // "DIRECT WIN ✅", "WIN WITH GALE ✅", "LOSS ❌"
-function resultPost(raw){const t=clean(raw).trim();if(!t||t.length>60)return null;
+function resultPost(raw){const t=clean(raw).trim();if(!t)return null;if(/[❌✖]/.test(t)&&t.length<=150&&parseSig(t).type!='signal')return{res:'loss',text:t};if(t.length>60)return null;
  if(/\b(loss|lost|red)\b|❌|✖/i.test(t))return{res:'loss',text:t};
  if(/\bwin\b|\bgain\b|\bgreen\b|✅/i.test(t))return{res:'win',gale:/gale/i.test(t)?(/2\s*(nd)?\s*gale/i.test(t)?2:/1\s*(st)?\s*gale/i.test(t)?1:'gale'):0,text:t};
  return null}
 
+const isPic=m=>!!(m&&(m.photo||m.media&&/Photo/i.test(m.media.className||'')||m.pic));
 /* ---------- channel time → your time ---------- */
 // minutes to ADD to the channel's clock to get yours
 function offMin(postT,hh,mm){const v=$('tz').value;if(v!='auto')return Math.round(+v*60);
@@ -2348,7 +2349,8 @@ function setSt(s,st,txt,cls){s.status=st;if(txt)line(s,txt,cls);else{saveSigs();
 function log(s){const d=document.createElement('div');d.textContent=s;$('log').prepend(d);while($('log').childNodes.length>60)$('log').removeChild($('log').lastChild)}
 function onPost(m,live){if(!m||m.id==null||done.has(m.id))return null;done.add(m.id);if(m.id>lastId)lastId=m.id;
  const text=m.message||'',t=+m.date||nowS(),p=parseSig(text);
- if(p.type!='signal'){const r=resultPost(text);if(r){const s=SIGS.find(x=>!x.test&&x.t<=t&&t-x.t<3600&&!x.chres);if(s){s.chres=r.text;alRes(s.id,r.res);saveSigs();render()}
+ if(!text.trim()&&isPic(m)){const s=SIGS.find(x=>!x.test&&x.t<=t&&t-x.t<3600&&!x.chres);if(s){s.chres='GAIN banner (picture)';s.chPic=1;alRes(s.id,'win');saveSigs();render()}return null}
+ if(p.type!='signal'){const r=resultPost(text);if(r){const s=SIGS.find(x=>!x.test&&x.t<=t&&t-x.t<3600&&(!x.chres||x.chPic&&r.res=='win'));if(s){s.chres=r.text;s.chPic=0;alRes(s.id,r.res);saveSigs();render()}
   if(r.res=='loss'){arm(t,r.text,s);if(live)bigAlert({kind:'loss',t,text:r.text,s})}return null}
   log(hms(t)+' · ignored — '+p.why+(text?': '+text.replace(/\s+/g,' ').slice(0,70):''));return null}
  const T=times(p,t);if(LS[K('tzdet')]!=String(T.off)){LS[K('tzdet')]=String(T.off);paintTz()}
@@ -2551,7 +2553,8 @@ $('tbtn').onclick=()=>{const p=parseSig($('tmsg').value);if(p.type!='signal'){co
 /* ---------- edge test: the channel's own WIN / LOSS record from past posts ---------- */
 let EDGE=J('edge',null),edBusy=false;
 function edge(msgs){const E=[];[...msgs].sort((a,b)=>a.t-b.t||a.id-b.id).forEach(m=>{const p=parseSig(m.text||'');if(p.type=='signal'){E.push({id:m.id,t:m.t,pair:p.pair,word:p.word,res:null,how:''});return}
-  const r=resultPost(m.text||'');if(!r)return;for(let i=E.length-1;i>=0&&m.t-E[i].t<=3600;i--){if(!E[i].res){E[i].res=r.res;E[i].how=r.text;break}}});
+  const r=!(m.text||'').trim()&&m.pic?{res:'win',text:'GAIN banner (picture)',pic:1}:resultPost(m.text||'');if(!r)return;
+  for(let i=E.length-1;i>=0&&m.t-E[i].t<=3600;i--){if(!E[i].res||E[i].pic&&r.res=='win'&&!r.pic){E[i].res=r.res;E[i].how=r.text;E[i].pic=r.pic;break}}});
  const one=lossIf=>{const o=E.map(e=>e.res=='win'?'W':e.res=='loss'||(lossIf&&!e.res)?'L':'?'),C={W:0,L:0,'?':0};o.forEach(x=>C[x]++);
   let pairs=0,lossNext={W:0,L:0,'?':0},winNext={W:0,L:0,'?':0},run=0,maxRun=0,runs2=0,cur=0;
   o.forEach((x,i)=>{if(x=='L'){cur++;if(cur>maxRun)maxRun=cur;if(cur==2)runs2++}else if(x=='W')cur=0;   // "?" doesn't break a losing run unless counted
@@ -2562,7 +2565,7 @@ function edge(msgs){const E=[];[...msgs].sort((a,b)=>a.t-b.t||a.id-b.id).forEach
  return{n:E.length,direct,gale:E.filter(e=>e.res=='win'&&/gale/i.test(e.how)).length,posted:one(false),strict:one(true),E:E.slice(-400),from:msgs.length?Math.min(...msgs.map(m=>m.t)):null,to:msgs.length?Math.max(...msgs.map(m=>m.t)):null,nMsgs:msgs.length,at:nowS()}}
 async function fetchHist(days,max){const since=nowS()-days*86400,out=[];let off=0;max=max||8000;
  while(out.length<max){let ms;try{ms=await client.getMessages(chan.entity,{limit:100,offsetId:off})}catch(e){const s=floodSecs(e);if(s!=null&&s<=180){$('edst').textContent='Telegram asked to wait '+s+' s — waiting…';await sleep((s+1)*1000);continue}throw e}
-  ms=[...(ms||[])].filter(Boolean);if(!ms.length)break;for(const m of ms){if(+m.date<since)return out;out.push({id:m.id,t:+m.date,text:String(m.message||'').slice(0,300)})}
+  ms=[...(ms||[])].filter(Boolean);if(!ms.length)break;for(const m of ms){if(+m.date<since)return out;out.push({id:m.id,t:+m.date,text:String(m.message||'').slice(0,300),pic:isPic(m)})}
   off=ms[ms.length-1].id;$('edst').textContent='Reading… '+out.length+' posts, back to '+new Date(ms[ms.length-1].date*1000).toLocaleDateString();await sleep(350)}return out}
 const pct=(a,b)=>a+b?Math.round(100*a/(a+b))+'%':'—';
 function edText(A){if(!A)return'';const f=(k,R)=>[k+': '+R.C.W+' won, '+R.C.L+' lost'+(R.C['?']?', '+R.C['?']+' with no result':'')+' · win rate '+(R.pWin==null?'—':R.pWin+'%'),

@@ -94,4 +94,14 @@ test('edge test reads the channel page by page and shows the result',async()=>{c
   assert.ok(await until(()=>/Read 80 posts/.test(d.getElementById('edst').textContent),6000),d.getElementById('edst').textContent);
   const R=JSON.parse(b.LS.mt_edge).posted;assert.equal(R.pairs,8);assert.equal(R.maxRun,2);assert.equal(R.afterLoss.p,50);
   assert.match(d.getElementById('edres').textContent,/2 losses in a row: 8 times · longest losing streak: 2/);assert.match(d.getElementById('edres').textContent,/After a loss, the next signal won 8 of 16 \(50%\) vs 60% for all signals → worse than average/);b.close()});
+test('the channel\'s real win/loss posts: ❌ sentence = loss, GAIN banner picture = win',async()=>{const b=boot(),d=b.w.document;
+  const LOSS="❌ Guys. We're continuing the analysis.",SIG2="💰 5 minute expiration\nNZD/USD; 01:10; PUT 🟥\n\n🕐 TIME TO 01:15\n1st GALE —> TIME TO 01:20\n2nd GALE — TIME TO 01:25\n\n📲 Click to open the broker\n🙋‍♂️ Don't know how to trade yet? Click here";
+  assert.equal(b.MT.resultPost(LOSS).res,'loss');assert.deepEqual(b.MT.parseSig(SIG2),{type:'signal',pair:'NZD/USD',otc:false,side:'SELL',word:'PUT',hh:1,mm:10,len:5,gales:2});
+  assert.equal(b.MT.times(b.MT.parseSig(SIG2),at(9,9)).entry,at(9,10),'posted 09:09 → enter 09:10 your time');
+  await ready(b,{auto:false});await post(b,1,live('USD/CHF'));await b.MT.onLive({chatId:'-1001',message:{id:2,date:now(),message:'',photo:{}}});assert.equal(S(b,1).chres,'GAIN banner (picture)');
+  await post(b,3,'WIN WITH GALE ✅');assert.equal(S(b,1).chres,'WIN WITH GALE ✅','text after the banner adds direct/gale');assert.equal(b.MT.armed,null);
+  await post(b,4,live('EUR/USD'));await post(b,5,LOSS);assert.ok(b.MT.armed);assert.equal(d.getElementById('ov').className,'loss');
+  // edge test with banners
+  const M=[],t0=1.8e9;let id=1;'WWLW'.split('').forEach((r,i)=>{const tt=t0+i*1800;M.push({id:id++,t:tt,text:SIG2});if(r=='W'){M.push({id:id++,t:tt+900,text:'',pic:true});if(i==1)M.push({id:id++,t:tt+901,text:'DIRECT WIN ✅'})}else M.push({id:id++,t:tt+1500,text:LOSS})});
+  const A=b.MT.edge(M);assert.equal(A.posted.seq,'WWLW');assert.equal(A.direct,3,'banner-only wins count as direct unless the text says gale');assert.equal(A.E[1].how,'DIRECT WIN ✅');assert.equal(A.posted.afterLoss.W,1);b.close()});
 (async()=>{for(const [n,f] of T){try{await f();pass++;console.log('✔',n)}catch(e){fail++;console.log('✘',n,'\n   ',e&&e.stack||e)}}console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0)})();
