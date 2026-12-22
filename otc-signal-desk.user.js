@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.4.1
+// @version      2.5.0
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend-bounce or round-number rejection signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -61,6 +61,11 @@
    5 not a runaway: band width grew less than 1.5x over 5 candles and EMA 50 rose less than 1 ATR
    over 10 candles. 1, 3 and 5 are required; 5/5 = strong, 4/5 = normal.
    Reverse mode (this strategy only): the same setups, traded the opposite way.
+   FOURTH STRATEGY: PIN BAR ACROSS TWO ROUND LINES (same signal candles and trade length as round number).
+   SELL: a RED pin bar whose UPPER wick crosses at least 2 round lines (every 10 points by default,
+   0.00010 on most pairs): upper wick at least 2x the body and at least 60% of the candle, lower wick
+   at most 25%. BUY: a GREEN pin bar whose LOWER wick crosses at least 2 lines. A line counts when it
+   lies between the body edge and the wick tip, and the candle must CLOSE below (SELL) / above (BUY) both. Judged when the candle closes (get-ready while it forms).
    LOG AND EXPORT: every setup is logged with its checks, RSI, payout and settings, including setups
    that were not shown (below your minimum strength, low payout, no edge, or the two strategies
    disagreeing), so they can be compared. Up to 3000 entries. "Export CSV" downloads them all.
@@ -74,17 +79,17 @@
   const get = (k, d) => { try { const v = localStorage.getItem(KEY + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
   const put = (k, v) => { try { localStorage.setItem(KEY + k, JSON.stringify(v)); } catch (e) {} };
 
-  const DEF = { strat: 'tb', rStep: 0, rTol: 2, rTrend: true, rRsi: 'room', bExp: 15, bRev: false, tf: 15, exp: 15, del: 3, minS: 5, mtf: true, pay: 85, edge: false, snd: false, big: true, alw: 'window', dn: false, pre: 'desk', tgTok: '', tgName: '', tgChat: null, tgSig: true, tgPre: true, tgRes: true, minPay: 0, min: false, x: null, y: 80 };
+  const DEF = { strat: 'tb', pStep: 10, rStep: 0, rTol: 2, rTrend: true, rRsi: 'room', bExp: 15, bRev: false, tf: 15, exp: 15, del: 3, minS: 5, mtf: true, pay: 85, edge: false, snd: false, big: true, alw: 'window', dn: false, pre: 'desk', tgTok: '', tgName: '', tgChat: null, tgSig: true, tgPre: true, tgRes: true, minPay: 0, min: false, x: null, y: 80 };
   const cfg = Object.assign({}, DEF, get('cfg2', {}));
   const SP = () => cfg.tf === 60 ? 60 : 15;          // signal candles
   const CP = () => SP() === 15 ? 60 : 300;            // confirmation candles, one timeframe up
-  const SN = { tb: 'Trend bounce', rn: 'Round-number rejection', bs: 'Band + Stochastic reversal', both: 'Trend bounce + round number', all: 'All three strategies' };
-  const LET = { tb: 'B', rn: 'R', bs: 'S' }, GRP = { tb: 'Bounce', rn: 'Round', bs: 'Band' };
-  const ACT = () => ({ both: ['tb', 'rn'], all: ['tb', 'rn', 'bs'], rn: ['rn'], bs: ['bs'] })[cfg.strat] || ['tb'];
+  const SN = { tb: 'Trend bounce', rn: 'Round-number rejection', pw: 'Pin bar across two lines', bs: 'Band + Stochastic reversal', both: 'Trend bounce + round number', all: 'All three strategies' };
+  const LET = { tb: 'B', rn: 'R', pw: 'P', bs: 'S' }, GRP = { tb: 'Bounce', rn: 'Round', pw: 'Pin', bs: 'Band' };
+  const ACT = () => ({ both: ['tb', 'rn'], all: ['tb', 'rn', 'bs'], rn: ['rn'], pw: ['pw'], bs: ['bs'] })[cfg.strat] || ['tb'];
   const SPg = g => g === 'bs' ? 5 : SP();                // each strategy's signal candles
   const EXg = g => g === 'bs' ? +cfg.bExp : +cfg.exp;     // and trade length
   const SPS = () => [...new Set(ACT().map(SPg))];
-  const lab = (st, sc) => st === 'rn' ? (sc >= 5 ? 'Strong' : 'Normal') : sc + '/5';
+  const lab = (st, sc) => st === 'pw' ? 'Pin 2+ lines' : st === 'rn' ? (sc >= 5 ? 'Strong' : 'Normal') : sc + '/5';
   const RV = x => x && x.rev ? ' · REVERSE' : '';
   const tfn = P => P < 60 ? P + 's' : P / 60 + 'm';
   const TAB = Math.random().toString(36).slice(2, 8);
@@ -151,7 +156,7 @@
   function saveCache(n, P) { const k = A[n] && A[n].k[P]; if (k && k.length) put(ckey(n, P), k.slice(P === 300 ? -300 : -400).map(c => [c.t, c.o, c.h, c.l, c.c])); }
   function asset(n) {
     if (A[n]) return A[n];
-    const a = A[n] = { k: { 5: loadCache(n, 5), 15: loadCache(n, 15), 60: loadCache(n, 60), 300: loadCache(n, 300) }, f: { 5: null, 15: null, 60: null, 300: null }, ticks: 0, px: null, last: 0, dec: 0, I: {}, J: {}, bt: {}, st: { tb: newSt(), rn: newSt(), bs: newSt() }, lb: {}, sp: null };
+    const a = A[n] = { k: { 5: loadCache(n, 5), 15: loadCache(n, 15), 60: loadCache(n, 60), 300: loadCache(n, 300) }, f: { 5: null, 15: null, 60: null, 300: null }, ticks: 0, px: null, last: 0, dec: 0, I: {}, J: {}, bt: {}, st: { tb: newSt(), rn: newSt(), pw: newSt(), bs: newSt() }, lb: {}, sp: null };
     for (const P of PERIODS) if (a.k[P].length) recalc(n, P);
     return a;
   }
@@ -337,6 +342,32 @@
       (cfg.rTrend ? (J.d < 0 ? 'Downtrend (EMA 20 below EMA 50). ' : 'Uptrend (EMA 20 above EMA 50). ') : '') + (cfg.rRsi !== 'off' && !isNaN(J.rs) ? `RSI ${J.rs.toFixed(1)}. ` : '') + J.m.txt + '.';
     return J;
   }
+  // pin bar whose wick crosses at least two round lines: red + upper wick = SELL, green + lower wick = BUY
+  function judgePW(a, i, I) {
+    const o = I.o[i], h = I.h[i], l = I.l[i], c = I.c[i], rg = h - l, body = Math.abs(c - o), top = Math.max(o, c), bot = Math.min(o, c), uw = h - top, lw = bot - l;
+    const pt = Math.pow(10, -(a.dec || 5)), st = (+cfg.pStep || 10) * pt, e = pt * 0.01;
+    let J = null;
+    for (const d of (FD ? [FD] : [-1, 1])) {
+      const wick = d < 0 ? uw : lw, other = d < 0 ? lw : uw, ratio = body > 0 ? wick / body : 99;
+      const shape = rg > 0 && wick >= 2 * body && wick >= 0.6 * rg && other <= 0.25 * rg;
+      const colour = d < 0 ? c < o : c > o;
+      const from = d < 0 ? top : l, to = d < 0 ? h : bot;                 // the wick, from the body edge to the tip
+      const k0 = Math.ceil((from - e) / st), k1 = Math.floor((to + e) / st), n = Math.max(0, k1 - k0 + 1), lines = [];
+      for (let k = k0; k <= k1 && lines.length < 6; k++) lines.push(px(a, k * st));
+      const shut = n >= 2 && (d < 0 ? c < k0 * st - e : c > k1 * st + e);   // closed below (SELL) / above (BUY) every line the wick crossed
+      const C = [
+        { k: 'Pin bar: ' + (d < 0 ? 'upper' : 'lower') + ' wick ' + (body > 0 ? ratio.toFixed(1) + '× body' : 'on a doji') + ', ' + Math.round(rg ? wick / rg * 100 : 0) + '% of the candle', ok: shape },
+        { k: d < 0 ? 'Red candle' : 'Green candle', ok: colour },
+        { k: `Wick crosses ${n} line${n === 1 ? '' : 's'}${n ? ' (' + lines.join(', ') + ')' : ''}, needs 2 · lines every ${px(a, st)}`, ok: n >= 2 },
+        { k: `Closed ${d < 0 ? 'below' : 'above'} both lines (close ${px(a, c)})`, ok: shut }];
+      const X = { d, C, n: C.filter(x => x.ok).length, lines: n, ratio, sc: 5, ok: shape && colour && n >= 2 && shut };
+      if (!J || X.ok > J.ok || (X.ok === J.ok && X.n > J.n)) J = X;
+    }
+    J.m = cfg.mtf ? oneMin(a, I.t[i] + SP(), J.d) : { ok: true, txt: tfn(CP()) + ' check off' };
+    J.base = J.ok && J.m.ok; J.sig = J.base; J.rs = I.rsi[i];
+    J.why = `${J.d < 0 ? 'Red pin bar with a long upper wick' : 'Green pin bar with a long lower wick'} (${J.ratio >= 99 ? 'doji body' : J.ratio.toFixed(1) + '× the body'}) that crossed ${J.lines} round lines, every ${px(a, st)}; closed at ${px(a, c)}. ${J.m.txt}.`;
+    return J;
+  }
   function judgeBS(a, i, I) {
     let J = null;
     const o = I.o[i], h = I.h[i], l = I.l[i], c = I.c[i], body = Math.abs(c - o), at = I.at[i];
@@ -381,6 +412,7 @@
   function judge(a, i, g, I0) {
     const I = I0 || a.I[SPg(g)]; if (!I || i < 55 || i >= I.c.length) return null;
     if (g === 'rn') return judgeRN(a, i, I);
+    if (g === 'pw') return judgePW(a, i, I);
     if (g === 'bs') return judgeBS(a, i, I);
     let J = null;
     for (const d of (FD ? [FD] : [1, -1])) { const X = checks(I, i, d), sc = X.C.filter(x => x.ok).length; if (!J || sc > J.sc || (sc === J.sc && X.C[0].ok)) J = Object.assign({ d, sc }, X); }
@@ -396,7 +428,7 @@
 
   const newSt = () => ({ 4: { w: 0, l: 0 }, 5: { w: 0, l: 0 } });
   const rateFrom = (t, min) => { if (!t) return { r: null, n: 0 }; let w = 0, l = 0; for (const s of [4, 5]) if (s >= min) { w += t[s].w; l += t[s].l; } return { r: w + l ? w / (w + l) : null, n: w + l }; };
-  function backtest(a) { for (const g of ['tb', 'rn', 'bs']) a.bt[g] = ACT().includes(g) ? backtest1(a, g) : null; }
+  function backtest(a) { for (const g of ['tb', 'rn', 'pw', 'bs']) a.bt[g] = ACT().includes(g) ? backtest1(a, g) : null; }
   function backtest1(a, g) {
     const k = a.k[SPg(g)], t = newSt(), ah = Math.max(1, Math.round(EXg(g) / SPg(g)));
     let lastI = -9;
@@ -479,8 +511,8 @@
   }
 
   function onCloseSig(name, P) {
-    const a = A[name], key = cfg.strat + '|' + cfg.rStep + '|' + cfg.rTol + '|' + cfg.rTrend + '|' + cfg.rRsi + '|' + cfg.tf + '|' + cfg.exp + '|' + cfg.bExp + '|' + cfg.bRev + '|' + cfg.del + '|' + cfg.mtf;
-    if (key !== stKey) { stKey = key; for (const n in A) A[n].st = { tb: newSt(), rn: newSt(), bs: newSt() }; }
+    const a = A[name], key = cfg.strat + '|' + cfg.pStep + '|' + cfg.rStep + '|' + cfg.rTol + '|' + cfg.rTrend + '|' + cfg.rRsi + '|' + cfg.tf + '|' + cfg.exp + '|' + cfg.bExp + '|' + cfg.bRev + '|' + cfg.del + '|' + cfg.mtf;
+    if (key !== stKey) { stKey = key; for (const n in A) A[n].st = { tb: newSt(), rn: newSt(), pw: newSt(), bs: newSt() }; }
     const i = a.k[P].length - 1, S = a.sp, c = a.k[P][i], ct = c.t, out = [];
     const miss = {};   // why a get-ready on this candle did not become a signal
     for (const g of ACT().filter(g => SPg(g) === P)) {
@@ -508,7 +540,7 @@
     for (const { g, J, r, j, hid } of out) {
       const sig = { id: name + '|' + g + P + '|' + ct, a: name, tf: P, st: g, both, pay: payOf(name), dir: J.d, sc: J.sc, rate: r.r, n: r.n, src: r.src, t: ct + P, lt: Date.now() / 1000, p: EXg(g), d: +cfg.del, res: null, why: J.why,
         ck: J.C.map(c => c.opt ? '-' : c.ok ? '1' : '0').join('') + (cfg.mtf ? (J.m.ok ? '1' : '0') : '-'), rsi: I ? +(+I.rsi[i]).toFixed(1) : null,
-        cf: { minS: cfg.minS, mtf: cfg.mtf, rStep: cfg.rStep, rTol: cfg.rTol, rTrend: cfg.rTrend, rRsi: cfg.rRsi, minPay: cfg.minPay, edge: cfg.edge, tf: P, bRev: g === 'bs' ? cfg.bRev : undefined } };
+        cf: { minS: cfg.minS, mtf: cfg.mtf, pStep: g === 'pw' ? cfg.pStep : undefined, rStep: cfg.rStep, rTol: cfg.rTol, rTrend: cfg.rTrend, rRsi: cfg.rRsi, minPay: cfg.minPay, edge: cfg.edge, tf: P, bRev: g === 'bs' ? cfg.bRev : undefined } };
       if (J.rev) sig.rev = true;
       if (hid) sig.hid = hid;
       S.pend.push({ j, g, sd: J.d, sc: J.sc, d: +cfg.del, e: EXg(g), id: sig.id });
@@ -534,7 +566,7 @@
     const a = A[name], G = {};
     for (const g of ACT()) {
       const J = a.J[g], r = rateOf(a, +cfg.minS, g);
-      G[g] = { sc: J ? J.sc : null, sig: J ? !!J.sig : false, nok: J ? J.C.filter(c => c.ok).length : 0, d: J ? J.d : 0, rate: r.r, rn: r.n, src: r.src,
+      G[g] = { sc: J ? J.sc : null, sig: J ? !!J.sig : false, nok: J ? J.C.filter(c => c.ok).length : 0, tot: J ? J.C.filter(c => !c.opt).length : 0, d: J ? J.d : 0, rate: r.r, rn: r.n, src: r.src,
         chk: J ? J.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k + (c.opt ? ' (off)' : '') + (c.lvl != null ? px(a, c.lvl) : '')).join(' · ') + ' · ' + (J.m.ok ? '✓ ' : '✗ ') + J.m.txt : '' };
     }
     const need = [...new Set([...SPS(), ...(ACT().some(g => g !== 'bs') && cfg.mtf ? [CP()] : [])])].sort((x, y) => x - y);
@@ -636,7 +668,7 @@
     for (const g of Object.keys(s.G || {})) {
       const x = s.G[g];
       if (x.sc == null) { t += `\n<b>${SN[g]}</b>: waiting for the next candle to close.\n`; continue; }
-      const score = g === 'rn' ? (x.sig ? lab('rn', x.sc) : x.nok + '/4 checks') : x.sc + '/5';
+      const score = g === 'rn' || g === 'pw' ? (x.sig ? lab(g, x.sc) : x.nok + '/' + x.tot + ' checks') : x.sc + '/5';
       t += `\n<i>${tfn(SPg(g))} candles</i>`;
       t += `\n<b>${SN[g]}</b>: ${x.d > 0 ? '▲ up' : '▼ down'} side · ${score}${x.sig ? ' · <b>setup</b>' : ''}\n${esc(x.chk.replace(/ · /g, '\n'))}\nTested ${pct(x.rate)} over ${x.rn} (${x.src}) · breakeven ${pct(be(s.pay))}\n`;
       if (x.sig) best = 2; else if (g === 'tb' ? x.sc >= 4 : x.nok >= 3) best = Math.max(best, 1);
@@ -786,9 +818,9 @@
     <div id="det"></div>
     <details id="setd"><summary>Settings</summary>
       <div class="g" style="margin-top:8px">
-        <label style="grid-column:1/-1">Strategy<select id="sg"><option value="tb">Trend bounce (5 checks)</option><option value="rn">Round-number rejection</option><option value="both">Trend bounce + round number</option><option value="bs">Band + Stochastic reversal (5s)</option><option value="all">All three</option></select></label>
-        <label data-s="tb rn">Signal candles<select id="tf"><option value="15">15 s (1m check)</option><option value="60">1 min (5m check)</option></select></label>
-        <label data-s="tb rn">Trade length<select id="ex"><option value="15">15 s</option><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option><option value="180">3 min</option><option value="300">5 min</option></select></label>
+        <label style="grid-column:1/-1">Strategy<select id="sg"><option value="tb">Trend bounce (5 checks)</option><option value="rn">Round-number rejection</option><option value="pw">Pin bar across two round lines</option><option value="both">Trend bounce + round number</option><option value="bs">Band + Stochastic reversal (5s)</option><option value="all">All three</option></select></label>
+        <label data-s="tb rn pw">Signal candles<select id="tf"><option value="15">15 s (1m check)</option><option value="60">1 min (5m check)</option></select></label>
+        <label data-s="tb rn pw">Trade length<select id="ex"><option value="15">15 s</option><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option><option value="180">3 min</option><option value="300">5 min</option></select></label>
         <label>Your delay<select id="dl"><option value="0">0 s</option><option value="1">1 s</option><option value="2">2 s</option><option value="3">3 s</option><option value="5">5 s</option></select></label>
         <label>Minimum strength<select id="ms"><option value="5">5/5 only</option><option value="4">4/5 and up</option></select></label>
         <label>Payout % (if not read)<input id="pa" type="number" min="1" max="100"></label>
@@ -796,6 +828,7 @@
         <label data-s="bs" style="margin-top:6px">Band reversal trade length<select id="bx"><option value="5">5 s</option><option value="10">10 s</option><option value="15">15 s</option><option value="30">30 s</option></select></label>
         <label data-s="bs" style="margin-top:6px">Band reversal direction<select id="bv"><option value="0">Normal (trade the setup)</option><option value="1">Reverse (trade the opposite way)</option></select></label>
         <label data-s="rn bs">Round lines every<select id="rs"><option value="0">Auto (≈ Quotex grid)</option><option value="10">10 points</option><option value="20">20 points</option><option value="50">50 points</option><option value="100">100 points</option><option value="500">500 points</option><option value="1000">1000 points</option></select></label>
+        <label data-s="pw">Pin bar lines every<select id="pst"><option value="5">5 points</option><option value="10">10 points (0.00010)</option><option value="20">20 points</option><option value="50">50 points</option><option value="100">100 points</option></select></label>
         <label data-s="rn">Wick tip must be within<select id="rtl"><option value="1">1 point of the line</option><option value="2">2 points of the line</option><option value="3">3 points of the line</option><option value="5">5 points of the line</option></select></label>
       </div>
       <label class="chk" data-s="rn"><input id="rt" type="checkbox">Only with the trend (EMA 20/50)</label>
@@ -806,7 +839,7 @@
       <label style="margin-top:6px">Signal alert<select id="bg"><option value="window">Whole window</option><option value="panel">In the panel</option><option value="off">Off</option></select></label>
       <label class="chk"><input id="dn" type="checkbox">Desktop notification (shows over other windows)</label>
       <label style="margin-top:6px">Get-ready alert (before the candle closes)<select id="pr"><option value="desk">Panel + desktop notification</option><option value="panel">Panel only</option><option value="off">Off</option></select></label>
-      <div class="m" style="margin-top:6px" data-s="tb">Trend and Bounce are always required. Results count from the price after your delay.</div><div class="m" style="margin-top:6px" data-s="rn">Wick shape, wick on a round line and the push into it are always required. A point is the last decimal of the price (0.00001 on most pairs). Results count from the price after your delay.</div>
+      <div class="m" style="margin-top:6px" data-s="tb">Trend and Bounce are always required. Results count from the price after your delay.</div><div class="m" style="margin-top:6px" data-s="pw">Pin bar: red with a long upper wick = SELL, green with a long lower wick = BUY. The wick (from the body to its tip) must cross at least 2 round lines, and the candle must close below (SELL) or above (BUY) both of them. The signal comes only when the candle has closed. Minimum strength does not apply. Results count from the price after your delay.</div><div class="m" style="margin-top:6px" data-s="rn">Wick shape, wick on a round line and the push into it are always required. A point is the last decimal of the price (0.00001 on most pairs). Results count from the price after your delay.</div>
     </details>
     <details id="tgd"><summary>Telegram</summary>
       <div class="m" style="margin:6px 0">Your own bot: in Telegram, message @BotFather, send /newbot and copy the token here. Keep the token private.</div>
@@ -825,7 +858,7 @@
   let root, $, host, timer;
   function syncControls() {
     if (!root) return;
-    $('sg').value = cfg.strat; $('rs').value = cfg.rStep; $('rtl').value = cfg.rTol; $('rt').checked = cfg.rTrend; $('rr').value = cfg.rRsi; for (const el of root.querySelectorAll('[data-s]')) el.style.display = el.dataset.s.split(' ').some(x => ACT().includes(x)) ? '' : 'none';
+    $('sg').value = cfg.strat; $('pst').value = cfg.pStep; $('rs').value = cfg.rStep; $('rtl').value = cfg.rTol; $('rt').checked = cfg.rTrend; $('rr').value = cfg.rRsi; for (const el of root.querySelectorAll('[data-s]')) el.style.display = el.dataset.s.split(' ').some(x => ACT().includes(x)) ? '' : 'none';
     $('bx').value = cfg.bExp; $('bv').value = cfg.bRev ? '1' : '0';
     const ms = $('ms').options; ms[0].text = { tb: '5/5 only', rn: 'Strong only', bs: '5/5 only', both: '5/5 or Strong only', all: '5/5 or Strong only' }[cfg.strat]; ms[1].text = { tb: '4/5 and up', rn: 'Strong and normal', bs: '4/5 and up', both: 'Also 4/5 and Normal', all: 'Also 4/5 and Normal' }[cfg.strat];
     $('tf').value = SP(); $('ex').value = cfg.exp; $('mtl').textContent = tfn(CP()) + ' trend must agree'; $('dl').value = cfg.del; $('ms').value = cfg.minS; $('pa').value = cfg.pay; $('mp').value = cfg.minPay;
@@ -855,7 +888,7 @@
 
     const save = () => {
       const tf = +$('tf').value; if (tf !== SP()) { cfg.tf = tf; $('ex').value = tf; }   // new timeframe: trade length = one candle
-      cfg.strat = $('sg').value; cfg.rStep = +$('rs').value; cfg.rTol = +$('rtl').value; cfg.rTrend = $('rt').checked; cfg.rRsi = $('rr').value; cfg.bExp = +$('bx').value; cfg.bRev = $('bv').value === '1';
+      cfg.strat = $('sg').value; cfg.pStep = +$('pst').value; cfg.rStep = +$('rs').value; cfg.rTol = +$('rtl').value; cfg.rTrend = $('rt').checked; cfg.rRsi = $('rr').value; cfg.bExp = +$('bx').value; cfg.bRev = $('bv').value === '1';
       cfg.exp = +$('ex').value; cfg.del = +$('dl').value; cfg.minS = +$('ms').value; cfg.minPay = +$('mp').value; cfg.pay = Math.min(100, Math.max(1, +$('pa').value || 85));
       cfg.mtf = $('mt').checked; cfg.edge = $('ed').checked; cfg.snd = $('sn').checked; cfg.big = $('bg').value !== 'off'; if (cfg.big) cfg.alw = $('bg').value; cfg.dn = $('dn').checked; cfg.pre = $('pr').value;
       put('cfg2', cfg);
@@ -942,7 +975,7 @@
     $('scan').innerHTML = names.map(n => {
       const s = P[n], open = log.find(x => !x.hid && x.a === n && !x.res && now < (x.lt || 0) + x.d + x.p + 1);
       const gs = Object.keys(s.G || {}), two = gs.length > 1, pre = g => two ? `<span class="m">${LET[g]} </span>` : '';
-      const sc = s.n < 56 ? `<span class="m">${s.n}/56</span>` : gs.map(g => { const x = s.G[g]; return x.sc == null ? '' : pre(g) + (g === 'rn' ? `<span class="${x.sig ? (x.d > 0 ? 'up' : 'dn') : 'm'}">${x.sig ? lab('rn', x.sc) : x.nok + '/4'}${x.d > 0 ? '▲' : '▼'}</span>` : `<span class="${x.sc >= cfg.minS ? (x.d > 0 ? 'up' : 'dn') : 'm'}">${x.sc}/5${x.d > 0 ? '▲' : '▼'}</span>`); }).join('<br>');
+      const sc = s.n < 56 ? `<span class="m">${s.n}/56</span>` : gs.map(g => { const x = s.G[g]; return x.sc == null ? '' : pre(g) + (g === 'rn' || g === 'pw' ? `<span class="${x.sig ? (x.d > 0 ? 'up' : 'dn') : 'm'}">${x.sig ? lab(g, x.sc) : x.nok + '/' + (x.tot || 4)}${x.d > 0 ? '▲' : '▼'}</span>` : `<span class="${x.sc >= cfg.minS ? (x.d > 0 ? 'up' : 'dn') : 'm'}">${x.sc}/5${x.d > 0 ? '▲' : '▼'}</span>`); }).join('<br>');
       const rt = gs.map(g => { const x = s.G[g]; return pre(g) + `<span class="${x.rate != null && x.rate > be(s.pay) && x.rn >= 30 ? 'up' : 'm'}">${pct(x.rate)}<span class="m"> /${x.rn}</span></span>`; }).join('<br>');
       return `<tr data-a="${n}" class="${n === sel ? 'on' : ''}"><td>${nice(n)}${s.pay ? `<span class="m"> ${s.pay}%</span>` : ''}</td><td>${s.px}</td><td>${sc}</td><td>${rt}</td><td>${open ? `<span class="tag hot">${open.dir > 0 ? 'BUY' : 'SELL'}</span>` : ''}</td></tr>`;
     }).join('');
@@ -953,7 +986,7 @@
         Object.keys(s.G || {}).map(g => `<div class="m"><b style="color:#e6f4f8">${SN[g]}</b> · last ${tfn(SPg(g))} candle · tested from ${s.G[g].src}<br>${s.G[g].chk}</div>`).join(''));
 
     const shownLog = log.filter(x => !x.hid), done = shownLog.filter(x => x.res === 'win' || x.res === 'loss'), w = done.filter(x => x.res === 'win').length, pl = (w * cfg.pay / 100 - (done.length - w)) * 10;
-    const by = ['tb', 'rn', 'bs', 'bsr'].flatMap(g => [5, 15, 60].flatMap(f => [5, 4].map(k => { const d = done.filter(x => (x.st || 'tb') + (x.rev ? 'r' : '') === g && x.sc === k && (x.tf || 15) === f), ww = d.filter(x => x.res === 'win').length; return d.length ? `${g === 'bsr' ? 'Band reverse' : GRP[g]} ${tfn(f)} ${lab(g === 'bsr' ? 'bs' : g, k)}: ${ww}/${d.length} (${pct(ww / d.length)})` : ''; }))).filter(Boolean).join('<br>');
+    const by = ['tb', 'rn', 'pw', 'bs', 'bsr'].flatMap(g => [5, 15, 60].flatMap(f => [5, 4].map(k => { const d = done.filter(x => (x.st || 'tb') + (x.rev ? 'r' : '') === g && x.sc === k && (x.tf || 15) === f), ww = d.filter(x => x.res === 'win').length; return d.length ? `${g === 'bsr' ? 'Band reverse' : GRP[g]} ${tfn(f)} ${lab(g === 'bsr' ? 'bs' : g, k)}: ${ww}/${d.length} (${pct(ww / d.length)})` : ''; }))).filter(Boolean).join('<br>');
     const pd = pres.filter(x => now > x.end + 3), ph = pd.filter(x => x.hit || log.some(y => !y.hid && y.a === x.a && y.st === x.st && y.t === x.end)).length;
     $('res').innerHTML = `<div class="m">Log: ${log.length} setups (${shownLog.length} shown) · Export CSV is under Connection details</div>` + (pd.length ? `<div class="m">Get-ready alerts this session: ${pd.length} · became signals: ${ph} (${pct(ph / pd.length)})</div>` : '') + `<div class="row"><span>Live: <b>${w}</b> won / <b>${done.length - w}</b> lost${done.length ? ' · ' + pct(w / done.length) : ''}</span><span class="m">${done.length ? (pl >= 0 ? '+$' : '−$') + Math.abs(pl).toFixed(2) + ' at $10/trade' : ''}</span></div>${by ? `<div class="m">${by}</div>` : ''}` +
       (shownLog.length ? `<table>${shownLog.slice(0, 8).map(x => `<tr><td>${hm(x.t)}</td><td>${nice(x.a)}</td><td>${LET[x.st || 'tb']}${x.rev ? 'r' : ''} ${tfn(x.tf || 15)}</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? 'BUY' : 'SELL'}</td><td>${lab(x.st, x.sc)}</td><td>${pct(x.rate)}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${x.res || 'open'}</td></tr>`).join('')}</table>` : '');
