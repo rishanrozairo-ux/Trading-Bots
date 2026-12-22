@@ -60,7 +60,7 @@ test('page reload mid-trade: the open trade is checked and the gale still goes i
 test('channel results are shown next to the signal; settings persist; own storage keys',async()=>{const b=boot();await ready(b);b.w.document.getElementById('auto').checked=false;
   await post(b,1,live('USD/CHF'));await post(b,2,'WIN WITH GALE ✅');assert.equal(S(b,1).chres,'WIN WITH GALE ✅');
   const d=b.w.document;d.getElementById('stake').value='2';d.getElementById('gales').value='1';d.getElementById('tz').value='8';['stake','gales','tz'].forEach(i=>d.getElementById(i).dispatchEvent(new b.w.Event('change')));b.close();
-  const b2=boot(b.LS),d2=b2.w.document;assert.equal(d2.getElementById('stake').value,'2');assert.equal(d2.getElementById('gales').value,'1');assert.equal(d2.getElementById('tz').value,'8');assert.equal(d2.getElementById('ch').value,'Magic Trader Signals');
+  const b2=boot(b.LS),d2=b2.w.document;assert.equal(d2.getElementById('stake').value,'2');assert.equal(d2.getElementById('gales').value,'1');assert.equal(d2.getElementById('tz').value,'8');assert.equal(d2.getElementById('ch').value,'Quotex AO Vivo, quotex signals bot 1m, @Secret_Quotex_Bot');
   assert.ok(Object.keys(b.LS).every(k=>k.startsWith('mt_')));b2.close()});
 test('defaults: demo account, $1 stake, 2 gales ×2, real-account box off, auto-trade off',async()=>{const b=boot(),d=b.w.document;await ready(b);
   assert.equal(d.getElementById('acc').value,'VRTC1');assert.equal(d.getElementById('stake').value,'1');assert.equal(d.getElementById('gales').value,'2');assert.equal(d.getElementById('gmult').value,'2');assert.equal(d.getElementById('realok').checked,false);assert.equal(boot().w.document.getElementById('auto').checked,false,'auto-trade off by default');
