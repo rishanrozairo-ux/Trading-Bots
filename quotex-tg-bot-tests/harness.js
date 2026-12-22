@@ -1,6 +1,6 @@
 // Loads the forex bot's app script into jsdom with Telegram, Deriv (REST + websocket) and localStorage mocked.
 const {JSDOM}=require('jsdom'),vm=require('vm'),fs=require('fs'),path=require('path');
-const FILE=process.env.BOT||path.join(__dirname,'..','quotex-magic-trader.html');
+const FILE=process.env.BOT||path.join(__dirname,'..','quotex-tg-bot.html');
 function boot(seed,opt){opt=opt||{};const html=fs.readFileSync(FILE,'utf8');const scripts=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
   const dom=new JSDOM(html.replace(/<script>[\s\S]*?<\/script>/g,''),{runScripts:'outside-only',url:'https://bot.local/'});const w=dom.window,store={};
   Object.entries(seed||{}).forEach(([k,v])=>store[k]=String(v));
