@@ -45,6 +45,11 @@ table.an{width:100%;border-collapse:collapse;margin:8px 0;font-size:12px}table.a
 <div class="card hide" id="nxt"><div class="lbl" id="nxl">NEXT TRADE</div><div id="nx1" class="big">—</div><div id="nx2" style="font-weight:700"></div><div id="nx3" class="m"></div></div>
 <div class="card hide" id="feedc"><b>Today's signals</b> <span class="m">(from your channel only · times shown in YOUR time)</span><div id="feed"><div class="m">No signals yet today.</div></div></div>
 
+<div class="card" id="fcc"><b>🔎 Find channels</b>
+<div class="m">Searches Telegram for public channels and bots. <b>Check</b> reads a channel's last 150 posts and tells you whether this bot can read its signals and WIN/LOSS posts. <b>Add</b> puts it in your channel list by @username (no need to join; join it in Telegram for instant alerts). Many signal channels are run for broker referral codes — judge them only by the edge test.</div>
+<div class="g2"><div><label>Search for</label><input id="fcq" value="quotex signals 5m"></div><div style="align-self:end"><button id="fcgo">Search</button></div></div>
+<div class="m">Try also: quotex otc signals · quotex bot · binary signals 5 min · pocket option signals</div>
+<div id="fcst" class="m"></div><div id="fcres"></div></div>
 <div class="card" id="edc"><b>📊 Edge test</b>
 <div class="m" style="margin:4px 0 8px">Reads this channel's past posts and pairs each signal with the WIN / LOSS post that followed it (within an hour). Shows how often 2 losses came in a row, and whether the signal after a loss really wins more often than average. These are the channel's own posts — signals it never posted a result for are counted separately.</div>
 <div class="g2"><div><label>Look back</label><select id="eddays"><option value="7">7 days</option><option value="14">14 days</option><option value="30" selected>30 days</option><option value="60">60 days</option><option value="90">90 days</option></select></div><div><label>New session after a gap of</label><select id="edgap"><option value="60">1 hour</option><option value="90" selected>1.5 hours</option><option value="120">2 hours</option><option value="180">3 hours</option></select></div></div>
@@ -2565,7 +2570,7 @@ $('tz').addEventListener('change',paintTz);['stake','gales','gmult','maxl','auto
 setInterval(paint,1000);setInterval(paintSB,3000);
 
 /* ---------- tabs ---------- */
-const MAP={sb:'trd',edc:'edg',armc:'sig',nxt:'sig',feedc:'sig',dv:'trd',login:'set',cfg:'set',logc:'set'};let cur='set';
+const MAP={sb:'trd',fcc:'edg',edc:'edg',armc:'sig',nxt:'sig',feedc:'sig',dv:'trd',login:'set',cfg:'set',logc:'set'};let cur='set';
 function tabs(){Object.keys(MAP).forEach(id=>$(id).classList.toggle('th',MAP[id]!==cur&&!(id=='sb'&&cur=='sig')));document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===cur))}
 document.querySelectorAll('#nav button').forEach(b=>b.onclick=()=>{cur=b.dataset.t;tabs();scrollTo(0,0)});tabs();
 
@@ -2576,9 +2581,13 @@ const lockOK=()=>{try{const l=JSON.parse(LS[K('lock')]||'null');return !l||l.id=
 const ask=k=>new Promise(r=>{$(k+'Box').classList.remove('hide');pending[k]=r});
 const bad=e=>{const m=String(e&&e.message||e);if(/AUTH_KEY_DUPLICATED|AUTH_KEY_UNREGISTERED|SESSION_REVOKED|SESSION_EXPIRED/.test(m)){delete LS[K('sess')];try{client.disconnect()}catch(x){}st('Saved login was reset. Close other tabs of this bot, then tap Log in for a new code.')}else st('Failed: '+m)};
 const floodSecs=e=>{const m=String((e&&(e.errorMessage||''))+' '+(e&&e.message||e)).match(/FLOOD_WAIT_(\d+)|wait of (\d+) seconds/i);return m?+(m[1]||m[2]):null};
+// "@name" or "t.me/name" → a public channel or bot, read without joining
+const uname=x=>{const m=String(x).trim().match(/^(?:https?:\/\/)?(?:t\.me\/|telegram\.me\/|@)([A-Za-z][\w]{3,31})\/?$/);return m?m[1]:null};
+const markId=ent=>ent.className=='Channel'?'-100'+String(ent.id):ent.className=='Chat'?'-'+String(ent.id):String(ent.id);
+const entCh=ent=>({id:markId(ent),title:ent.title||[ent.firstName,ent.lastName].filter(Boolean).join(' ')||ent.username||'?',entity:ent,username:ent.username||null});
 async function findChannel(){const names=$('ch').value.split(/[,;\n]+/).map(x=>x.trim()).filter(x=>nrm(x));if(!names.length){$('chst').textContent='Type the channel name first.';return null}if(!client){$('chst').textContent='Log in first.';return null}
  $('chst').textContent='Searching your chats…';let ds=[];try{ds=await client.getDialogs({limit:300});try{ds=ds.concat(await client.getDialogs({limit:150,folder:1}))}catch(e){}}catch(e){$('chst').textContent='Could not read your chats: '+e.message;return null}
- const found=[],miss=[];for(const nm of names){const want=nrm(nm);let L=ds.filter(d=>nrm(d.title).includes(want));const w2=nrm(nm.split(/[|.]/)[0]);if(!L.length&&w2.length>=4&&w2!=want)L=ds.filter(d=>nrm(d.title).includes(w2));
+ const found=[],miss=[];for(const nm of names){const un=uname(nm);if(un){try{const ent=await client.getEntity(un);const c=entCh(ent);if(!found.some(f=>f.id===c.id))found.push(c)}catch(e){miss.push(nm)}continue}const want=nrm(nm);let L=ds.filter(d=>nrm(d.title).includes(want));const w2=nrm(nm.split(/[|.]/)[0]);if(!L.length&&w2.length>=4&&w2!=want)L=ds.filter(d=>nrm(d.title).includes(w2));
   const d=L.find(x=>nrm(x.title)==want)||L.find(x=>x.isChannel)||L[0];if(!d){miss.push(nm);continue}if(!found.some(f=>f.id===String(d.id)))found.push({id:String(d.id),title:d.title,entity:d.entity})}
  if(!found.length){$('chst').textContent='❌ Not found in your chats — check the name'+(names.length>1?'s':'')+' (you must have joined the channel).';CHANS=[];chan=null;paintSB();return null}
  const old=new Set(CHANS.map(c=>c.id));CHANS=found;$('chst').textContent=found.map(c=>'✅ '+c.title).join('\n')+(miss.length?'\n❌ not found: '+miss.join(', '):'');LS[K('chid')]=found[0].id;
@@ -2605,6 +2614,25 @@ $('logout').onclick=async()=>{if(!confirm('Log out of Telegram on this bot?'))re
 $('chgo').onclick=()=>{saveCfg();findChannel()};$('ch').addEventListener('change',()=>{if(client)findChannel()});
 $('tbtn').onclick=()=>{const p=parseSig($('tmsg').value);if(p.type!='signal'){const r=resultPost($('tmsg').value);$('tres').textContent=r?'ℹ️ Result post ('+r.res+') — shown next to the signal, never traded':'❌ Ignored — '+p.why;return}
  const T=times(p,nowS());$('tres').textContent='✅ '+p.word+' '+p.pair+(p.otc?' OTC':'')+' · channel '+pad(p.hh)+':'+pad(p.mm)+' → your time '+hm(T.sigT)+' (channel clock '+offTxt(T.off)+')\nEnter '+hms(T.entry)+' · '+p.len+'-min trade · then up to '+$('gales').value+' gale(s)'+(p.otc&&!$('otc').checked?'\n⚠ OTC — would be skipped':'')};
+
+/* ---------- find channels on Telegram ---------- */
+let FC=[];
+async function fcSearch(){if(!client){$('fcst').textContent='Log in to Telegram first (Setup tab).';return}const q=$('fcq').value.trim();if(!q)return;$('fcst').textContent='Searching Telegram for “'+q+'”…';$('fcres').textContent='';
+ let r;try{r=await client.invoke(new Api.contacts.Search({q,limit:50}))}catch(e){const w=floodSecs(e);$('fcst').textContent=w!=null?'Telegram asked to wait '+w+' s before searching again.':'Search failed: '+String(e.message||e).slice(0,100);return}
+ const seen=new Set(FC.map(x=>x.id)),L=[];(r.chats||[]).forEach(ch=>{if(ch.className!='Channel'||!ch.username)return;L.push({kind:ch.megagroup?'group':'channel',ent:ch,id:markId(ch),title:ch.title,username:ch.username,members:ch.participantsCount||null})});
+ (r.users||[]).forEach(u=>{if(!u.bot||!u.username)return;L.push({kind:'bot',ent:u,id:markId(u),title:[u.firstName,u.lastName].filter(Boolean).join(' '),username:u.username,members:null})});
+ L.forEach(x=>{if(!seen.has(x.id)){FC.push(x);seen.add(x.id)}});$('fcst').textContent=L.length?'Found '+L.length+' for “'+q+'”'+(FC.length>L.length?' · '+FC.length+' in the list from all searches':'')+'. Tap Check on each.':'Nothing found for “'+q+'”. Try other words.';fcRender()}
+async function fcCheck(x){x.chk='checking…';fcRender();try{const ms=[...(await client.getMessages(x.ent,{limit:150}))].filter(Boolean);let sig=0,win=0,loss=0,last=0,first=nowS();
+  ms.forEach(m=>{const t=+m.date;if(t>last)last=t;if(t<first)first=t;const tx=m.message||'';if(parseSig(tx).type=='signal')sig++;else{const r=resultPost(tx);if(r)r.res=='win'?win++:loss++;else if(!tx.trim()&&m.photo)win+=0}});
+  const days=Math.max(1,(last-first)/86400),age=(nowS()-last)/3600;x.stats={n:ms.length,sig,win,loss,last,perDay:Math.round(sig/days*10)/10};
+  x.chk=!ms.length?'❌ no posts readable (bots: open it in Telegram and press Start first)':!sig?'❌ the bot can\'t read its signals (format not supported — send Claude a screenshot)':!(win+loss)?'⚠ '+sig+' signals but no WIN/LOSS posts the bot can read — no edge test possible':'✅ readable: '+sig+' signals, '+win+' wins, '+loss+' losses in its last '+ms.length+' posts (about '+x.stats.perDay+' signals a day)'+(age>48?' · ⚠ last post '+Math.round(age/24)+' days ago':'')}
+ catch(e){x.chk='❌ '+String(e.message||e).slice(0,80)}fcRender()}
+function fcAdd(x){const cur=$('ch').value.split(/[,;\n]+/).map(v=>v.trim()).filter(Boolean),tag='@'+x.username;if(!cur.some(v=>v.toLowerCase()==tag.toLowerCase()))cur.push(tag);$('ch').value=cur.join(', ');saveCfg();x.added=1;fcRender();findChannel().then(()=>{$('fcst').textContent='Added '+x.title+' ('+tag+'). Run the edge test below to compare.'})}
+function fcRender(){const box=$('fcres');box.textContent='';const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+ const inList=new Set(CHANS.map(c=>c.id));FC.forEach(x=>{const d=el('div','ev');d.style.marginTop='6px';const h=el('div');h.append(el('b',null,(x.kind=='bot'?'🤖 ':x.kind=='group'?'👥 ':'📣 ')+x.title),el('span','m','  @'+x.username+(x.members?' · '+x.members.toLocaleString()+' members':'')+' · '+x.kind));d.appendChild(h);
+  if(x.chk)d.appendChild(el('div','st '+(/^✅/.test(x.chk)?'good':/^⚠/.test(x.chk)?'wait':/^❌/.test(x.chk)?'bad':'m'),x.chk));
+  const bt=el('div');const b1=el('button','s','Check');b1.onclick=()=>fcCheck(x);const b2=el('button','s',inList.has(x.id)||x.added?'✓ In your list':'Add');b2.disabled=inList.has(x.id)||!!x.added;b2.onclick=()=>fcAdd(x);bt.append(b1,b2);d.appendChild(bt);box.appendChild(d)})}
+$('fcgo').onclick=fcSearch;$('fcq').addEventListener('keydown',e=>{if(e.key=='Enter')fcSearch()});
 
 /* ---------- start-up ---------- */
 (()=>{const open=getOpen();SIGS.forEach(s=>{if(s.status=='running'&&!open.some(o=>o.sid===s.id)){s.status='failed';(s.lines=s.lines||[]).push({t:nowS(),txt:'❌ Page was closed while this trade was being placed',cls:'bad'})}
@@ -2751,6 +2779,6 @@ edRender();
 
 render();paintSB();paintTz();paintArm();
 if(LS[K('sess')]&&$('aid').value&&$('ahash').value){st('Resuming session…');start().catch(bad)}
-window.MT={get lstreak(){return lstreak},get lvl(){return lvl},get money(){return money},parseSession,get SESS(){return SESS},edge,edRender,get EDGE(){return EDGE},get armed(){return armed},arm,disarm,AL,bigAlert,parseSig,resultPost,times,offMin,onPost,settle,place,monitor,probe,startChain,blockMsg,render,paint,paintSB,get SIGS(){return SIGS},setChan(c){CHANS=[c];useCh(c)},get CHANS(){return CHANS},useCh,onLive,poll,findChannel,timers,getOpen,dday};
+window.MT={fcSearch,fcCheck,fcAdd,get FC(){return FC},uname,get lstreak(){return lstreak},get lvl(){return lvl},get money(){return money},parseSession,get SESS(){return SESS},edge,edRender,get EDGE(){return EDGE},get armed(){return armed},arm,disarm,AL,bigAlert,parseSig,resultPost,times,offMin,onPost,settle,place,monitor,probe,startChain,blockMsg,render,paint,paintSB,get SIGS(){return SIGS},setChan(c){CHANS=[c];useCh(c)},get CHANS(){return CHANS},useCh,onLive,poll,findChannel,timers,getOpen,dday};
 </script>
 </body></html>

@@ -6,7 +6,7 @@ function boot(seed,opt){opt=opt||{};const html=fs.readFileSync(FILE,'utf8');cons
   Object.entries(seed||{}).forEach(([k,v])=>store[k]=String(v));
   Object.defineProperty(w,'localStorage',{value:new Proxy(store,{set(t,k,v){t[k]=String(v);return true},deleteProperty(t,k){delete t[k];return true}}),configurable:true});
   const notes=[];w.Notification=function(t,o){notes.push([t,o&&o.body])};w.Notification.permission='granted';w.confirm=()=>true;
-  w.GramJS={TelegramClient:function(){},Api:{},StringSession:function(){},NewMessage:function(){}};w.scrollTo=()=>{};
+  w.GramJS={TelegramClient:function(){},Api:{contacts:{Search:function(o){Object.assign(this,o)}},auth:{LogOut:function(){}}},StringSession:function(){},NewMessage:function(){}};w.scrollTo=()=>{};
   // ---- fake Deriv ----
   const D={sent:[],contracts:{},cid:5000,subs:{},minDur:Object.assign({frxUSDCHF:15,frxEURUSD:15},opt.minDur||{}),offered:opt.offered||['frxUSDCHF','frxEURUSD','frxGBPUSD'],accounts:opt.accounts||[{account_id:'VRTC1',account_type:'demo',balance:10000,currency:'USD'},{account_id:'CR9',account_type:'real',balance:50,currency:'USD'}]};
   w.fetch=async(url,o)=>{const ok=(data)=>({ok:true,json:async()=>({data})});if(/\/otp$/.test(url))return ok({url:'wss://fake/'+url.split('/').slice(-2)[0]});return ok(D.accounts)};
