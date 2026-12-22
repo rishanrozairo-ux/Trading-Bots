@@ -256,4 +256,15 @@ test('QUOTEX AO VIVO and @Secret_Quotex_Bot formats: OTCq pairs, RESULT boxes wi
   await ready(b,{auto:false});d.getElementById('lossn').value='2';const sig=async(i,w)=>{const x=new Date(Date.now());await post(b,id++,live('GBP/USD','CALL'),now()-200+i);await b.MT.onLive({chatId:'-1001',message:{id:id++,date:now(),message:'',photo:{}}})};
   await sig(0);await post(b,id++,RES('GBPUSD-OTCq','22:33','LOSS'));assert.equal(MT.lstreak,1);await post(b,id++,live('EUR/USD','PUT'),now()-30);await b.MT.onLive({chatId:'-1001',message:{id:id++,date:now(),message:'',photo:{}}});
   assert.equal(MT.lstreak,1,'chart right after the signal did not reset the count');await post(b,id++,RES('EURUSD-OTCq','22:40','LOSS'));assert.equal(MT.lstreak,2);assert.equal(d.getElementById('ov').className,'loss');b.close()});
+test('edge test: each hour (your time) — no-gale results by the hour the signal was posted, all channels or one',async()=>{const b=boot();const MT=b.MT;
+  const Q=(i)=>`💳 NZDCHF-OTC\n🔥 M1\n⌛ ${vt(i)}:00\n🔽 put`,base=Math.floor(1.8e9/3600)*3600;
+  const mk=R=>{let id=1;const H=[];R.forEach(([hOff,r],i)=>{const t=base+hOff*3600+i*120;H.push({id:id++,t,text:Q(i)},{id:id++,t:t+60,text:r})});return H};
+  const A=MT.edge(mk([[0,'WIN ✅'],[0,'WIN ✅'],[0,'WIN ✅¹'],[1,'💔 Loss'],[1,'WIN ✅']])),B=MT.edge(mk([[0,'💔 Loss'],[1,'WIN ✅']]));
+  const h0=new Date(base*1000).getHours(),h1=(h0+1)%24;assert.equal(A.ngh[h0],'WWG');assert.equal(A.ngh[h1],'LW');
+  A.title='Chan A';A.chId='-1';B.title='Chan B';B.chId='-2';b.LS.mt_edges=JSON.stringify([A,B]);b.LS.mt_edge=JSON.stringify(A);const b2=boot(b.LS),d=b2.w.document;b.close();await ready(b2,{auto:false});
+  const p=n=>String(n).padStart(2,'0'),tx=()=>d.getElementById('edres').textContent;assert.match(tx(),/Each hour \(your time\)/);
+  // all channels: hour 0 → W W G L = 2 won 2 lost 50% → +1.70−2 = −0.30 · hour 1 → L W W = 2 won 1 lost
+  assert.ok(tx().includes(p(h0)+':00–'+p(h1)+':00'+'42250% (few)−$0.30'),tx());assert.ok(tx().includes(p(h1)+':00–'+p((h1+1)%24)+':00'+'32166.7% (few)+$0.70'));
+  const sel=[...d.querySelectorAll('#edres select')][0];sel.value='-2';sel.dispatchEvent(new b2.w.Event('change'));assert.ok(tx().includes(p(h0)+':00–'+p(h1)+':00'+'1010% (few)−$1.00'),'only Chan B');
+  assert.match(b2.run('ngText()'),/BY HOUR \(your time, all channels, no gale\):/);b2.close()});
 (async()=>{for(const [n,f] of T){try{await f();pass++;console.log('✔',n)}catch(e){fail++;console.log('✘',n,'\n   ',e&&e.stack||e)}}console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0)})();

@@ -2661,7 +2661,8 @@ function edge(msgs,opt){opt=opt||{};const E=[],RR=[];let ns=0,dupS=0,dupR=0;[...
  const Z0=()=>({d:0,g1:0,g2:0,g:0,u:0,L:0,q:0}),lvS=[0,1,2,3,4,5].map(Z0);let stk=0;E.forEach(x=>{lvS[Math.min(stk,5)][lvl(x)]++;if(x.res=='loss')stk++;else if(x.res=='win')stk=0});
  const sess=sessions(E,(+opt.gapMin||90)*60);
  const ng=E.map(x=>({d:'W',g1:'G',g2:'G',g:'G',u:'U',L:'L',q:'?'})[lvl(x)]).join('');
- return{ng,lvS,dupS,dupR,sess,n:E.length,direct,gale:E.filter(e=>e.res=='win'&&/^g/.test(lvl(e))).length,posted:one(false),strict:one(true),E:E.slice(-400),from:msgs.length?Math.min(...msgs.map(m=>m.t)):null,to:msgs.length?Math.max(...msgs.map(m=>m.t)):null,nMsgs:msgs.length,at:nowS()}}
+ const ngh=Array(24).fill('');E.forEach((x,i)=>{ngh[new Date(x.t*1000).getHours()]+=ng[i]});   // no-gale outcomes by the hour the signal was posted (this device's time)
+ return{ng,ngh,lvS,dupS,dupR,sess,n:E.length,direct,gale:E.filter(e=>e.res=='win'&&/^g/.test(lvl(e))).length,posted:one(false),strict:one(true),E:E.slice(-400),from:msgs.length?Math.min(...msgs.map(m=>m.t)):null,to:msgs.length?Math.max(...msgs.map(m=>m.t)):null,nMsgs:msgs.length,at:nowS()}}
 // how a signal ended: d direct win · g1/g2 win on gale 1/2 · g gale win, level not said · u win shown only by the banner · L loss · q no result
 function lvl(x){if(x.res=='loss')return'L';if(x.res!='win')return'q';const h=x.how||'';if(x.pic&&!h.replace(/GAIN banner \(picture\)/,'').trim())return'u';
  {const sup=h.match(/✅\s*([1-3])\s*$/);if(sup)return+sup[1]==1?'g1':+sup[1]==2?'g2':'g'}
@@ -2746,7 +2747,22 @@ const ngSum=L=>{const o={n:0,W:0,G:0,U:0,L:0,q:0,run:0,runQ:0,lost:0,dec:0,pf:0,
 const beWr=()=>{const{P}=mcfg();return Math.round(1000/(1+P))/10};
 function ngText(){const L=EDGES.length?EDGES:EDGE?[EDGE]:[];if(!L.length)return'';const{s,P}=mcfg(),be=beWr(),S=L.map(A=>[A,ngStats(A)]),T=ngSum(S.map(x=>x[1]));
  const line=(k,o)=>k+': '+o.n+' signals · direct wins '+o.W+' · lost '+o.lost+(o.G?' (incl. '+o.G+' gale wins)':'')+(o.q?' · no result '+o.q:'')+' · win rate '+(o.wr??'—')+'% · profit '+f$(o.pf)+(o.q?' ('+f$(o.pfQ)+' if no result = loss)':'')+' · longest losing run '+o.run;
- return['EDGE — every signal, no gale ($'+s+' a trade, '+Math.round(P*100)+'% payout; break-even win rate '+be+'%)',...S.map(([A,o])=>line(A.title+(A.from?' ('+new Date(A.from*1000).toLocaleDateString()+' – '+new Date(A.to*1000).toLocaleDateString()+')':''),o)),...(S.length>1?[line('ALL CHANNELS',T)]:[])].join('\n')}
+ return['EDGE — every signal, no gale ($'+s+' a trade, '+Math.round(P*100)+'% payout; break-even win rate '+be+'%)',...S.map(([A,o])=>line(A.title+(A.from?' ('+new Date(A.from*1000).toLocaleDateString()+' – '+new Date(A.to*1000).toLocaleDateString()+')':''),o)),...(S.length>1?[line('ALL CHANNELS',T)]:[]),...hrText()].join('\n')}
+let edHr='all';
+function hrStats(L){const{s,P}=mcfg(),H=[...Array(24)].map((_,h)=>({h,n:0,W:0,lost:0,q:0}));L.forEach(A=>(A.ngh||[]).forEach((str,h)=>{for(const x of str){const o=H[h];o.n++;if(x=='W')o.W++;else if(x=='?')o.q++;else o.lost++}}));
+ H.forEach(o=>{o.dec=o.W+o.lost;o.wr=o.dec?Math.round(1000*o.W/o.dec)/10:null;o.pf=o.W*s*P-o.lost*s});return H}
+const hh=h=>String(h).padStart(2,'0')+':00–'+String((h+1)%24).padStart(2,'0')+':00';
+function hrText(){const L=EDGES.length?EDGES:EDGE?[EDGE]:[];if(!L.some(A=>A.ngh))return[];const H=hrStats(L);return['','BY HOUR (your time, all channels, no gale):',...H.filter(o=>o.n).map(o=>'  '+hh(o.h)+': '+o.n+' signals · won '+o.W+' · lost '+o.lost+' · win rate '+(o.wr??'—')+'% · '+f$(o.pf))]}
+function hrBlock(el){const box=el('div'),L0=EDGES.length?EDGES:[EDGE];box.appendChild(el('div',null,null)).appendChild(el('b',null,'Each hour (your time)'));
+ if(!L0.some(A=>A.ngh)){box.appendChild(el('div','m','Run the edge test again to see the results by hour.'));return box}
+ const sel=el('select');sel.style.margin='4px 0';[['all','All channels'],...L0.map(A=>[A.chId,short(A.title)||'?'])].forEach(([v,t])=>{const o=el('option',null,t);o.value=v;sel.appendChild(o)});
+ if(edHr!='all'&&!L0.some(A=>A.chId===edHr))edHr='all';sel.value=edHr;sel.onchange=()=>{edHr=sel.value;edRender()};box.appendChild(sel);
+ const L=edHr=='all'?L0:L0.filter(A=>A.chId===edHr),H=hrStats(L),be=beWr();
+ box.appendChild(el('div','m','The hour each signal was posted, on this phone\'s clock. No gale: a gale win is a loss. Green = above '+be+'% with 20+ results.'));
+ const t=el('table','an'),h=el('tr');['Hour','Signals','Won','Lost','Win rate','Profit'].forEach(x=>h.appendChild(el('th',null,x)));t.appendChild(h);
+ H.filter(o=>o.n).forEach(o=>{const r=el('tr'),few=o.dec<20;[hh(o.h),o.n,o.W,o.lost].forEach(x=>r.appendChild(el('td',null,String(x))));
+  r.appendChild(el('td',o.wr==null||few?'':o.wr>=be?'good':'bad',o.wr==null?'—':o.wr+'%'+(few?' (few)':'')));const td=el('td',few?'':o.pf>0?'good':o.pf<0?'bad':'',f$(o.pf));td.style.whiteSpace='nowrap';r.appendChild(td);t.appendChild(r)});box.appendChild(t);
+ const ok=H.filter(o=>o.dec>=20&&o.wr>=be);box.appendChild(el('div','m',ok.length?'Above break-even with 20+ results: '+ok.map(o=>hh(o.h)+' ('+o.wr+'%)').join(', ')+'. Picking the best hours after the fact always looks good — check that they stay good on the next weeks before trusting them.':'No hour is above break-even with 20+ results.'));return box}
 function edRender(){const box=$('edres');box.textContent='';$('edcp').classList.toggle('hide',!EDGE);if(!EDGE)return;const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
  const L=EDGES.length?EDGES:[EDGE],{s,P}=mcfg(),be=beWr(),S=L.map(A=>({A,o:ngStats(A)})).sort((a,b)=>b.o.pf-a.o.pf),T=ngSum(S.map(x=>x.o));
  box.appendChild(el('div',null,null)).appendChild(el('b',null,'Every signal, no gale'));
@@ -2762,6 +2778,7 @@ function edRender(){const box=$('edres');box.textContent='';$('edcp').classList.
  S.forEach(({A,o})=>row(short(A.title)||'?',o,A));if(S.length>1)row('All channels',T,null);box.appendChild(t);
  if(S.some(x=>x.o.hidG&&x.o.wr>70))box.appendChild(el('div','m','⚠ This channel never marks a win as a gale win, yet wins over 70%. If it really uses gales and posts those as plain WINs, its no-gale win rate is lower than shown — check it on demo.'));
  if(T.U)box.appendChild(el('div','m',T.U+' wins were shown only by a picture, so it isn\'t known whether they were direct — counted as losses.'));
+ box.appendChild(hrBlock(el));
  const A=EDGE;box.appendChild(el('div','m brk',(A.title||'')+' · '+new Date(A.from*1000).toLocaleDateString()+' – '+new Date(A.to*1000).toLocaleDateString()+' · '+A.nMsgs+' posts read'+(A.dupS||A.dupR?' · repeated posts ignored: '+(A.dupS||0)+' signals, '+(A.dupR||0)+' results':'')+(A.ng?' · last 60 (W won · L lost · G won only on gale · ? no result): '+A.ng.slice(-60):'')));
  const ss=el('details');ss.appendChild(el('summary',null,'Signal by signal — '+(A.title||'')));const ok=x=>x.res=='win'&&lvl(x)=='d';[...A.E].reverse().slice(0,150).forEach(x=>ss.appendChild(el('div',ok(x)?'good':x.res?'bad':'m',new Date(x.t*1000).toLocaleString([],{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})+' · '+x.word+' '+x.pair+' → '+(x.res?x.how+(x.res=='win'&&!ok(x)?' (lost without gale)':''):'no result posted'))));box.appendChild(ss)}
 $('edgo').onclick=async()=>{if(edBusy)return;if(!client){$('edst').textContent='Log in to Telegram first (Setup tab).';return}if(!CHANS.length&&!(await findChannel())){$('edst').textContent='Channel not found — check the name on the Setup tab.';return}
