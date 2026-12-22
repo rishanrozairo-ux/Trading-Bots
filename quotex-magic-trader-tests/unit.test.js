@@ -40,7 +40,7 @@ test('full chain: PUT at entry → lost → gale 1 ($2) → lost → gale 2 ($4)
 test('all gales lost: stops after gale 2; first trade won: no gale',async()=>{const b=boot(null,{minDur:{frxGBPUSD:1}});await ready(b);
   await post(b,1,live('GBP/USD','CALL'));await until(()=>opened(b).length==1,8000);assert.equal(opened(b)[0].dur,5,'Deriv allows 5 min here');
   for(let i=0;i<3;i++){await until(()=>opened(b).length==i+1);b.D.settle(opened(b)[i].cid,false)}await until(()=>S(b,1).status=='lost');await tick(200);assert.equal(opened(b).length,3);assert.equal(b.MT.dday().pnl,-7);
-  await post(b,2,live('GBP/USD','CALL'));await until(()=>opened(b).length==4,8000);b.D.settle(opened(b)[3].cid,true);await until(()=>S(b,2).status=='won');await tick(200);assert.equal(opened(b).length,4);b.close()});
+  await post(b,2,live('GBP/USD','PUT'));await until(()=>opened(b).length==4,8000);b.D.settle(opened(b)[3].cid,true);await until(()=>S(b,2).status=='won');await tick(200);assert.equal(opened(b).length,4);b.close()});
 test('pairs Deriv does not offer (USD/INR) and OTC signals are skipped, not traded',async()=>{const b=boot();await ready(b);
   await post(b,1,live('USD/INR'));await until(()=>S(b,1).status=='skipped');has(S(b,1),/Trading is not offered for this asset/);
   await post(b,2,live('EUR/USD OTC'));assert.equal(S(b,2).status,'skipped');has(S(b,2),/OTC pair/);await tick(300);assert.equal(opened(b).length,0);b.close()});
@@ -81,7 +81,7 @@ test('loss watch: the armed state survives a reload; "no WIN posted" counts as a
   b.w.document.getElementById('infer').checked=true;await post(b,3,live('GBP/USD'));assert.ok(S(b,3).afterLoss,'EUR/USD had no WIN post → counts as a loss');assert.match(S(b,3).lossText,/no WIN was posted for the EUR\/USD signal/);b.close()});
 test('edge test: 2 losses in a row, longest losing run, win rate after a loss',()=>{const b=boot();let id=1;const M=[],t0=1.8e9;
   // W W L W L L W ? L W W L L L W  (? = no result posted)
-  'WWLWLLW?LWWLLLW'.split('').forEach((r,i)=>{const t=t0+i*1800;M.push({id:id++,t,text:SIGTXT('EUR/USD','10:00','CALL','10:05','10:10','10:15')});if(r!='?')M.push({id:id++,t:t+900,text:r=='W'?(i%2?'WIN WITH GALE ✅':'DIRECT WIN ✅'):'LOSS ❌'});
+  'WWLWLLW?LWWLLLW'.split('').forEach((r,i)=>{const t=t0+i*1800;M.push({id:id++,t,text:SIGTXT('EUR/USD',vt(i),'CALL','10:05','10:10','10:15')});if(r!='?')M.push({id:id++,t:t+900,text:r=='W'?(i%2?'WIN WITH GALE ✅':'DIRECT WIN ✅'):'LOSS ❌'});
    M.push({id:id++,t:t+1000,text:'HOW TO MAKE MONEY? - START HERE!!'})});
   const A=b.MT.edge(M),R=A.posted;assert.equal(A.n,15);assert.deepEqual(R.C,{W:7,L:7,'?':1});assert.equal(R.seq,'WWLWLLW?LWWLLLW');
   assert.equal(R.pairs,3,'L→L happened 3 times');assert.equal(R.runs2,2);assert.equal(R.maxRun,3);assert.equal(R.pWin,50);
@@ -102,18 +102,19 @@ test('the channel\'s real win/loss posts: ❌ sentence = loss, GAIN banner pictu
   await post(b,3,'WIN WITH GALE ✅');assert.equal(S(b,1).chres,'WIN WITH GALE ✅','text after the banner adds direct/gale');assert.equal(b.MT.armed,null);
   await post(b,4,live('EUR/USD'));await post(b,5,LOSS);assert.ok(b.MT.armed);assert.equal(d.getElementById('ov').className,'loss');
   // edge test with banners
-  const M=[],t0=1.8e9;let id=1;'WWLW'.split('').forEach((r,i)=>{const tt=t0+i*1800;M.push({id:id++,t:tt,text:SIG2});if(r=='W'){M.push({id:id++,t:tt+900,text:'',pic:true});if(i==1)M.push({id:id++,t:tt+901,text:'DIRECT WIN ✅'})}else M.push({id:id++,t:tt+1500,text:LOSS})});
+  const M=[],t0=1.8e9;let id=1;'WWLW'.split('').forEach((r,i)=>{const tt=t0+i*1800;M.push({id:id++,t:tt,text:SIG2.replace('01:10',vt(i))});if(r=='W'){M.push({id:id++,t:tt+900,text:'',pic:true});if(i==1)M.push({id:id++,t:tt+901,text:'DIRECT WIN ✅'})}else M.push({id:id++,t:tt+1500,text:LOSS})});
   const A=b.MT.edge(M);assert.equal(A.posted.seq,'WWLW');assert.equal(A.direct,3,'banner-only wins count as direct unless the text says gale');assert.equal(A.E[1].how,'DIRECT WIN ✅');assert.equal(A.posted.afterLoss.W,1);b.close()});
 test('edge test by session: win rate of signal #1/#2/#3, losses in a row inside a session',()=>{const b=boot();let id=1;const M=[],day0=1.8e9;
   // 3 sessions a day for 4 days; each session 4 signals 30 min apart; session pattern fixed so #1 loses often
   const pats=['LWWW','LLWW','WWLW','LWW?','WLWW','LWWL','WWWW','LLLW','WWWL','LWWW','WLLW','LWWW'];
-  pats.forEach((pt,k)=>{const st=day0+Math.floor(k/3)*86400+(k%3)*5*3600;pt.split('').forEach((r,i)=>{const t=st+i*1800;M.push({id:id++,t,text:SIGTXT('EUR/USD','10:00','PUT','x','x','x')});if(r!='?')M.push({id:id++,t:t+900,text:r=='W'?'DIRECT WIN ✅':"❌ Guys. We're continuing the analysis."})})});
+  pats.forEach((pt,k)=>{const st=day0+Math.floor(k/3)*86400+(k%3)*5*3600;pt.split('').forEach((r,i)=>{const t=st+i*1800;M.push({id:id++,t,text:SIGTXT('EUR/USD',vt(k*4+i),'PUT','x','x','x')});if(r!='?')M.push({id:id++,t:t+900,text:r=='W'?'DIRECT WIN ✅':"❌ Guys. We're continuing the analysis."})})});
   const Q=b.MT.edge(M,{gapMin:90}).sess;assert.equal(Q.n,12);assert.equal(Q.avg,4);
   assert.deepEqual([Q.pos[0].W,Q.pos[0].L],[5,7]);assert.equal(Q.pos[0].p,42);assert.deepEqual([Q.pos[1].W,Q.pos[1].L],[8,4]);assert.deepEqual([Q.pos[2].W,Q.pos[2].L,Q.pos[2]['?']],[9,3,0]);assert.deepEqual([Q.pos[3].W,Q.pos[3].L,Q.pos[3]['?']],[9,2,1]);
   assert.equal(Q.worst.i,1);assert.equal(Q.best.i,3);assert.equal(Q.ll,4,'L→L inside sessions');assert.equal(Q.s2,3);assert.equal(Q.maxRun,3);assert.equal(Q.startL,7);
   // a loss at the end of one session followed by a loss at the start of the next is NOT counted as in-session
   const A=b.MT.edge(M,{gapMin:90});assert.ok(A.posted.pairs>Q.ll);assert.equal(Q.list[0].seq.join(''),'LWWW');
   assert.equal(b.MT.edge(M,{gapMin:600}).sess.n,4,'a huge gap setting merges a day into one session');b.close()});
+const vt=i=>pad(10+Math.floor(i/12))+':'+pad(i%12*5);
 const liveU3=(pair,word)=>{const d=new Date(Date.now()-3*3600e3),c=pad(d.getUTCHours())+':'+pad(d.getUTCMinutes());return SIGTXT(pair,c,word||'PUT',plus(c,5),plus(c,10),plus(c,15))};
 const clearOv=b=>{for(let i=0;i<20&&b.w.document.getElementById('ov').style.display=='flex';i++)b.run("document.querySelector('#ov button').click()")};
 const SESSPOST=(hhmm,name)=>`‼️ SET YOUR ALARMS ‼️\n\nTHE "${name||'OVERNIGHT SESSION'}" WILL START IN 60 MINUTES\n\nSTARTS AT ${hhmm} (UTC-3)\n\n🇬🇧 UK – Starts at 4:00 AM\n🇺🇸 Miami – Starts at 11:00 PM\n🇮🇳 India – Starts at 8:30 AM\n🇵🇭 Philippines – Starts at 11:00 AM\n\nDuration: 3 hours\n\nWE WILL SEND 5 TO 7 HIGH-QUALITY SIGNALS`;
@@ -136,8 +137,21 @@ test('without a session post, a 1.5 h gap starts a new session; "every signal" m
   assert.deepEqual([1,2,3,4].map(i=>S(b,i).pos),[1,1,2,3],'2 h gap → new session');assert.deepEqual([2,3,4].map(i=>!!S(b,i).take),[true,true,false]);
   clearOv(b);d.getElementById('amode').value='all';await post(b,5,live('EUR/USD'));assert.ok(S(b,5).take);assert.match(d.getElementById('ov').textContent,/Signal — signal #4 of the session/);b.close();
   const b2=boot();await ready(b2,{mode:'first'});b2.w.document.getElementById('firstn').value='1';await post(b2,1,live('USD/CHF'));await until(()=>opened(b2).length==1,8000);b2.D.settle(opened(b2)[0].cid,true);await until(()=>S(b2,1).status=='won');
-  await post(b2,2,live('USD/CHF'));await until(()=>S(b2,2).status=='skipped',8000);has(S(b2,2),/not one of the signals you chose/);assert.equal(opened(b2).length,1);b2.close()});
+  await post(b2,2,live('USD/CHF','CALL'));await until(()=>S(b2,2).status=='skipped',8000);has(S(b2,2),/not one of the signals you chose/);assert.equal(opened(b2).length,1);b2.close()});
 test('edge test: the channel\'s session posts split sessions even without a long gap',()=>{const b=boot();let id=1;const M=[],t0=1.8e9;
-  for(let k=0;k<2;k++){M.push({id:id++,t:t0+k*4000-600,text:SESSPOST('00:00')});for(let i=0;i<3;i++){const t=t0+k*4000+i*1200;M.push({id:id++,t,text:SHOT});M.push({id:id++,t:t+600,text:i==0&&k==1?'❌ Guys. We\'re continuing the analysis.':'DIRECT WIN ✅'})}}
+  for(let k=0;k<2;k++){M.push({id:id++,t:t0+k*4000-600,text:SESSPOST('00:00')});for(let i=0;i<3;i++){const t=t0+k*4000+i*1200;M.push({id:id++,t,text:SHOT.replace(/\d\d:\d\d/,vt(k*3+i))});M.push({id:id++,t:t+600,text:i==0&&k==1?'❌ Guys. We\'re continuing the analysis.':'DIRECT WIN ✅'})}}
   const Q=b.MT.edge(M,{gapMin:90}).sess;assert.equal(Q.n,2,'two announced sessions, 13 min apart');assert.equal(Q.ann,2);assert.deepEqual([Q.pos[0].W,Q.pos[0].L],[1,1]);assert.equal(Q.startL,1);b.close()});
+test('repeated posts (each signal and result posted twice) are counted once — live and in the edge test',async()=>{const b=boot(),d=b.w.document;await ready(b,{auto:false});
+  const LOSS="❌ Guys. We're continuing the analysis.";const ss={t:now()-600,name:'OVERNIGHT SESSION',start:now()-300,end:now()+3*3600,n:0,durH:3};b.run('');
+  const sig1=live('EUR/USD'),sig2=live('GBP/USD','CALL');await post(b,1,sig1);await post(b,2,sig1);assert.equal(b.MT.SIGS.length,1,'second copy ignored');assert.match(d.getElementById('log').textContent,/already posted/);
+  await b.MT.onLive({chatId:'-1001',message:{id:3,date:now(),message:'',photo:{}}});await post(b,4,'WIN WITH GALE ✅');await b.MT.onLive({chatId:'-1001',message:{id:5,date:now(),message:'',photo:{}}});await post(b,6,'WIN WITH GALE ✅');
+  await post(b,7,sig2);await post(b,8,sig2);assert.equal(b.MT.SIGS.length,2);assert.equal(S(b,7).pos,2,'the copy does not take a "first 3" slot');assert.equal(S(b,7).chres,undefined,'repeated WIN did not land on the next signal');
+  assert.equal(S(b,1).chres,'WIN WITH GALE ✅');b.close();
+  // edge test: doubled history
+  const b2=boot();let id=1;const M=[],t0=1.8e9;'WLWWLLW'.split('').forEach((r,i)=>{const t=t0+i*1500,txt=SIGTXT('EUR/USD',pad(10+Math.floor(i*25/60))+':'+pad(i*25%60),'PUT','x','x','x');
+   M.push({id:id++,t,text:txt},{id:id++,t:t+20,text:txt});const res=r=='W'?'DIRECT WIN ✅':LOSS;M.push({id:id++,t:t+900,text:res},{id:id++,t:t+930,text:res})});
+  // banner, text, banner, text for one win
+  const M2=[{id:1,t:t0,text:SIGTXT('EUR/USD','10:00','PUT','x','x','x')},{id:2,t:t0+900,text:'',pic:true},{id:3,t:t0+905,text:'WIN WITH GALE ✅'},{id:4,t:t0+930,text:'',pic:true},{id:5,t:t0+935,text:'WIN WITH GALE ✅'},{id:6,t:t0+1500,text:SIGTXT('EUR/USD','10:30','PUT','x','x','x')}];
+  const A2=b2.MT.edge(M2);assert.equal(A2.posted.seq,'W?');assert.equal(A2.E[0].how,'WIN WITH GALE ✅');assert.equal(A2.gale,1);assert.equal(A2.dupR,2);
+  const A=b2.MT.edge(M,{gapMin:90});assert.equal(A.n,7);assert.equal(A.posted.seq,'WLWWLLW');assert.equal(A.posted.pairs,1,'one real double loss');assert.equal(A.dupS,7);assert.equal(A.dupR,7);b2.close()});
 (async()=>{for(const [n,f] of T){try{await f();pass++;console.log('✔',n)}catch(e){fail++;console.log('✘',n,'\n   ',e&&e.stack||e)}}console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0)})();

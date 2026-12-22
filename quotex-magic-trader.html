@@ -2338,6 +2338,11 @@ function parseSession(raw){const t=clean(raw);if(!/session/i.test(t)||!/start/i.
  const n=t.match(/["“”]([^"“”]{3,40})["“”]/)||t.match(/\bthe\s+([a-z ]{2,30}?session)\b/i),dur=t.match(/duration\s*[:\-]?\s*(\d{1,2})\s*h/i),cnt=t.match(/(\d{1,2})\s*(?:to|-|–)\s*(\d{1,2})\s*(?:high[\s-]*quality\s*)?signals/i);
  return{type:'session',name:n?n[1].trim().toUpperCase():'SESSION',hh:m?+m[1]:null,mm:m?+m[2]:null,utc:m?(m[3]=='+'?1:-1)*(+m[4]*60+(m[5]?+m[5]:0)):null,mins:mins?+mins[1]:null,durH:dur?+dur[1]:3,cnt:cnt?cnt[1]+'–'+cnt[2]:null}}
 const chanToLocal=(postT,hh,mm,off)=>{const d=new Date(postT*1000),pm=d.getHours()*60+d.getMinutes();let lead=((hh*60+mm+off-pm)%1440+1440)%1440;if(lead>720)lead-=1440;return postT-d.getSeconds()+lead*60};
+// the channel sometimes posts the same result twice: count it once
+let lastRes=null;   // {res,t,sid: latest signal then, s: the signal it was put on}
+function dupRes(res,t,text){const ls=SIGS.find(x=>!x.test),sid=ls?ls.id:0,L=lastRes;if(L&&L.res==res&&L.sid==sid&&t-L.t<=600){L.t=t;
+  if(text&&L.s&&L.s.chPic){L.s.chres=text;L.s.chPic=0;saveSigs();render();return 'detail'}return 'dup'}return ''}
+const noteRes=(res,t,s)=>{const ls=SIGS.find(x=>!x.test);lastRes={res,t,sid:ls?ls.id:0,s}};
 /* ---------- channel time → your time ---------- */
 // minutes to ADD to the channel's clock to get yours
 function offMin(postT,hh,mm){const v=$('tz').value;if(v!='auto')return Math.round(+v*60);
@@ -2358,10 +2363,12 @@ function setSt(s,st,txt,cls){s.status=st;if(txt)line(s,txt,cls);else{saveSigs();
 function log(s){const d=document.createElement('div');d.textContent=s;$('log').prepend(d);while($('log').childNodes.length>60)$('log').removeChild($('log').lastChild)}
 function onPost(m,live){if(!m||m.id==null||done.has(m.id))return null;done.add(m.id);if(m.id>lastId)lastId=m.id;
  const text=m.message||'',t=+m.date||nowS(),p=parseSig(text);
- if(!text.trim()&&isPic(m)){const s=SIGS.find(x=>!x.test&&x.t<=t&&t-x.t<3600&&!x.chres);if(s){s.chres='GAIN banner (picture)';s.chPic=1;alRes(s.id,'win');saveSigs();render()}return null}
- if(p.type!='signal'){const sp=parseSession(text);if(sp){onSession(sp,t,text,live);return null}const r=resultPost(text);if(r){const s=SIGS.find(x=>!x.test&&x.t<=t&&t-x.t<3600&&(!x.chres||x.chPic&&r.res=='win'));if(s){s.chres=r.text;s.chPic=0;alRes(s.id,r.res);saveSigs();render()}
+ if(!text.trim()&&isPic(m)){if(dupRes('win',t)){log(hms(t)+' · ignored — repeated GAIN banner');return null}const s=SIGS.find(x=>!x.test&&x.t<=t&&t-x.t<3600&&!x.chres);if(s){s.chres='GAIN banner (picture)';s.chPic=1;alRes(s.id,'win');saveSigs();render()}noteRes('win',t,s);return null}
+ if(p.type!='signal'){const sp=parseSession(text);if(sp){onSession(sp,t,text,live);return null}const r=resultPost(text);const dr=r&&dupRes(r.res,t,r.text);if(dr){if(dr=='dup')log(hms(t)+' · ignored — repeated result post: '+r.text.slice(0,50));return null}if(r){const s=SIGS.find(x=>!x.test&&x.t<=t&&t-x.t<3600&&(!x.chres||x.chPic&&r.res=='win'));if(s){s.chres=r.text;s.chPic=0;alRes(s.id,r.res);saveSigs();render()}noteRes(r.res,t,s);
   if(r.res=='loss'){arm(t,r.text,s);if(live&&$('amode').value=='loss')bigAlert({kind:'loss',t,text:r.text,s});else if(live)notify('LOSS posted',r.text)}return null}
   log(hms(t)+' · ignored — '+p.why+(text?': '+text.replace(/\s+/g,' ').slice(0,70):''));return null}
+ const pv=SIGS.find(x=>!x.test),dup=pv&&pv.pair==p.pair&&pv.hh==p.hh&&pv.mm==p.mm&&pv.side==p.side&&Math.abs(t-pv.t)<=1800?pv:null;
+ if(dup){log(hms(t)+' · ignored — the same '+p.word+' '+p.pair+' '+pad(p.hh)+':'+pad(p.mm)+' signal was already posted at '+hms(dup.t));return null}
  const T=times(p,t);if(LS[K('tzdet')]!=String(T.off)){LS[K('tzdet')]=String(T.off);paintTz()}
  if(!armed&&$('infer').checked){const pv=SIGS.find(x=>!x.test&&x.t<=t&&t-x.t<3*3600);if(pv&&!pv.chres)arm(pv.t,'no WIN was posted for the '+pv.pair+' signal before this one',pv,1)}
  const s=Object.assign({id:m.id,t,text:text.slice(0,300),sym:'frx'+p.pair.replace('/',''),status:'new',lines:[]},p,T);
@@ -2578,10 +2585,13 @@ $('tbtn').onclick=()=>{const p=parseSig($('tmsg').value);if(p.type!='signal'){co
 ['amode','firstn'].forEach(i=>$(i).addEventListener('change',paintArm));
 /* ---------- edge test: the channel's own WIN / LOSS record from past posts ---------- */
 let EDGE=J('edge',null),edBusy=false;
-function edge(msgs,opt){opt=opt||{};const E=[];let ns=0;[...msgs].sort((a,b)=>a.t-b.t||a.id-b.id).forEach(m=>{const p=parseSig(m.text||'');if(p.type=='signal'){E.push({id:m.id,t:m.t,pair:p.pair,word:p.word,res:null,how:'',ns});ns=0;return}
+function edge(msgs,opt){opt=opt||{};const E=[],RR=[];let ns=0,dupS=0,dupR=0;[...msgs].sort((a,b)=>a.t-b.t||a.id-b.id).forEach(m=>{const p=parseSig(m.text||'');if(p.type=='signal'){
+  const k=p.pair+'|'+p.hh+':'+p.mm+'|'+p.side;const pv=E[E.length-1];if(pv&&pv.k==k&&m.t-pv.t<=1800){dupS++;return}E.push({k,id:m.id,t:m.t,pair:p.pair,word:p.word,res:null,how:'',ns});ns=0;return}
   if(parseSession(m.text||'')){ns=1;return}
   const r=!(m.text||'').trim()&&m.pic?{res:'win',text:'GAIN banner (picture)',pic:1}:resultPost(m.text||'');if(!r)return;
-  for(let i=E.length-1;i>=0&&m.t-E[i].t<=3600;i--){if(!E[i].res||E[i].pic&&r.res=='win'&&!r.pic){E[i].res=r.res;E[i].how=r.text;E[i].pic=r.pic;break}}});
+  // the channel sometimes posts a result twice: same outcome again with no new signal in between = a copy (a gale text after a banner still fills in the detail)
+  const lr=RR[0],sid=E.length;if(lr&&lr.res==r.res&&lr.sid==sid&&m.t-lr.t<=600){const x=lr.e;if(x&&x.pic&&!r.pic){x.how=r.text;x.pic=0}else dupR++;lr.t=m.t;return}
+  let hit=null;for(let i=E.length-1;i>=0&&m.t-E[i].t<=3600;i--){if(!E[i].res||E[i].pic&&r.res=='win'&&!r.pic){E[i].res=r.res;E[i].how=r.text;E[i].pic=r.pic;hit=E[i];break}}RR[0]={res:r.res,t:m.t,sid,e:hit}});
  const one=lossIf=>{const o=E.map(e=>e.res=='win'?'W':e.res=='loss'||(lossIf&&!e.res)?'L':'?'),C={W:0,L:0,'?':0};o.forEach(x=>C[x]++);
   let pairs=0,lossNext={W:0,L:0,'?':0},winNext={W:0,L:0,'?':0},run=0,maxRun=0,runs2=0,cur=0;
   o.forEach((x,i)=>{if(x=='L'){cur++;if(cur>maxRun)maxRun=cur;if(cur==2)runs2++}else if(x=='W')cur=0;   // "?" doesn't break a losing run unless counted
@@ -2590,7 +2600,7 @@ function edge(msgs,opt){opt=opt||{};const E=[];let ns=0;[...msgs].sort((a,b)=>a.
   return{C,seq:o.join(''),pWin:pc(C.W,C.L),afterLoss:Object.assign({p:pc(lossNext.W,lossNext.L)},lossNext),afterWin:Object.assign({p:pc(winNext.W,winNext.L)},winNext),pairs,runs2,maxRun}};
  const direct=E.filter(e=>e.res=='win'&&!/gale/i.test(e.how)).length;
  const sess=sessions(E,(+opt.gapMin||90)*60);
- return{sess,n:E.length,direct,gale:E.filter(e=>e.res=='win'&&/gale/i.test(e.how)).length,posted:one(false),strict:one(true),E:E.slice(-400),from:msgs.length?Math.min(...msgs.map(m=>m.t)):null,to:msgs.length?Math.max(...msgs.map(m=>m.t)):null,nMsgs:msgs.length,at:nowS()}}
+ return{dupS,dupR,sess,n:E.length,direct,gale:E.filter(e=>e.res=='win'&&/gale/i.test(e.how)).length,posted:one(false),strict:one(true),E:E.slice(-400),from:msgs.length?Math.min(...msgs.map(m=>m.t)):null,to:msgs.length?Math.max(...msgs.map(m=>m.t)):null,nMsgs:msgs.length,at:nowS()}}
 // group signals into sessions: a gap of more than `gap` seconds between signals starts a new one
 function sessions(E,gap){const S=[];let cur=null,last=0;E.forEach(e=>{if(!cur||e.ns||e.t-last>gap){cur={t:e.t,sig:[],ann:!!e.ns};S.push(cur)}e.pos=cur.sig.length+1;cur.sig.push(e);last=e.t});
  const day={};S.forEach(s=>{const k=new Date(s.t*1000).toDateString();day[k]=(day[k]||0)+1;s.nDay=day[k]});
@@ -2604,7 +2614,7 @@ function sessions(E,gap){const S=[];let cur=null,last=0;E.forEach(e=>{if(!cur||e
  const best=ok.length>=2?ok.reduce((a,b)=>b.p>a.p?b:a):null,worst=ok.length>=2?ok.reduce((a,b)=>b.p<a.p?b:a):null;
  return{ann:S.filter(s=>s.ann).length,n:S.length,avg:S.length?Math.round(10*E.length/S.length)/10:0,pos,afterLoss:al,afterWin:aw,ll,s2,maxRun,startL,best,worst,
   list:S.slice(-120).map(s=>({t:s.t,nDay:s.nDay,seq:s.sig.map(e=>R(e)+(e.res=='win'&&/gale/i.test(e.how)?'g':'')),pairs:s.sig.map(e=>e.word+' '+e.pair)}))}}
-async function fetchHist(days,max){const since=nowS()-days*86400,out=[];let off=0;max=max||8000;
+async function fetchHist(days,max){const since=nowS()-days*86400,out=[];let off=0;max=max||20000;
  while(out.length<max){let ms;try{ms=await client.getMessages(chan.entity,{limit:100,offsetId:off})}catch(e){const s=floodSecs(e);if(s!=null&&s<=180){$('edst').textContent='Telegram asked to wait '+s+' s — waiting…';await sleep((s+1)*1000);continue}throw e}
   ms=[...(ms||[])].filter(Boolean);if(!ms.length)break;for(const m of ms){if(+m.date<since)return out;out.push({id:m.id,t:+m.date,text:String(m.message||'').slice(0,300),pic:isPic(m)})}
   off=ms[ms.length-1].id;$('edst').textContent='Reading… '+out.length+' posts, back to '+new Date(ms[ms.length-1].date*1000).toLocaleDateString();await sleep(350)}return out}
@@ -2616,10 +2626,10 @@ function sessText(Q){const c=b=>b.W+'/'+(b.W+b.L)+(b.p==null?'':' ('+b.p+'%)')+(
 function edText(A){if(!A)return'';const f=(k,R)=>[k+': '+R.C.W+' won, '+R.C.L+' lost'+(R.C['?']?', '+R.C['?']+' with no result':'')+' · win rate '+(R.pWin==null?'—':R.pWin+'%'),
   '  2 losses in a row: '+R.pairs+' time(s) · losing streaks of 2+: '+R.runs2+' · longest losing streak: '+R.maxRun,
   '  after a LOSS the next signal: '+R.afterLoss.W+' won / '+R.afterLoss.L+' lost ('+pct(R.afterLoss.W,R.afterLoss.L)+' won) · after a WIN: '+pct(R.afterWin.W,R.afterWin.L)+' won'].join('\n');
- return['Channel: '+(A.title||'')+' · '+new Date(A.from*1000).toLocaleDateString()+' – '+new Date(A.to*1000).toLocaleDateString()+' · '+A.nMsgs+' posts · '+A.n+' signals ('+A.direct+' direct wins, '+A.gale+' gale wins)',
+ return['Channel: '+(A.title||'')+' · '+new Date(A.from*1000).toLocaleDateString()+' – '+new Date(A.to*1000).toLocaleDateString()+' · '+A.nMsgs+' posts · '+A.n+' signals ('+A.direct+' direct wins, '+A.gale+' gale wins) · repeated posts ignored: '+(A.dupS||0)+' signals, '+(A.dupR||0)+' results',
   f('Counting only posted results',A.posted),...(A.sess?sessText(A.sess):[]),f('Counting "no result" as a loss',A.strict),'Sequence (W win, L loss, ? none): '+A.posted.seq.slice(-120)].join('\n')}
 function edRender(){const box=$('edres');box.textContent='';$('edcp').classList.toggle('hide',!EDGE);if(!EDGE)return;const A=EDGE,el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
- box.appendChild(el('div','m',(A.title||'')+' · '+new Date(A.from*1000).toLocaleDateString()+' – '+new Date(A.to*1000).toLocaleDateString()+' · '+A.nMsgs+' posts · '+A.n+' signals · checked '+new Date(A.at*1000).toLocaleString()));
+ box.appendChild(el('div','m',(A.title||'')+' · '+new Date(A.from*1000).toLocaleDateString()+' – '+new Date(A.to*1000).toLocaleDateString()+' · '+A.nMsgs+' posts · '+A.n+' signals · checked '+new Date(A.at*1000).toLocaleString()+(A.dupS||A.dupR?' · repeated posts ignored: '+(A.dupS||0)+' signals, '+(A.dupR||0)+' results':'')));
  const R=A.posted,S=A.strict,v=el('div','verd'),dec=R.C.W+R.C.L,miss=R.C['?'];
  if(dec<10)v.append(el('span',null,'Only '+dec+' signals have a WIN/LOSS post — not enough to judge. Try a longer look-back.'));
  else{v.append(el('div',null,'2 losses in a row: '+R.pairs+' time'+(R.pairs==1?'':'s')+' · longest losing streak: '+R.maxRun));
