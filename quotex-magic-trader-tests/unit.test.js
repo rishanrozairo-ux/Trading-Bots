@@ -9,7 +9,7 @@ const at=(h,m,s)=>{const d=new Date();d.setHours(h,m,s||0,0);return Math.floor(d
 const chNow=(add)=>{const d=new Date(Date.now()+(add||0)*60000-8*3600000);return pad(d.getHours())+':'+pad(d.getMinutes())};
 const plus=(hhmm,k)=>{const[h,m]=hhmm.split(':').map(Number),x=(h*60+m+k+1440)%1440;return pad(Math.floor(x/60))+':'+pad(x%60)};
 const live=(pair,word)=>{const c=chNow();return SIGTXT(pair,c,word||'PUT',plus(c,5),plus(c,10),plus(c,15))};
-async function ready(b,o){o=o||{};const d=b.w.document;d.getElementById('pat').value='tok';d.getElementById('appid').value='1';d.getElementById('late').value='90';d.getElementById('auto').checked=o.auto!==false;
+async function ready(b,o){o=o||{};const d=b.w.document;d.getElementById('pat').value='tok';d.getElementById('appid').value='1';d.getElementById('late').value='90';d.getElementById('auto').checked=o.auto!==false;if(o.mode){d.getElementById('amode').value=o.mode;d.getElementById('amode').dispatchEvent(new b.w.Event('change'))}
   if(o.gales!=null)d.getElementById('gales').value=String(o.gales);d.getElementById('dcon').click();await until(()=>d.getElementById('acc').options.length>0);
   if(o.real){d.getElementById('acc').value='CR9'}b.MT.setChan({id:'-1001',title:'Magic Trader Signals. 📊',entity:{}})}
 const post=(b,id,text,date)=>b.MT.onLive({chatId:'-1001',message:{id,date:date||now(),message:text}});
@@ -65,7 +65,7 @@ test('channel results are shown next to the signal; settings persist; own storag
 test('defaults: demo account, $1 stake, 2 gales ×2, real-account box off, auto-trade off',async()=>{const b=boot(),d=b.w.document;await ready(b);
   assert.equal(d.getElementById('acc').value,'VRTC1');assert.equal(d.getElementById('stake').value,'1');assert.equal(d.getElementById('gales').value,'2');assert.equal(d.getElementById('gmult').value,'2');assert.equal(d.getElementById('realok').checked,false);assert.equal(boot().w.document.getElementById('auto').checked,false,'auto-trade off by default');
   b.MT.paintSB();assert.match(d.getElementById('sb3').textContent,/Stake \$1 → gales \$2 → \$4 · worst chain −\$7/);b.close()});
-test('loss watch: a LOSS post alerts, and the next signal alerts as "your trade" (only that one)',async()=>{const b=boot(),d=b.w.document;await ready(b,{auto:false});const ov=d.getElementById('ov');
+test('loss watch: a LOSS post alerts, and the next signal alerts as "your trade" (only that one)',async()=>{const b=boot(),d=b.w.document;await ready(b,{auto:false,mode:'loss'});const ov=d.getElementById('ov');
   await post(b,1,live('USD/CHF'));assert.notEqual(ov.style.display,'flex','ordinary signal: no full-screen alert');await post(b,2,'DIRECT WIN ✅');assert.equal(b.MT.armed,null);
   await post(b,3,live('EUR/USD','CALL'));await post(b,4,'LOSS ❌');assert.ok(b.MT.armed);assert.equal(S(b,3).chres,'LOSS ❌');
   assert.equal(ov.style.display,'flex');assert.equal(ov.className,'loss');assert.match(ov.textContent,/LOSS.*NEXT signal is your trade/);assert.ok(b.notes.some(n=>/LOSS posted/.test(n[0])));
@@ -75,9 +75,9 @@ test('loss watch: a LOSS post alerts, and the next signal alerts as "your trade"
   await post(b,7,'WIN WITH GALE ✅');await post(b,6,live('USD/CHF'));assert.ok(!S(b,6).afterLoss);assert.notEqual(ov.style.display,'flex','only the first signal after the loss');
 assert.equal(b.MT.AL()[0].res,'win');assert.match(d.getElementById('arm3').textContent,/Signals after a loss .*: 1 · channel posted WIN for 1/);
   const b2=boot(b.LS);assert.equal(b2.MT.AL().length,1,'tally kept after reload');b2.close();await tick(50);b.MT.render();assert.match(d.getElementById('feed').textContent,/after a loss/);b.close()});
-test('loss watch: the armed state survives a reload; "no WIN posted" counts as a loss only when ticked',async()=>{let b=boot();await ready(b,{auto:false});await post(b,1,live('USD/CHF'));await post(b,2,'LOSS ❌');const LS=b.LS;b.close();
-  b=boot(LS);await ready(b,{auto:false});assert.ok(b.MT.armed);assert.match(b.w.document.getElementById('arm1').textContent,/LOSS posted/);await post(b,3,live('EUR/USD'));assert.ok(S(b,3).afterLoss);b.close();
-  b=boot();await ready(b,{auto:false});await post(b,1,live('USD/CHF'));await post(b,2,live('EUR/USD'));assert.ok(!S(b,2).afterLoss,'off by default');
+test('loss watch: the armed state survives a reload; "no WIN posted" counts as a loss only when ticked',async()=>{let b=boot();await ready(b,{auto:false,mode:'loss'});await post(b,1,live('USD/CHF'));await post(b,2,'LOSS ❌');const LS=b.LS;b.close();
+  b=boot(LS);await ready(b,{auto:false,mode:'loss'});assert.ok(b.MT.armed);assert.match(b.w.document.getElementById('arm1').textContent,/LOSS posted/);await post(b,3,live('EUR/USD'));assert.ok(S(b,3).afterLoss);b.close();
+  b=boot();await ready(b,{auto:false,mode:'loss'});await post(b,1,live('USD/CHF'));await post(b,2,live('EUR/USD'));assert.ok(!S(b,2).afterLoss,'off by default');
   b.w.document.getElementById('infer').checked=true;await post(b,3,live('GBP/USD'));assert.ok(S(b,3).afterLoss,'EUR/USD had no WIN post → counts as a loss');assert.match(S(b,3).lossText,/no WIN was posted for the EUR\/USD signal/);b.close()});
 test('edge test: 2 losses in a row, longest losing run, win rate after a loss',()=>{const b=boot();let id=1;const M=[],t0=1.8e9;
   // W W L W L L W ? L W W L L L W  (? = no result posted)
@@ -88,7 +88,7 @@ test('edge test: 2 losses in a row, longest losing run, win rate after a loss',(
   assert.deepEqual([R.afterLoss.W,R.afterLoss.L,R.afterLoss['?']],[4,3,0]);assert.equal(R.afterLoss.p,57);
   const S2=A.strict;assert.deepEqual(S2.C,{W:7,L:8,'?':0});assert.equal(S2.maxRun,3);assert.equal(S2.pairs,4,'counting the silent one as a loss adds L→L');
   assert.equal(A.direct+A.gale,7);b.close()});
-test('edge test reads the channel page by page and shows the result',async()=>{const b=boot();await ready(b,{auto:false});const d=b.w.document;let id=1;const M=[],t0=now()-20*86400;
+test('edge test reads the channel page by page and shows the result',async()=>{const b=boot();await ready(b,{auto:false,mode:'loss'});const d=b.w.document;let id=1;const M=[],t0=now()-20*86400;
   for(let i=0;i<40;i++){const t=t0+i*7200,r=i%5==1||i%5==2?'L':'W';M.push({id:id++,date:t,message:SIGTXT('EUR/USD','10:00','PUT','10:05','x','x')});M.push({id:id++,date:t+600,message:r=='W'?'DIRECT WIN ✅':'LOSS ❌'})}
   b.w.__all=M.reverse();b.run('client={getMessages:async(e,o)=>window.__all.filter(m=>!o.offsetId||m.id<o.offsetId).slice(0,o.limit)}');d.getElementById('edgo').click();
   assert.ok(await until(()=>/Read 80 posts/.test(d.getElementById('edst').textContent),6000),d.getElementById('edst').textContent);
@@ -98,7 +98,7 @@ test('the channel\'s real win/loss posts: ❌ sentence = loss, GAIN banner pictu
   const LOSS="❌ Guys. We're continuing the analysis.",SIG2="💰 5 minute expiration\nNZD/USD; 01:10; PUT 🟥\n\n🕐 TIME TO 01:15\n1st GALE —> TIME TO 01:20\n2nd GALE — TIME TO 01:25\n\n📲 Click to open the broker\n🙋‍♂️ Don't know how to trade yet? Click here";
   assert.equal(b.MT.resultPost(LOSS).res,'loss');assert.deepEqual(b.MT.parseSig(SIG2),{type:'signal',pair:'NZD/USD',otc:false,side:'SELL',word:'PUT',hh:1,mm:10,len:5,gales:2});
   assert.equal(b.MT.times(b.MT.parseSig(SIG2),at(9,9)).entry,at(9,10),'posted 09:09 → enter 09:10 your time');
-  await ready(b,{auto:false});await post(b,1,live('USD/CHF'));await b.MT.onLive({chatId:'-1001',message:{id:2,date:now(),message:'',photo:{}}});assert.equal(S(b,1).chres,'GAIN banner (picture)');
+  await ready(b,{auto:false,mode:'loss'});await post(b,1,live('USD/CHF'));await b.MT.onLive({chatId:'-1001',message:{id:2,date:now(),message:'',photo:{}}});assert.equal(S(b,1).chres,'GAIN banner (picture)');
   await post(b,3,'WIN WITH GALE ✅');assert.equal(S(b,1).chres,'WIN WITH GALE ✅','text after the banner adds direct/gale');assert.equal(b.MT.armed,null);
   await post(b,4,live('EUR/USD'));await post(b,5,LOSS);assert.ok(b.MT.armed);assert.equal(d.getElementById('ov').className,'loss');
   // edge test with banners
@@ -114,4 +114,30 @@ test('edge test by session: win rate of signal #1/#2/#3, losses in a row inside 
   // a loss at the end of one session followed by a loss at the start of the next is NOT counted as in-session
   const A=b.MT.edge(M,{gapMin:90});assert.ok(A.posted.pairs>Q.ll);assert.equal(Q.list[0].seq.join(''),'LWWW');
   assert.equal(b.MT.edge(M,{gapMin:600}).sess.n,4,'a huge gap setting merges a day into one session');b.close()});
+const liveU3=(pair,word)=>{const d=new Date(Date.now()-3*3600e3),c=pad(d.getUTCHours())+':'+pad(d.getUTCMinutes());return SIGTXT(pair,c,word||'PUT',plus(c,5),plus(c,10),plus(c,15))};
+const clearOv=b=>{for(let i=0;i<20&&b.w.document.getElementById('ov').style.display=='flex';i++)b.run("document.querySelector('#ov button').click()")};
+const SESSPOST=(hhmm,name)=>`‼️ SET YOUR ALARMS ‼️\n\nTHE "${name||'OVERNIGHT SESSION'}" WILL START IN 60 MINUTES\n\nSTARTS AT ${hhmm} (UTC-3)\n\n🇬🇧 UK – Starts at 4:00 AM\n🇺🇸 Miami – Starts at 11:00 PM\n🇮🇳 India – Starts at 8:30 AM\n🇵🇭 Philippines – Starts at 11:00 AM\n\nDuration: 3 hours\n\nWE WILL SEND 5 TO 7 HIGH-QUALITY SIGNALS`;
+test('session post: name, start in your time from "UTC-3", get-ready alert; first 3 signals alert, the 4th does not',async()=>{const b=boot(),d=b.w.document;
+  assert.deepEqual(b.MT.parseSession(SESSPOST('00:00')),{type:'session',name:'OVERNIGHT SESSION',hh:0,mm:0,utc:-180,mins:60,durH:3,cnt:'5–7'});assert.equal(b.MT.parseSession(SHOT),null);assert.equal(b.MT.parseSig(SESSPOST('00:00')).type,undefined);
+  await ready(b,{auto:false});assert.equal(d.getElementById('amode').value,'first','default: first signals of each session');
+  // channel clock = UTC-3; the session starts 60 min after the post
+  const utcNow=new Date(Date.now()+60*60e3),ch=new Date(utcNow.getTime()-3*3600e3),hhmm=pad(ch.getUTCHours())+':'+pad(ch.getUTCMinutes());
+  await post(b,1,SESSPOST(hhmm));const ss=b.MT.SESS;assert.ok(Math.abs(ss.start-(now()+3600))<=60,'starts in 60 min, your time');assert.equal(ss.end-ss.start,3*3600);assert.equal(b.LS.mt_utc,'-180');
+  const ov=d.getElementById('ov');assert.equal(ov.className,'ready');assert.match(ov.textContent,/OVERNIGHT SESSION.*starts .* your time.*lasts 3 h · 5–7 signals.*first 3 signals/);b.run("document.querySelector('#ov button').click()");
+  assert.match(d.getElementById('tzst').textContent,/UTC−3/);assert.match(d.getElementById('arm1').textContent,/OVERNIGHT SESSION starts/);
+  // signals inside the session (pretend the session started now)
+  ss.start=now()-60;ss.end=now()+3*3600;b.LS.mt_sess=JSON.stringify(ss);const b2=boot(b.LS),d2=b2.w.document;b.close();await ready(b2,{auto:false});const ov2=d2.getElementById('ov');
+  const L=[];for(let i=1;i<=4;i++){await post(b2,10+i,liveU3(['EUR/USD','GBP/USD','USD/CHF','EUR/USD'][i-1]));L.push(ov2.style.display=='flex'?ov2.textContent:'');clearOv(b2)}
+  assert.deepEqual([1,2,3,4].map(i=>S(b2,10+i).pos),[1,2,3,4]);assert.deepEqual([1,2,3,4].map(i=>!!S(b2,10+i).take),[true,true,true,false]);
+  assert.match(L[0],/YOUR TRADE — signal #1 of the session \(OVERNIGHT SESSION\) · alerting #1–#3.*PUT EUR\/USD/);assert.match(L[2],/signal #3/);assert.equal(L[3],'','#4: no alert');
+  assert.match(d2.getElementById('arm1').textContent,/signals so far: 4/);b2.close()});
+test('without a session post, a 1.5 h gap starts a new session; "every signal" mode alerts all; auto-trade takes only alerted signals',async()=>{const b=boot(),d=b.w.document;await ready(b,{auto:false});
+  d.getElementById('firstn').value='2';await post(b,1,live('EUR/USD'),now()-7200);await post(b,2,live('EUR/USD'));await post(b,3,live('GBP/USD'));await post(b,4,live('USD/CHF'));
+  assert.deepEqual([1,2,3,4].map(i=>S(b,i).pos),[1,1,2,3],'2 h gap → new session');assert.deepEqual([2,3,4].map(i=>!!S(b,i).take),[true,true,false]);
+  clearOv(b);d.getElementById('amode').value='all';await post(b,5,live('EUR/USD'));assert.ok(S(b,5).take);assert.match(d.getElementById('ov').textContent,/Signal — signal #4 of the session/);b.close();
+  const b2=boot();await ready(b2,{mode:'first'});b2.w.document.getElementById('firstn').value='1';await post(b2,1,live('USD/CHF'));await until(()=>opened(b2).length==1,8000);b2.D.settle(opened(b2)[0].cid,true);await until(()=>S(b2,1).status=='won');
+  await post(b2,2,live('USD/CHF'));await until(()=>S(b2,2).status=='skipped',8000);has(S(b2,2),/not one of the signals you chose/);assert.equal(opened(b2).length,1);b2.close()});
+test('edge test: the channel\'s session posts split sessions even without a long gap',()=>{const b=boot();let id=1;const M=[],t0=1.8e9;
+  for(let k=0;k<2;k++){M.push({id:id++,t:t0+k*4000-600,text:SESSPOST('00:00')});for(let i=0;i<3;i++){const t=t0+k*4000+i*1200;M.push({id:id++,t,text:SHOT});M.push({id:id++,t:t+600,text:i==0&&k==1?'❌ Guys. We\'re continuing the analysis.':'DIRECT WIN ✅'})}}
+  const Q=b.MT.edge(M,{gapMin:90}).sess;assert.equal(Q.n,2,'two announced sessions, 13 min apart');assert.equal(Q.ann,2);assert.deepEqual([Q.pos[0].W,Q.pos[0].L],[1,1]);assert.equal(Q.startL,1);b.close()});
 (async()=>{for(const [n,f] of T){try{await f();pass++;console.log('✔',n)}catch(e){fail++;console.log('✘',n,'\n   ',e&&e.stack||e)}}console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0)})();
