@@ -1,0 +1,16 @@
+{
+ "id": "./live-pairs-round-number.html",
+ "name": "Live Pairs Round Number",
+ "short_name": "Round Number",
+ "start_url": "./live-pairs-round-number.html",
+ "scope": "./",
+ "display": "standalone",
+ "orientation": "portrait",
+ "background_color": "#0c0a06",
+ "theme_color": "#0c0a06",
+ "icons": [
+  {"src": "scanner-192.png", "sizes": "192x192", "type": "image/png"},
+  {"src": "scanner-512.png", "sizes": "512x512", "type": "image/png"},
+  {"src": "scanner-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+ ]
+}
