@@ -84,7 +84,23 @@ html{background:#0c0a06}
 #reOv .ct{font-size:44px;font-weight:800;font-variant-numeric:tabular-nums;margin-top:8px}
 @keyframes rePulse{0%,100%{transform:scale(1)}50%{transform:scale(1.04)}}#reOv .box{animation:rePulse 1s ease-in-out infinite}
 @media (prefers-reduced-motion:reduce){#reOv .box{animation:none}}
+#alOv{position:fixed;inset:0;z-index:45;display:none;place-items:center;padding:20px;background:rgba(12,10,6,.95)}
+#alOv.show{display:grid}
+#alOv .box{width:min(440px,100%);text-align:center;border-radius:28px;padding:28px 20px;border:3px solid var(--gold);background:#17140c;animation:rePulse 1s ease-in-out infinite}
+#alOv.pre{background:radial-gradient(circle at 50% 35%,rgba(255,216,74,.4),rgba(12,10,6,.96) 70%)}
+#alOv.pre .box{border-style:dashed;border-color:#ffd84a;box-shadow:0 0 60px rgba(255,216,74,.35)}
+#alOv.up{background:radial-gradient(circle at 50% 35%,rgba(47,212,122,.55),rgba(12,10,6,.96) 70%)}
+#alOv.up .box{border-color:#2fd47a;box-shadow:0 0 70px rgba(47,212,122,.55);background:linear-gradient(180deg,#0f2a1a,#17140c)}
+#alOv.dn{background:radial-gradient(circle at 50% 35%,rgba(255,77,99,.55),rgba(12,10,6,.96) 70%)}
+#alOv.dn .box{border-color:#ff4d63;box-shadow:0 0 70px rgba(255,77,99,.55);background:linear-gradient(180deg,#2a1216,#17140c)}
+#alOv .tag{display:inline-block;font-weight:800;font-size:14px;letter-spacing:.05em;padding:7px 14px;border-radius:999px;background:var(--gold);color:#1a1400}
+#alOv.up .tag{background:#2fd47a;color:#062}#alOv.dn .tag{background:#ff4d63;color:#fff}
+#alOv .pr{font-size:32px;font-weight:800;margin-top:14px}
+#alOv .dirr{font-size:72px;font-weight:800;line-height:1;margin:12px 0 4px}
+#alOv .ct{font-size:48px;font-weight:800;font-variant-numeric:tabular-nums;margin-top:8px}
+@media (prefers-reduced-motion:reduce){#alOv .box{animation:none}}
 </style>
+<div id="alOv"><div class="box"><span class="tag" id="alT"></span><div class="pr" id="alP"></div><div class="dirr" id="alD"></div><div class="mut" id="alI"></div><div class="ct" id="alC"></div><div class="mut" style="font-size:13px" id="alH"></div></div></div>
 <div id="reOv"><div class="box"><span class="tag">RE-ENTRY AFTER LOSS</span><div class="pr" id="reP" style="margin-top:14px"></div><div class="dirr" id="reD"></div><div class="mut" id="reI"></div><div class="ct" id="reC"></div><div class="mut" style="font-size:13px">Enter within this time · tap anywhere to close</div></div></div>
 
 <div class="wrap">
@@ -118,12 +134,12 @@ const SESSIONS=[
   {name:'Quiet hours',mvt:'02:00–05:00',from:21,to:24,pairs:[]}];
 const $=s=>document.querySelector(s);
 const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let S={reOn:true,reMode:'highlight',reWin:3,reSame:true,strategy:'score',exp:1,minConf:7,payout:82,sound:true,fav:[],gales:0,mult:0,skipHour:true,skipHalf:false,news:'',newsWin:10,newsImp:'high',newsDay:'',newsSrc:'',newsEv:[],body:1.2,wick:0.3,vmin:0.7,vmax:2,rStep:0,rTol:2,rRsi:'room',rTrend:false,rStrong:false};
+let S={reOn:true,reMode:'highlight',reWin:3,reSame:true,strategy:'score',exp:1,minConf:7,payout:82,sound:true,fav:[],gales:0,mult:0,skipHour:true,skipHalf:false,news:'',newsWin:10,pre:true,fsPre:true,fsSig:true,notif:false,newsImp:'high',newsDay:'',newsSrc:'',newsEv:[],body:1.2,wick:0.3,vmin:0.7,vmax:2,rStep:0,rTol:2,rRsi:'room',rTrend:false,rStrong:false};
 const KS='lprn_set',KL='lprn_log';
 try{const own=localStorage.getItem(KS);Object.assign(S,JSON.parse(own||localStorage.getItem('lpo_set')||'{}'));if(!own){S.strategy='round';S.exp=3}}catch(e){}
 let LOG=[];try{LOG=JSON.parse(localStorage.getItem(KL)||localStorage.getItem('lpo_log')||'[]')}catch(e){}
 const save=()=>{try{localStorage.setItem(KS,JSON.stringify(S));localStorage.setItem(KL,JSON.stringify(LOG.slice(0,500)))}catch(e){}};
-let WATCH={},reShown=null,ws=null,pairs={},order=[],active=[],view='scan',detSym=null,q='',offset=0,actx=null,pingT=null,closedMsg='',ui=0,gotMsg=false,openT=null;
+let WATCH={},PRE={},alShown=null,reShown=null,ws=null,pairs={},order=[],active=[],view='scan',detSym=null,q='',offset=0,actx=null,pingT=null,closedMsg='',ui=0,gotMsg=false,openT=null;
 const now=()=>Date.now()/1000+offset;
 const CHK=()=>S.strategy!=='score',CK=p=>S.strategy==='round'?p.rn:p.eg;
 const SNAME=()=>S.strategy==='round'?'Round-number rejection':S.strategy==='engulf'?'Engulfing setup (backtested)':'10-indicator score';
@@ -285,27 +301,72 @@ function settle(p,t){
   }
   active=active.filter(s=>!s.out);
 }
+/* ---------- full-screen alerts: get ready (possible pair) and signal ---------- */
+function tones(list){if(!S.sound||!actx)return;try{if(actx.state==='suspended')actx.resume();list.forEach(([f,at,len,type])=>{const o=actx.createOscillator(),g=actx.createGain(),t0=actx.currentTime+at;o.type=type||'sine';o.frequency.value=f;o.connect(g);g.connect(actx.destination);g.gain.setValueAtTime(.3,t0);g.gain.exponentialRampToValueAtTime(.001,t0+len);o.start(t0);o.stop(t0+len+.02)})}catch(e){}}
+function notify(title,body,tag){
+  if(!S.notif||typeof Notification==='undefined'||Notification.permission!=='granted')return;
+  const o={body,tag,renotify:true,vibrate:[300,120,300],icon:'scanner-192.png'};
+  try{if(navigator.serviceWorker&&navigator.serviceWorker.controller)navigator.serviceWorker.ready.then(r=>r.showNotification(title,o)).catch(()=>{});else new Notification(title,o)}catch(e){}}
+function showAlert(kind,a){
+  const up=a.dir==='up',D=up?'▲ BUY':'▼ SELL';
+  if(kind==='pre'){
+    tones([[660,0,.18],[880,.22,.18],[660,.6,.18],[880,.82,.18]]);try{navigator.vibrate&&navigator.vibrate([200,100,200])}catch(e){}
+    notify(`Get ready: ${a.name} ${up?'BUY':'SELL'}?`,`Candle closes at ${new Date(a.end*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'})}. Trade only if the signal comes.`,'pre-'+a.sym);
+    if(!S.fsPre){toast(`GET READY: ${a.name} ${D}? Signal only if the candle holds`);return}
+  }else{
+    tones([0,.5].flatMap(o=>[[up?880:520,o,.14,'square'],[up?1175:440,o+.16,.14,'square'],[up?1568:349,o+.32,.16,'square']]));try{navigator.vibrate&&navigator.vibrate([400,120,400,120,400])}catch(e){}
+    notify(`${up?'▲ BUY':'▼ SELL'} ${a.name} now`,`${S.exp}m expiry · ${SNAME()}`,'sig-'+a.sym);
+    if(!S.fsSig){toast(`${a.name}: ${D} · ${S.exp}m expiry`);return}
+  }
+  alShown={kind,...a};const ov=$('#alOv');ov.className='show '+(kind==='pre'?'pre':up?'up':'dn');
+  $('#alT').textContent=kind==='pre'?'GET READY · POSSIBLE PAIR':'SIGNAL · ENTER NOW';$('#alP').textContent=a.name;
+  const d=$('#alD');d.textContent=kind==='pre'?D+'?':D;d.className='dirr '+(up?'up-t':'dn-t');
+  $('#alI').textContent=kind==='pre'?'Open this pair now. The candle must close with every check still passing.':`${S.exp}m expiry · ${SNAME()}`;
+  $('#alH').textContent=kind==='pre'?'Candle closes in · tap to close':'Enter within this time · tap to close';alTick();
+}
+function alTick(){if(!alShown)return;const left=alShown.kind==='pre'?alShown.end-now():20-(now()-alShown.t0);if(left<=0){$('#alOv').className='';alShown=null}else $('#alC').textContent=mmss(left)}
+function preCheck(p){
+  if(!S.pre||closedMsg)return;const last=p.c.at(-1);if(!last||p.c.length<62)return;
+  const nowS=now(),age=nowS-last.t;if(age<18||age>=60)return;          // from 30% of the candle until it closes
+  if(p.preT&&nowS-p.preT<1)return;p.preT=nowS;
+  if(PRE[p.sym]&&PRE[p.sym].t===last.t)return;                          // once per candle
+  if(active.some(x=>x.sym===p.sym))return;
+  const closeT=last.t+60;if(pauseAt(closeT,p.sym)||!inSess(p.sym,closeT))return;
+  /* judge the forming candle as if it closed now */
+  const tmp={sym:p.sym,name:p.name,dp:p.dp,pt:p.pt,c:p.c.concat([{t:closeT,o:last.c,h:last.c,l:last.c,c:last.c}])};let dir=null;
+  if(S.strategy==='round'){rnCheck(tmp);const r=tmp.rn;if(r&&r.all&&(!S.rStrong||r.strong))dir=r.dir}
+  else if(S.strategy==='engulf'){engulfCheck(tmp);if(tmp.eg&&tmp.eg.all)dir=tmp.eg.dir}
+  else{analyze(tmp);if(tmp.an&&tmp.an.dir&&tmp.an.conf>=S.minConf)dir=tmp.an.dir}
+  if(!dir)return;
+  PRE[p.sym]={t:last.t,dir};showAlert('pre',{name:p.name,dir,end:closeT,sym:p.sym});
+}
+function notConfirmed(p,why){
+  if(alShown&&alShown.kind==='pre'&&alShown.sym===p.sym){$('#alOv').className='';alShown=null}
+  toast(`Not confirmed: ${p.name}. Do not trade it.${why?' '+why:''}`);
+  notify(`Not confirmed: ${p.name}`,`Do not trade it.${why?' '+why:''}`,'pre-'+p.sym);   // replaces the get-ready notification
+}
 function reAlert(s){
   reShown=s;$('#reP').textContent=s.name;const d=$('#reD');d.textContent=s.dir==='up'?'▲ BUY':'▼ SELL';d.className='dirr '+(s.dir==='up'?'up-t':'dn-t');
   $('#reI').textContent=`${s.E}m expiry · score ${s.conf}/10 · previous trade lost`;$('#reOv').classList.add('show');
-  toast(`RE-ENTRY: ${s.name} ${s.dir==='up'?'BUY ▲':'SELL ▼'}`);
+  toast(`RE-ENTRY: ${s.name} ${s.dir==='up'?'BUY ▲':'SELL ▼'}`);notify(`RE-ENTRY ${s.dir==='up'?'▲ BUY':'▼ SELL'} ${s.name} now`,`${s.E}m expiry · previous trade lost`,'sig-'+s.sym);if(alShown){$('#alOv').className='';alShown=null}
   if(S.sound&&actx){try{[660,880,1100,1320].forEach((f,k)=>{const o=actx.createOscillator(),g=actx.createGain(),t0=actx.currentTime+k*.18;o.type='square';o.frequency.value=f;o.connect(g);g.connect(actx.destination);g.gain.setValueAtTime(.22,t0);g.gain.exponentialRampToValueAtTime(.001,t0+.16);o.start(t0);o.stop(t0+.17)})}catch(e){}}
   try{navigator.vibrate&&navigator.vibrate([400,120,400,120,400])}catch(e){}
 }
 function onNewCandle(p,t){
   settle(p,t);if(WATCH[p.sym]&&t>=WATCH[p.sym].until)delete WATCH[p.sym];analyze(p);engulfCheck(p);rnCheck(p);
-  if(active.some(s=>s.sym===p.sym)||pauseAt(t,p.sym)||!inSess(p.sym,t))return;
+  const pre=PRE[p.sym]&&PRE[p.sym].t===t-60?PRE[p.sym].dir:null;   // a get ready was shown for the candle that just closed
+  if(active.some(s=>s.sym===p.sym)||pauseAt(t,p.sym)||!inSess(p.sym,t)){if(pre)notConfirmed(p,pauseAt(t,p.sym)?'Paused: '+pauseAt(t,p.sym)+'.':'');return}
   let dir=null,conf=0,why='';
   if(S.strategy==='engulf'){if(p.eg&&p.eg.all){dir=p.eg.dir;conf=10;why=p.eg.C.slice(0,4).map(x=>x.txt).join(' ')}}
   else if(S.strategy==='round'){const r=p.rn;if(r&&r.all&&(!S.rStrong||r.strong)){dir=r.dir;conf=r.strong?10:8;why=r.C.slice(0,4).map(x=>x.txt).join(' ')}}
   else if(p.an&&p.an.dir&&p.an.conf>=S.minConf){dir=p.an.dir;conf=p.an.conf;why=p.an.why.join(' ')}
-  if(!dir)return;
+  if(!dir){if(pre){const ck=S.strategy==='round'?p.rn:S.strategy==='engulf'?p.eg:null;notConfirmed(p,ck?'Failed: '+ck.C.filter(x=>!x.ok).map(x=>x.k).join(', ')+'.':'')}return}
   const s={id:t+p.sym,sym:p.sym,name:p.name,dir,conf,t0:t,E:S.exp,k:0,maxG:S.gales,mult:galeMult(),steps:[],dp:p.dp,why,strat:S.strategy,entry:p.c.at(-1).o};
   const w=WATCH[p.sym];
   if(S.reOn&&w&&t>=w.from&&t<w.until&&(!S.reSame||w.dir===dir)){s.re=true;delete WATCH[p.sym]}
   else if(S.reOn&&S.reMode==='only')s.shadow=true;
   active.push(s);
-  if(s.re)reAlert(s);else if(!s.shadow){beep(dir);toast(`${p.name}: ${dir==='up'?'BUY ▲':'SELL ▼'} · ${S.exp}m expiry`)}
+  if(s.re)reAlert(s);else if(!s.shadow){toast(`${p.name}: ${dir==='up'?'BUY ▲':'SELL ▼'} · ${S.exp}m expiry`);showAlert('sig',{name:p.name,dir,t0:t,sym:p.sym})}
 }
 
 /* ---------- websocket ---------- */
@@ -329,7 +390,7 @@ function connect(){
     if(m.msg_type==='candles'){const p=pairs[m.echo_req.ticks_history];if(!p)return;p.c=m.candles.map(x=>({t:+x.epoch,o:+x.open,h:+x.high,l:+x.low,c:+x.close}));analyze(p);engulfCheck(p);rnCheck(p)}
     if(m.msg_type==='ohlc'){const o=m.ohlc,p=pairs[o.symbol||o.underlying_symbol||(m.echo_req&&m.echo_req.ticks_history)];if(!p)return;offset=o.epoch-Date.now()/1000;
       const t=+o.open_time||Math.floor(+o.epoch/60)*60,k={t,o:+o.open,h:+o.high,l:+o.low,c:+o.close},last=p.c.at(-1);
-      if(last&&last.t===t)Object.assign(last,k);else if(!last||t>last.t){p.c.push(k);if(p.c.length>400)p.c.shift();onNewCandle(p,t)}}
+      if(last&&last.t===t){Object.assign(last,k);preCheck(p)}else if(!last||t>last.t){p.c.push(k);if(p.c.length>400)p.c.shift();onNewCandle(p,t)}}
   };
 }
 function setConn(on,t){$('#dot').classList.toggle('on',on);$('#conn').textContent=t}
@@ -443,6 +504,8 @@ function settingsHTML(){
     <small class="mut" style="display:block;margin-top:8px">Pause times (you can edit them):</small><input class="txt" id="news" value="${esc(S.news)}" placeholder="17:30 USD, 19:00 EUR" inputmode="text"></div>
   ${sl('newsWin','Pause before and after news','Minutes either side',5,30,5,S.newsWin)}</div>
   <div class="lbl">ENGULFING RULES (KEEP THE SAME AS THE BACKTESTER)</div><div class="card">${sl('body','Engulfing body size','× average of the last 10 candles',1,2.5,.1,S.body)}${sl('wick','Max wick on close side','',.1,.6,.05,S.wick)}${sl('vmin','Volatility min (ATR ratio)','',.3,1,.05,S.vmin)}${sl('vmax','Volatility max (ATR ratio)','',1.2,4,.1,S.vmax)}</div>
+  <div class="lbl">ALERTS</div><div class="card">${tg('pre','Get-ready alert (possible pair)','From 18 s into the candle: the forming candle would give a signal if it closed now. Open the pair, then trade only if the signal comes')}${tg('fsPre','Full screen for get ready','')}${tg('fsSig','Full screen for signals','Green BUY or red SELL across the whole screen, with a countdown')}${tg('notif','Phone notifications','Also when the screen is off or you are in another app. Keep the bot open in the background (do not swipe it away)')}
+  <button class="btn ghost" id="testAl">Test alerts and sound</button></div>
   <div class="lbl">OTHER</div><div class="card">${sl('minConf','Minimum score (10-indicator mode)','',4,10,1,S.minConf)}${tg('sound','Sound and vibration alerts','')}</div>
   <div class="card mut" style="font-size:13px"><b style="color:var(--ink)">Sessions (Maldives time).</b> ${SESSIONS.map(s=>`${s.name} ${s.mvt}${s.pairs.length?': '+s.pairs.map(x=>x.slice(3,6)+'/'+x.slice(6)).join(', '):': no trading'}`).join('. ')}.</div></div>`;
 }
@@ -490,12 +553,14 @@ document.addEventListener('click',e=>{
   const st=e.target.closest('[data-s]');if(st){S.strategy=st.dataset.s;save();$('#view').innerHTML='';render();return}
   const gg=e.target.closest('[data-g]');if(gg){S.gales=+gg.dataset.g;save();$('#view').innerHTML='';render();return}
   const mu=e.target.closest('[data-mu]');if(mu){S.mult=+mu.dataset.mu;save();$('#view').innerHTML='';render();return}
+  if(e.target.closest('#alOv')){$('#alOv').className='';alShown=null;return}
+  if(e.target.id==='testAl'){try{actx&&actx.state==='suspended'&&actx.resume()}catch(x){}const p=pairs[order[0]]||{name:'EUR/USD',sym:'test'};showAlert('pre',{name:p.name,dir:'up',end:now()+4,sym:'test'});setTimeout(()=>showAlert('sig',{name:p.name,dir:'down',t0:now(),sym:'test'}),4500);return}
   if(e.target.closest('#reOv')){$('#reOv').classList.remove('show');reShown=null;return}
   const rsb=e.target.closest('[data-rs]');if(rsb){S.rStep=+rsb.dataset.rs;save();recheck();$('#view').innerHTML='';render();return}
   const rtb=e.target.closest('[data-rt]');if(rtb){S.rTol=+rtb.dataset.rt;save();recheck();$('#view').innerHTML='';render();return}
   const rrb=e.target.closest('[data-rr]');if(rrb){S.rRsi=rrb.dataset.rr;save();recheck();$('#view').innerHTML='';render();return}
   const rm=e.target.closest('[data-rm]');if(rm){S.reMode=rm.dataset.rm;save();$('#view').innerHTML='';render();return}
-  const tg=e.target.closest('[data-tg]');if(tg){const k=tg.dataset.tg;S[k]=!S[k];save();tg.textContent=S[k]?'ON':'OFF';tg.className='status toggle '+(S[k]?'st-sig':'st-w');recheck();return}
+  const tg=e.target.closest('[data-tg]');if(tg){const k=tg.dataset.tg;S[k]=!S[k];save();tg.textContent=S[k]?'ON':'OFF';tg.className='status toggle '+(S[k]?'st-sig':'st-w');recheck();if(k==='notif'&&S[k]){if(typeof Notification==='undefined'){S.notif=false;save();toast('This browser has no notifications')}else Notification.requestPermission().then(r=>{if(r!=='granted'){S.notif=false;save();tg.textContent='OFF';tg.className='status toggle st-w';toast('Notifications are blocked: allow them for this site in Chrome settings')}else toast('Notifications on')})}return}
   if(e.target.id==='getNews'){getNews();return}
   const ni=e.target.closest('[data-ni]');if(ni){S.newsImp=ni.dataset.ni;save();$('#view').innerHTML='';render();if(S.newsDay)getNews();return}
   if(e.target.id==='clr'){LOG=[];save();render()}
@@ -503,7 +568,7 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('input',e=>{const k=e.target.dataset.k;if(k){S[k]=+e.target.value;$('#v_'+k).textContent=e.target.value;save();recheck()}if(e.target.id==='news'){S.news=e.target.value;save();recheck()}});
 $('#startBtn').onclick=()=>{try{actx=new(window.AudioContext||window.webkitAudioContext)()}catch(e){}$('#gate').remove();connect()};
-setInterval(()=>{$('#clock').textContent=new Date(now()*1000).toLocaleTimeString();render();if(reShown){const left=20-(now()-reShown.t0);if(left<=0){$('#reOv').classList.remove('show');reShown=null}else $('#reC').textContent=mmss(left)}},1000);
+setInterval(()=>{$('#clock').textContent=new Date(now()*1000).toLocaleTimeString();render();alTick();if(reShown){const left=20-(now()-reShown.t0);if(left<=0){$('#reOv').classList.remove('show');reShown=null}else $('#reC').textContent=mmss(left)}},1000);
 render();
 }
 </script>
