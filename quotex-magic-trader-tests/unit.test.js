@@ -154,4 +154,18 @@ test('repeated posts (each signal and result posted twice) are counted once — 
   const M2=[{id:1,t:t0,text:SIGTXT('EUR/USD','10:00','PUT','x','x','x')},{id:2,t:t0+900,text:'',pic:true},{id:3,t:t0+905,text:'WIN WITH GALE ✅'},{id:4,t:t0+930,text:'',pic:true},{id:5,t:t0+935,text:'WIN WITH GALE ✅'},{id:6,t:t0+1500,text:SIGTXT('EUR/USD','10:30','PUT','x','x','x')}];
   const A2=b2.MT.edge(M2);assert.equal(A2.posted.seq,'W?');assert.equal(A2.E[0].how,'WIN WITH GALE ✅');assert.equal(A2.gale,1);assert.equal(A2.dupR,2);
   const A=b2.MT.edge(M,{gapMin:90});assert.equal(A.n,7);assert.equal(A.posted.seq,'WLWWLLW');assert.equal(A.posted.pairs,1,'one real double loss');assert.equal(A.dupS,7);assert.equal(A.dupR,7);b2.close()});
+test('edge test: direct vs gale by signal number, and profit from the real counts',async()=>{const b=boot(),d=b.w.document;await ready(b,{auto:false});const MT=b.MT;
+  assert.deepEqual(['DIRECT WIN ✅','WIN WITH GALE ✅','WIN 1st GALE ✅','✅ WIN IN 2ND GALE','WIN ✅'].map(h=>MT.lvl({res:'win',how:h})),['d','g','g1','g2','d']);
+  assert.equal(MT.lvl({res:'win',how:'GAIN banner (picture)',pic:1}),'u');assert.equal(MT.lvl({res:'loss'}),'L');assert.equal(MT.lvl({res:null}),'q');
+  // $1, 85%, 2 gales x2: direct +0.85, gale1 +0.70, gale2 +0.40, loss −7
+  const M=MT.money({d:10,g1:2,g2:1,g:1,u:0,L:1,q:2},1,0.85,2,2);assert.equal(+M.withG.toFixed(2),+(8.5+1.4+0.4+0.4-7).toFixed(2));assert.equal(+M.noG.toFixed(2),+(8.5-5).toFixed(2));assert.equal(+M.withGq.toFixed(2),+(3.7-14).toFixed(2));
+  assert.equal(+MT.money({d:0,g1:1,g2:1,g:0,u:0,L:0,q:0},10,0.85,1,2).withG.toFixed(2),+(7-30).toFixed(2),'1 gale only: a gale-2 win is a full loss');
+  // sessions: #1 direct, gale1, loss · #2 ...
+  const LOSS="❌ Guys. We're continuing the analysis.",R=['DIRECT WIN ✅','WIN 1st GALE ✅',LOSS,'WIN WITH GALE ✅'];let id=1;const H=[],t0=1.8e9;
+  for(let k=0;k<4;k++)for(let i=0;i<2;i++){const t=t0+k*20000+i*1500;H.push({id:id++,t,text:SIGTXT('EUR/USD',vt(k*2+i),'PUT','x','x','x')},{id:id++,t:t+900,text:i==0?R[k]:'DIRECT WIN ✅'})}
+  const A=MT.edge(H,{gapMin:90});assert.deepEqual(A.sess.lv[0],{d:1,g1:1,g2:0,g:1,u:0,L:1,q:0});assert.deepEqual(A.sess.lv[1],{d:4,g1:0,g2:0,g:0,u:0,L:0,q:0});
+  b.run('');b.w.EDGE_SET=1;b.LS.mt_edge=JSON.stringify(Object.assign(A,{title:'T'}));const b2=boot(b.LS),d2=b2.w.document;b.close();await ready(b2,{auto:false});
+  const tx=d2.getElementById('edres').textContent;assert.match(tx,/Direct or with gale/);assert.match(tx,/Profit over this period — \$1 first trade, 85% payout, 2 gales ×2 \(full loss = \$7\.00\)/);
+  // #1: 0.85+0.70+0.40(gale unknown→gale2)−7 = −5.05
+  assert.match(tx,/#1−\$5\.05/);d2.getElementById('edstake').value='10';d2.getElementById('edstake').dispatchEvent(new b2.w.Event('input'));assert.match(d2.getElementById('edres').textContent,/#1−\$50\.50/);b2.close()});
 (async()=>{for(const [n,f] of T){try{await f();pass++;console.log('✔',n)}catch(e){fail++;console.log('✘',n,'\n   ',e&&e.stack||e)}}console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0)})();
