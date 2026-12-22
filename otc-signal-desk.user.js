@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.5.1
+// @version      2.5.2
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend-bounce or round-number rejection signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -62,9 +62,9 @@
    over 10 candles. 1, 3 and 5 are required; 5/5 = strong, 4/5 = normal.
    Reverse mode (this strategy only): the same setups, traded the opposite way.
    FOURTH STRATEGY: PIN BAR ACROSS TWO ROUND LINES (same signal candles and trade length as round number).
-   SELL: a RED pin bar whose UPPER wick crosses at least 2 round lines (every 5/10/20/50/100 points as
+   SELL: a pin bar (red or green) whose UPPER wick crosses at least 2 round lines (every 5/10/20/50/100 points as
    chosen, per pair if set; Auto = the smallest of those at least half the ATR): upper wick at least 2x the body and at least 60% of the candle, lower wick
-   at most 25%. BUY: a GREEN pin bar whose LOWER wick crosses at least 2 lines. A line counts when it
+   at most 25%. BUY: a pin bar (any colour) whose LOWER wick crosses at least 2 lines. A line counts when it
    lies between the body edge and the wick tip, and the candle must CLOSE below (SELL) / above (BUY) both. Judged when the candle closes (get-ready while it forms).
    LOG AND EXPORT: every setup is logged with its checks, RSI, payout and settings, including setups
    that were not shown (below your minimum strength, low payout, no edge, or the two strategies
@@ -342,7 +342,7 @@
       (cfg.rTrend ? (J.d < 0 ? 'Downtrend (EMA 20 below EMA 50). ' : 'Uptrend (EMA 20 above EMA 50). ') : '') + (cfg.rRsi !== 'off' && !isNaN(J.rs) ? `RSI ${J.rs.toFixed(1)}. ` : '') + J.m.txt + '.';
     return J;
   }
-  // pin bar whose wick crosses at least two round lines: red + upper wick = SELL, green + lower wick = BUY
+  // pin bar whose wick crosses at least two round lines: upper wick = SELL, lower wick = BUY (any colour)
   function judgePW(a, i, I) {
     const o = I.o[i], h = I.h[i], l = I.l[i], c = I.c[i], rg = h - l, body = Math.abs(c - o), top = Math.max(o, c), bot = Math.min(o, c), uw = h - top, lw = bot - l;
     const pt = Math.pow(10, -(a.dec || 5)), e = pt * 0.01, own = (cfg.pStepP || {})[a.nm];
@@ -353,22 +353,20 @@
     for (const d of (FD ? [FD] : [-1, 1])) {
       const wick = d < 0 ? uw : lw, other = d < 0 ? lw : uw, ratio = body > 0 ? wick / body : 99;
       const shape = rg > 0 && wick >= 2 * body && wick >= 0.6 * rg && other <= 0.25 * rg;
-      const colour = d < 0 ? c < o : c > o;
       const from = d < 0 ? top : l, to = d < 0 ? h : bot;                 // the wick, from the body edge to the tip
       const k0 = Math.ceil((from - e) / st), k1 = Math.floor((to + e) / st), n = Math.max(0, k1 - k0 + 1), lines = [];
       for (let k = k0; k <= k1 && lines.length < 6; k++) lines.push(px(a, k * st));
       const shut = n >= 2 && (d < 0 ? c < k0 * st - e : c > k1 * st + e);   // closed below (SELL) / above (BUY) every line the wick crossed
       const C = [
         { k: 'Pin bar: ' + (d < 0 ? 'upper' : 'lower') + ' wick ' + (body > 0 ? ratio.toFixed(1) + '× body' : 'on a doji') + ', ' + Math.round(rg ? wick / rg * 100 : 0) + '% of the candle', ok: shape },
-        { k: d < 0 ? 'Red candle' : 'Green candle', ok: colour },
         { k: `Wick crosses ${n} line${n === 1 ? '' : 's'}${n ? ' (' + lines.join(', ') + ')' : ''}, needs 2 · lines every ${px(a, st)} = ${stp} pts${how}`, ok: n >= 2 },
         { k: `Closed ${d < 0 ? 'below' : 'above'} both lines (close ${px(a, c)})`, ok: shut }];
-      const X = { d, C, n: C.filter(x => x.ok).length, lines: n, ratio, stp, sc: 5, ok: shape && colour && n >= 2 && shut };
+      const X = { d, C, n: C.filter(x => x.ok).length, lines: n, ratio, stp, sc: 5, ok: shape && n >= 2 && shut };
       if (!J || X.ok > J.ok || (X.ok === J.ok && X.n > J.n)) J = X;
     }
     J.m = cfg.mtf ? oneMin(a, I.t[i] + SP(), J.d) : { ok: true, txt: tfn(CP()) + ' check off' };
     J.base = J.ok && J.m.ok; J.sig = J.base; J.rs = I.rsi[i];
-    J.why = `${J.d < 0 ? 'Red pin bar with a long upper wick' : 'Green pin bar with a long lower wick'} (${J.ratio >= 99 ? 'doji body' : J.ratio.toFixed(1) + '× the body'}) that crossed ${J.lines} round lines, every ${px(a, st)}; closed at ${px(a, c)}. ${J.m.txt}.`;
+    J.why = `${J.d < 0 ? 'Pin bar with a long upper wick' : 'Pin bar with a long lower wick'} (${J.ratio >= 99 ? 'doji body' : J.ratio.toFixed(1) + '× the body'}) that crossed ${J.lines} round lines, every ${px(a, st)}; closed at ${px(a, c)}. ${J.m.txt}.`;
     return J;
   }
   function judgeBS(a, i, I) {
@@ -843,7 +841,7 @@
       <label style="margin-top:6px">Signal alert<select id="bg"><option value="window">Whole window</option><option value="panel">In the panel</option><option value="off">Off</option></select></label>
       <label class="chk"><input id="dn" type="checkbox">Desktop notification (shows over other windows)</label>
       <label style="margin-top:6px">Get-ready alert (before the candle closes)<select id="pr"><option value="desk">Panel + desktop notification</option><option value="panel">Panel only</option><option value="off">Off</option></select></label>
-      <div class="m" style="margin-top:6px" data-s="tb">Trend and Bounce are always required. Results count from the price after your delay.</div><div class="m" style="margin-top:6px" data-s="pw">Pin bar: red with a long upper wick = SELL, green with a long lower wick = BUY. Pick the line spacing that matches your chart (5 to 100 points, or per pair below). The wick (from the body to its tip) must cross at least 2 of those lines, and the candle must close below (SELL) or above (BUY) both of them. The signal comes only when the candle has closed. Minimum strength does not apply. Results count from the price after your delay.</div><div class="m" style="margin-top:6px" data-s="rn">Wick shape, wick on a round line and the push into it are always required. A point is the last decimal of the price (0.00001 on most pairs). Results count from the price after your delay.</div>
+      <div class="m" style="margin-top:6px" data-s="tb">Trend and Bounce are always required. Results count from the price after your delay.</div><div class="m" style="margin-top:6px" data-s="pw">Pin bar, any colour: a long upper wick = SELL, a long lower wick = BUY. Pick the line spacing that matches your chart (5 to 100 points, or per pair below). The wick (from the body to its tip) must cross at least 2 of those lines, and the candle must close below (SELL) or above (BUY) both of them. The signal comes only when the candle has closed. Minimum strength does not apply. Results count from the price after your delay.</div><div class="m" style="margin-top:6px" data-s="rn">Wick shape, wick on a round line and the push into it are always required. A point is the last decimal of the price (0.00001 on most pairs). Results count from the price after your delay.</div>
     </details>
     <details id="tgd"><summary>Telegram</summary>
       <div class="m" style="margin:6px 0">Your own bot: in Telegram, message @BotFather, send /newbot and copy the token here. Keep the token private.</div>
