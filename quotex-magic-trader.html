@@ -2477,13 +2477,13 @@ function alertNew_unused(s){const w=s.side=='BUY'?'CALL':'PUT';notify(w+' '+s.pa
 $('notif').onclick=async()=>{try{const r=await Notification.requestPermission();$('notif').textContent=r=='granted'?'Notifications on':'Notifications blocked'}catch(e){}};
 
 /* ---------- loss watch: alert on a LOSS post, then on the next signal ---------- */
-let armed=J('armed',null),SESS=J('sess',null);
+let armed=J('armed',null),SESS=(()=>{const v=LS[K('sess')];if(v&&v.trim().startsWith('{')){LS[K('sesn')]=v;delete LS[K('sess')]}return J('sesn',null)})();   // older version saved this over the Telegram login (mt_sess): move it back out
 function onSession(sp,t,text,live){if(sp.utc!=null&&LS[K('utc')]!==String(sp.utc)){LS[K('utc')]=String(sp.utc);paintTz()}
  const start=sp.hh!=null?chanToLocal(t,sp.hh,sp.mm,offMin(t,sp.hh,sp.mm)):t+(sp.mins||60)*60;
- SESS={t,name:sp.name,start,end:start+sp.durH*3600,n:0,cnt:sp.cnt,durH:sp.durH,title:text.split('\n').find(x=>/session/i.test(x))||sp.name};PUT('sess',SESS);paintArm();
+ SESS={t,name:sp.name,start,end:start+sp.durH*3600,n:0,cnt:sp.cnt,durH:sp.durH,title:text.split('\n').find(x=>/session/i.test(x))||sp.name};PUT('sesn',SESS);paintArm();
  if(live&&start>nowS()-600)bigAlert({kind:'ready',ss:SESS})}
 function sessPos(s){const lo=SESS?SESS.start-15*60:0;
- if(SESS&&s.entry>=lo&&s.entry<=SESS.end+3600){SESS.n=(SESS.n||0)+1;PUT('sess',SESS);s.sess=SESS.name;return SESS.n}
+ if(SESS&&s.entry>=lo&&s.entry<=SESS.end+3600){SESS.n=(SESS.n||0)+1;PUT('sesn',SESS);s.sess=SESS.name;return SESS.n}
  const pv=SIGS.find(x=>!x.test&&x.t<=s.t);return pv&&pv.pos&&s.t-pv.t<=90*60?pv.pos+1:1}
 function arm(t,text,s,inferred){armed={t,text,pair:s?s.pair:null,inferred:!!inferred};PUT('armed',armed);paintArm()}
 function disarm(){armed=null;PUT('armed',null);paintArm()}
@@ -2567,7 +2567,8 @@ async function onLive(ev){try{const m=ev.message;if(!m||!chan||String(ev.chatId)
 let wl=null;async function wake(){try{if('wakeLock'in navigator)wl=await navigator.wakeLock.request('screen')}catch(e){}}
 async function start(){if(!lockOK())throw new Error('another tab is already running this bot — close it first');
  LS[K('lock')]=JSON.stringify({id:tabId,t:Date.now()});setInterval(()=>{LS[K('lock')]=JSON.stringify({id:tabId,t:Date.now()})},4000);
- client=new TelegramClient(new StringSession(LS[K('sess')]||''),+$('aid').value,$('ahash').value.trim(),{useWSS:true,connectionRetries:10,deviceModel:'Web Browser',systemVersion:'1.0',appVersion:'1.0'});
+ let ss0=LS[K('sess')]||'';try{new StringSession(ss0)}catch(e){delete LS[K('sess')];ss0=''}
+ client=new TelegramClient(new StringSession(ss0),+$('aid').value,$('ahash').value.trim(),{useWSS:true,connectionRetries:10,deviceModel:'Web Browser',systemVersion:'1.0',appVersion:'1.0'});
  await client.start({phoneNumber:async()=>$('phone').value.trim(),phoneCode:()=>{st('Enter the code Telegram sent you, then press Log in');return ask('code')},password:()=>{st('Enter your 2-step password, then press Log in');return ask('pw')},onError:e=>st('Error: '+e.message)});
  LS[K('sess')]=client.session.save();['aid','ahash','phone'].forEach(k=>LS[K(k)]=$(k).value);
  client.addEventHandler(onLive,new NewMessage({}));['codeBox','pwBox'].forEach(i=>$(i).classList.add('hide'));['feedc'].forEach(i=>$(i).classList.remove('hide'));$('logout').classList.remove('hide');$('go').classList.add('hide');

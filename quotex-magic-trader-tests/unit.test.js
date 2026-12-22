@@ -127,7 +127,7 @@ test('session post: name, start in your time from "UTC-3", get-ready alert; firs
   const ov=d.getElementById('ov');assert.equal(ov.className,'ready');assert.match(ov.textContent,/OVERNIGHT SESSION.*starts .* your time.*lasts 3 h · 5–7 signals.*first 3 signals/);b.run("document.querySelector('#ov button').click()");
   assert.match(d.getElementById('tzst').textContent,/UTC−3/);assert.match(d.getElementById('arm1').textContent,/OVERNIGHT SESSION starts/);
   // signals inside the session (pretend the session started now)
-  ss.start=now()-60;ss.end=now()+3*3600;b.LS.mt_sess=JSON.stringify(ss);const b2=boot(b.LS),d2=b2.w.document;b.close();await ready(b2,{auto:false});const ov2=d2.getElementById('ov');
+  ss.start=now()-60;ss.end=now()+3*3600;b.LS.mt_sesn=JSON.stringify(ss);const b2=boot(b.LS),d2=b2.w.document;b.close();await ready(b2,{auto:false});const ov2=d2.getElementById('ov');
   const L=[];for(let i=1;i<=4;i++){await post(b2,10+i,liveU3(['EUR/USD','GBP/USD','USD/CHF','EUR/USD'][i-1]));L.push(ov2.style.display=='flex'?ov2.textContent:'');clearOv(b2)}
   assert.deepEqual([1,2,3,4].map(i=>S(b2,10+i).pos),[1,2,3,4]);assert.deepEqual([1,2,3,4].map(i=>!!S(b2,10+i).take),[true,true,true,false]);
   assert.match(L[0],/YOUR TRADE — signal #1 of the session \(OVERNIGHT SESSION\) · alerting #1–#3.*PUT EUR\/USD/);assert.match(L[2],/signal #3/);assert.equal(L[3],'','#4: no alert');
@@ -168,4 +168,8 @@ test('edge test: direct vs gale by signal number, and profit from the real count
   const tx=d2.getElementById('edres').textContent;assert.match(tx,/Direct or with gale/);assert.match(tx,/Profit over this period — \$1 first trade, 85% payout, 2 gales ×2 \(full loss = \$7\.00\)/);
   // #1: 0.85+0.70+0.40(gale unknown→gale2)−7 = −5.05
   assert.match(tx,/#1−\$5\.05/);d2.getElementById('edstake').value='10';d2.getElementById('edstake').dispatchEvent(new b2.w.Event('input'));assert.match(d2.getElementById('edres').textContent,/#1−\$50\.50/);b2.close()});
+test('the session tracker never overwrites the Telegram login; a login damaged by the older version is repaired',async()=>{const b=boot(),d=b.w.document;await ready(b,{auto:false});const tg='1AQAOMTQ5LjE1NC4xNjcuNTEBu_fake_login';b.LS.mt_sess=tg;
+  await post(b,1,SESSPOST('00:00'));assert.equal(b.LS.mt_sess,tg,'login untouched');assert.ok(JSON.parse(b.LS.mt_sesn).name,'tracker in its own key');b.close();
+  const L2={...b.LS};L2.mt_sess=JSON.stringify({t:1,name:'OVERNIGHT SESSION',start:1,end:2,n:0});delete L2.mt_sesn;const b2=boot(L2);await tick(300);
+  assert.equal(b2.LS.mt_sess,undefined,'damaged login removed (log in again)');assert.equal(JSON.parse(b2.LS.mt_sesn).name,'OVERNIGHT SESSION');assert.doesNotMatch(b2.w.document.getElementById('lst')?.textContent||'',/not valid/i);b2.close()});
 (async()=>{for(const [n,f] of T){try{await f();pass++;console.log('✔',n)}catch(e){fail++;console.log('✘',n,'\n   ',e&&e.stack||e)}}console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0)})();
