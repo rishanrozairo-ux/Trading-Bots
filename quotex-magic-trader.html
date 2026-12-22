@@ -79,7 +79,7 @@ table.an{width:100%;border-collapse:collapse;margin:8px 0;font-size:12px}table.a
 <div id="st" class="m" style="margin-top:6px"></div><pre id="dbg" class="m" style="white-space:pre-wrap"></pre>
 </div>
 <div class="card" id="cfg">
-<label>Telegram channel name (only this channel is read)</label><input id="ch" value="Magic Trader Signals" placeholder="e.g. Magic Trader Signals">
+<label>Telegram channel names — separate several with commas (only these are read)</label><input id="ch" value="Magic Trader Signals" placeholder="e.g. Magic Trader Signals, QUOTEX SIGNALS BOT">
 <button id="chgo" class="s">Find channel</button> <span id="chst" class="m"></span>
 <div class="g2" style="margin-top:8px">
 <div><label>Channel's clock vs yours</label><select id="tz"><option value="auto" selected>Auto-detect</option></select></div>
@@ -2303,8 +2303,8 @@ const nrm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]/g,''),sleep=ms=>new 
 const hms=t=>new Date(t*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'}),hm=t=>new Date(t*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
 const durf=s=>{s=Math.max(0,Math.round(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return(h?h+'h ':'')+(h||m?m+'m ':'')+x+'s'};
 const isToday=t=>new Date(t*1000).toDateString()==new Date().toDateString(),pad=n=>String(n).padStart(2,'0'),num=(id,d)=>{const v=parseFloat($(id).value);return isFinite(v)?v:d};
-let client=null,chan=null,pending={},lastId=0,polling=false,SIGS=J('sigs',[]),stat={live:'',poll:'',err:''};
-const done=new Set(SIGS.map(s=>s.id));
+let client=null,chan=null,CHANS=[],pending={},lastId=0,polling=false,SIGS=J('sigs',[]),stat={live:'',poll:'',err:''};
+const done=new Set(SIGS.map(s=>(s.ch||LS[K('chid')]||'')+':'+s.id));
 
 /* ---------- settings ---------- */
 (()=>{const s=$('tz');for(let v=-12;v<=14;v+=.5){const o=document.createElement('option');o.value=String(v);o.textContent=v>0?'Channel is '+v+' h behind me':v<0?'Channel is '+(-v)+' h ahead of me':'Same clock as mine';s.appendChild(o)}})();
@@ -2346,9 +2346,9 @@ function parseSession(raw){const t=clean(raw);if(!/session/i.test(t)||!/start/i.
 const chanToLocal=(postT,hh,mm,off)=>{const d=new Date(postT*1000),pm=d.getHours()*60+d.getMinutes();let lead=((hh*60+mm+off-pm)%1440+1440)%1440;if(lead>720)lead-=1440;return postT-d.getSeconds()+lead*60};
 // the channel sometimes posts the same result twice: count it once
 let lastRes=null;   // {res,t,sid: latest signal then, s: the signal it was put on}
-function dupRes(res,t,text){const ls=SIGS.find(x=>!x.test),sid=ls?ls.id:0,L=lastRes;if(L&&L.res==res&&L.sid==sid&&t-L.t<=600){L.t=t;
+function dupRes(res,t,text){const ls=SIGS.find(x=>!x.test&&mc(x)),sid=ls?ls.id:0,L=lastRes;if(L&&L.res==res&&L.sid==sid&&t-L.t<=600){L.t=t;
   if(text&&L.s&&L.s.chPic){L.s.chres=text;L.s.chPic=0;saveSigs();render();return 'detail'}return 'dup'}return ''}
-const noteRes=(res,t,s)=>{const ls=SIGS.find(x=>!x.test);lastRes={res,t,sid:ls?ls.id:0,s}};
+const noteRes=(res,t,s)=>{const ls=SIGS.find(x=>!x.test&&mc(x));lastRes={res,t,sid:ls?ls.id:0,s}};
 /* ---------- channel time → your time ---------- */
 // minutes to ADD to the channel's clock to get yours
 function offMin(postT,hh,mm){const v=$('tz').value;if(v!='auto')return Math.round(+v*60);
@@ -2367,17 +2367,18 @@ const SIG=id=>SIGS.find(s=>s.id===id),saveSigs=()=>{const cut=nowS()-3*86400;SIG
 function line(s,txt,cls){s.lines=s.lines||[];s.lines.push({t:nowS(),txt,cls:cls||''});saveSigs();render()}
 function setSt(s,st,txt,cls){s.status=st;if(txt)line(s,txt,cls);else{saveSigs();render()}}
 function log(s){const d=document.createElement('div');d.textContent=s;$('log').prepend(d);while($('log').childNodes.length>60)$('log').removeChild($('log').lastChild)}
-function onPost(m,live){if(!m||m.id==null||done.has(m.id))return null;done.add(m.id);if(m.id>lastId)lastId=m.id;
+function onPost(m,live){const r=onPost0(m,live);saveCh();return r}
+function onPost0(m,live){const dk=(chan?chan.id:'')+':'+(m&&m.id);if(!m||m.id==null||done.has(dk))return null;done.add(dk);if(m.id>lastId)lastId=m.id;
  const text=m.message||'',t=+m.date||nowS(),p=parseSig(text);
- if(!text.trim()&&isPic(m)){if(dupRes('win',t)){log(hms(t)+' · ignored — repeated GAIN banner');return null}const s=SIGS.find(x=>!x.test&&x.t<=t&&t-x.t<3600&&!x.chres);if(s){s.chres='GAIN banner (picture)';s.chPic=1;alRes(s.id,'win');saveSigs();render()}noteRes('win',t,s);winIn();return null}
- if(p.type!='signal'){const sp=parseSession(text);if(sp){onSession(sp,t,text,live);return null}const r=resultPost(text);const dr=r&&dupRes(r.res,t,r.text);if(dr){if(dr=='dup')log(hms(t)+' · ignored — repeated result post: '+r.text.slice(0,50));return null}if(r){const s=SIGS.find(x=>!x.test&&x.t<=t&&t-x.t<3600&&(!x.chres||x.chPic&&r.res=='win'));if(s){s.chres=r.text;s.chPic=0;alRes(s.id,r.res);saveSigs();render()}noteRes(r.res,t,s);
-  if(r.res=='loss'){const on=lossIn(t,r.text,s);if(live&&on&&$('amode').value=='loss')bigAlert({kind:'loss',t,text:r.text,s});else if(live)notify('LOSS posted'+($('amode').value=='loss'?' ('+lstreak+' of '+Math.max(1,num('lossn',1))+' in a row)':''),r.text)}else if(r.res=='win')winIn();return null}
+ if(!text.trim()&&isPic(m)){if(dupRes('win',t)){log(hms(t)+' · ignored — repeated GAIN banner');return null}const s=SIGS.find(x=>!x.test&&mc(x)&&x.t<=t&&t-x.t<3600&&!x.chres);if(s){s.chres='GAIN banner (picture)';s.chPic=1;alRes(s.id,'win');saveSigs();render()}noteRes('win',t,s);winIn();return null}
+ if(p.type!='signal'){const sp=parseSession(text);if(sp){onSession(sp,t,text,live);return null}const r=resultPost(text);const dr=r&&dupRes(r.res,t,r.text);if(dr){if(dr=='dup')log(hms(t)+' · ignored — repeated result post: '+r.text.slice(0,50));return null}if(r){const s=SIGS.find(x=>!x.test&&mc(x)&&x.t<=t&&t-x.t<3600&&(!x.chres||x.chPic&&r.res=='win'));if(s){s.chres=r.text;s.chPic=0;alRes(s.id,r.res);saveSigs();render()}noteRes(r.res,t,s);
+  if(r.res=='loss'){const on=lossIn(t,r.text,s);if(live&&on&&$('amode').value=='loss')bigAlert({kind:'loss',t,text:r.text,s,chT:chan&&chan.title,n:lstreak});else if(live)notify((CHANS.length>1&&chan?short(chan.title)+': ':'')+'LOSS posted'+($('amode').value=='loss'?' ('+lstreak+' of '+Math.max(1,num('lossn',1))+' in a row)':''),r.text)}else if(r.res=='win')winIn();return null}
   log(hms(t)+' · ignored — '+p.why+(text?': '+text.replace(/\s+/g,' ').slice(0,70):''));return null}
- const pv=SIGS.find(x=>!x.test),dup=pv&&pv.pair==p.pair&&pv.hh==p.hh&&pv.mm==p.mm&&pv.side==p.side&&Math.abs(t-pv.t)<=1800?pv:null;
+ const pv=SIGS.find(x=>!x.test&&mc(x)),dup=pv&&pv.pair==p.pair&&pv.hh==p.hh&&pv.mm==p.mm&&pv.side==p.side&&Math.abs(t-pv.t)<=1800?pv:null;
  if(dup){log(hms(t)+' · ignored — the same '+p.word+' '+p.pair+' '+pad(p.hh)+':'+pad(p.mm)+' signal was already posted at '+hms(dup.t));return null}
  const T=times(p,t);if(LS[K('tzdet')]!=String(T.off)){LS[K('tzdet')]=String(T.off);paintTz()}
- if(!armed&&$('infer').checked){const pv=SIGS.find(x=>!x.test&&x.t<=t&&t-x.t<3*3600);if(pv&&!pv.chres)lossIn(pv.t,'no WIN was posted for the '+pv.pair+' signal before this one',pv,1)}
- const s=Object.assign({id:m.id,t,text:text.slice(0,300),sym:'frx'+p.pair.replace('/',''),status:'new',lines:[]},p,T);
+ if(!armed&&$('infer').checked){const pv=SIGS.find(x=>!x.test&&mc(x)&&x.t<=t&&t-x.t<3*3600);if(pv&&!pv.chres)lossIn(pv.t,'no WIN was posted for the '+pv.pair+' signal before this one',pv,1)}
+ const s=Object.assign({id:SIGS.some(x=>x.id===m.id&&x.ch!==(chan&&chan.id))?(chan.id+':'+m.id):m.id,ch:chan?chan.id:null,chT:chan?chan.title:'',t,text:text.slice(0,300),sym:'frx'+p.pair.replace('/',''),status:'new',lines:[]},p,T);
  s.pos=sessPos(s);SIGS.unshift(s);if(armed){s.afterLoss=1;s.lossText=armed.text;s.lossT=armed.t;disarm()}
  const mode=$('amode').value,N=Math.max(1,num('firstn',3));s.take=mode=='loss'?!!s.afterLoss:mode=='first'?s.pos<=N:true;
  s.takeWhy=mode=='loss'?(lstreak>1?'after '+lstreak+' losses in a row':'first signal after a loss'):'signal #'+s.pos+' of the session'+(s.sess?' ('+s.sess+')':'')+(mode=='first'?' · alerting #1–#'+N:'');
@@ -2489,20 +2490,32 @@ function onSession(sp,t,text,live){if(sp.utc!=null&&LS[K('utc')]!==String(sp.utc
  if(live&&start>nowS()-600)bigAlert({kind:'ready',ss:SESS})}
 function sessPos(s){const lo=SESS?SESS.start-15*60:0;
  if(SESS&&s.entry>=lo&&s.entry<=SESS.end+3600){SESS.n=(SESS.n||0)+1;PUT('sesn',SESS);s.sess=SESS.name;return SESS.n}
- const pv=SIGS.find(x=>!x.test&&x.t<=s.t);return pv&&pv.pos&&s.t-pv.t<=90*60?pv.pos+1:1}
-let lstreak=+(LS[K('lstreak')]||0);const setStreak=v=>{lstreak=v;LS[K('lstreak')]=String(v);paintArm()};
+ const pv=SIGS.find(x=>!x.test&&mc(x)&&x.t<=s.t);return pv&&pv.pos&&s.t-pv.t<=90*60?pv.pos+1:1}
+let lstreak=+(LS[K('lstreak')]||0);const setStreak=v=>{lstreak=v;LS[K('lstreak')]=String(v);saveCh();paintArm()};
 // a loss posted (or inferred): count it; arm only once N in a row. Returns true when armed
 function lossIn(t,text,s,inferred){setStreak(lstreak+1);if(lstreak>=Math.max(1,num('lossn',1))){arm(t,text,s,inferred);return true}return false}
 function winIn(){if(lstreak)setStreak(0);if(armed)disarm()}
-function arm(t,text,s,inferred){armed={t,text,pair:s?s.pair:null,inferred:!!inferred};PUT('armed',armed);paintArm()}
-function disarm(){armed=null;PUT('armed',null);paintArm()}
+function arm(t,text,s,inferred){armed={t,text,pair:s?s.pair:null,inferred:!!inferred};PUT('armed',armed);saveCh();paintArm()}
+function disarm(){armed=null;PUT('armed',null);saveCh();paintArm()}
+/* ---------- several channels: each keeps its own loss count, session, time zone and read position ---------- */
+let CST=J('cst',{});const lastResM={};
+const mc=x=>!x.ch||!chan||x.ch===chan.id;   // the signal belongs to the channel being read
+function saveCh(){if(!chan)return;CST[chan.id]={armed,lstreak,sesn:SESS,utc:LS[K('utc')]??null,tzdet:LS[K('tzdet')]??null,lastId,title:chan.title};lastResM[chan.id]=lastRes;PUT('cst',CST)}
+function useCh(c){if(!c)return;if(chan&&chan.id===c.id){chan=c;return}if(!chan&&(LS[K('curch')]===c.id||!CST[c.id])){chan=c;LS[K('curch')]=c.id;saveCh();return}   // the saved state already belongs to this channel
+ saveCh();chan=c;LS[K('curch')]=c.id;const o=CST[c.id]||{};armed=o.armed||null;PUT('armed',armed);lstreak=+o.lstreak||0;LS[K('lstreak')]=String(lstreak);SESS=o.sesn||null;PUT('sesn',SESS);
+ ['utc','tzdet'].forEach(k=>{if(o[k]!=null)LS[K(k)]=o[k];else delete LS[K(k)]});lastId=+o.lastId||0;lastRes=lastResM[c.id]||null}
+function chStates(){saveCh();return CHANS.map(c=>Object.assign({c},CST[c.id]||{}))}
+(()=>{const c0=LS[K('chid')];if(c0&&!LS[K('curch')])LS[K('curch')]=c0;if(c0){SIGS.forEach(x=>{if(!x.ch)x.ch=c0});if(!CST[c0]){CST[c0]={armed,lstreak,sesn:SESS,utc:LS[K('utc')]??null,tzdet:LS[K('tzdet')]??null,lastId:0};PUT('cst',CST)}}})();   // from the one-channel version
+const short=t=>String(t||'').replace(/[^\p{L}\p{N} |.-]/gu,'').trim().slice(0,22).replace(/[\s|.\-]+$/,'');
 const AL=()=>J('al',[]);
 function alAdd(s){const L=AL().filter(x=>x.id!==s.id);L.unshift({id:s.id,t:s.t,pair:s.pair,word:s.word,lossT:s.lossT,pos:s.pos,mode:$('amode').value,res:null});PUT('al',L.filter(x=>x.t>nowS()-60*86400).slice(0,300))}
 function alRes(id,res){const L=AL(),x=L.find(y=>y.id===id);if(x){x.res=res;PUT('al',L);paintArm()}}
 function paintArm(){const mode=$('amode').value,N=Math.max(1,num('firstn',3)),c=$('arm1'),n=nowS();
  $('arml').textContent=mode=='loss'?'LOSS WATCH · after '+Math.max(1,num('lossn',1))+' loss'+(num('lossn',1)>1?'es':'')+' in a row':mode=='first'?'FIRST '+N+' SIGNALS OF EACH SESSION':'EVERY SIGNAL';
  if(mode=='loss'){c.className=armed?'bad':'m';const ss=SESS&&n<=SESS.end+3600?SESS:null,sl=ss?(n<ss.start?'⏰ '+ss.name+' starts '+hm(ss.start)+' your time (in '+durf(ss.start-n)+')':'🟢 '+ss.name+' running — until about '+hm(ss.end)+' · signals so far: '+(ss.n||0)):'No session announced right now.';
-  const LN=Math.max(1,num('lossn',1));c.textContent=armed?'🔴 '+(lstreak>1?lstreak+' LOSSES in a row':'LOSS posted')+' '+hm(armed.t)+(armed.pair?' ('+armed.pair+')':'')+' — the NEXT signal will alert as your trade':LN>1?'Losses in a row now: '+lstreak+' of '+LN+' — waiting…':'Waiting for the channel to post a loss…';$('arm2').textContent=(armed?'“'+armed.text+'” · ':'')+sl}
+  const LN=Math.max(1,num('lossn',1));if(CHANS.length>1){const st=chStates(),on=st.filter(x=>x.armed);c.className=on.length?'bad':'m';
+   c.textContent=on.length?'🔴 '+on.map(x=>short(x.c.title)+' — '+((+x.lstreak||0)>1?x.lstreak+' losses in a row':'loss posted')).join(' · ')+' — the NEXT signal there alerts as your trade':'Watching '+st.length+' channels for '+LN+' loss'+(LN>1?'es':'')+' in a row…';
+   $('arm2').textContent=st.map(x=>short(x.c.title)+': '+(x.armed?'🔴 armed':(+x.lstreak||0)+'/'+LN)).join(' · ')}else{c.textContent=armed?'🔴 '+(lstreak>1?lstreak+' LOSSES in a row':'LOSS posted')+' '+hm(armed.t)+(armed.pair?' ('+armed.pair+')':'')+' — the NEXT signal will alert as your trade':LN>1?'Losses in a row now: '+lstreak+' of '+LN+' — waiting…':'Waiting for the channel to post a loss…';$('arm2').textContent=(armed?'“'+armed.text+'” · ':'')+sl}}
  else{const ss=SESS&&n<=SESS.end+3600?SESS:null;c.className=ss?'good':'m';
   c.textContent=ss?(n<ss.start?'⏰ '+ss.name+' starts '+hm(ss.start)+' your time (in '+durf(ss.start-n)+')':'🟢 '+ss.name+' — until about '+hm(ss.end))+' · signals so far: '+(ss.n||0)+(mode=='first'?' (alerting #1–#'+N+')':''):'Waiting for the channel\'s next session announcement (sessions without one start after a 1.5 h gap)…';
   $('arm2').textContent=ss?(ss.durH+' h'+(ss.cnt?' · channel says '+ss.cnt+' signals':'')):''}
@@ -2510,15 +2523,15 @@ function paintArm(){const mode=$('amode').value,N=Math.max(1,num('firstn',3)),c=
  $('arm3').textContent=L.length?(mode=='loss'?'Signals after a loss':'Your alerted signals')+' (last 60 days): '+L.length+' · channel posted WIN for '+w+', LOSS for '+l+', nothing for '+(L.length-w-l)+(last?' · last: '+last.word+' '+last.pair+' '+new Date(last.t*1000).toLocaleString([],{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})+(last.res?' → '+last.res.toUpperCase():''):''):'Nothing alerted yet in this mode.'}
 let ovT=null;const ovQ=[];
 function bigAlert(a){ovQ.push(a);const s=a.s,w=s?(s.side=='BUY'?'CALL':'PUT'):'';
- if(a.kind=='ready')notify('⏰ '+a.ss.name+' starts '+hm(a.ss.start),'Lasts '+a.ss.durH+' h'+(a.ss.cnt?' · '+a.ss.cnt+' signals':''));else if(a.kind=='loss')notify('🔴 LOSS posted — next signal is your trade',a.text);else notify((a.kind=='take'?'🎯 YOUR TRADE: ':'Signal: ')+w+' '+s.pair,'Enter '+pad(s.hh)+':'+pad(s.mm)+' channel time = '+hm(s.entry)+' your time');
+ if(a.kind=='ready')notify('⏰ '+a.ss.name+' starts '+hm(a.ss.start),'Lasts '+a.ss.durH+' h'+(a.ss.cnt?' · '+a.ss.cnt+' signals':''));else if(a.kind=='loss')notify('🔴 '+(a.chT&&CHANS.length>1?short(a.chT)+': ':'')+(a.n>1?a.n+' LOSSES in a row':'LOSS posted')+' — next signal is your trade',a.text);else notify((a.kind=='take'?'🎯 YOUR TRADE: ':'Signal: ')+w+' '+s.pair+(s.chT&&CHANS.length>1?' · '+short(s.chT):''),'Enter '+pad(s.hh)+':'+pad(s.mm)+' channel time = '+hm(s.entry)+' your time');
  if($('ov').style.display!='flex')nextOv()}
 function nextOv(){clearInterval(ovT);const o=$('ov'),a=ovQ.shift();if(!a){o.style.display='none';try{speechSynthesis.cancel()}catch(e){}return}
  const s=a.s,w=s?(s.side=='BUY'?'CALL':'PUT'):'',A=(c,t)=>{const d=document.createElement('div');d.className=c;d.textContent=t;o.appendChild(d);return d};o.textContent='';o.style.display='flex';
  if(a.kind=='ready'){const ss=a.ss,N=Math.max(1,num('firstn',3));o.className='ready';A('big','⏰ '+ss.name);A('sub','starts '+hm(ss.start)+' your time');const cd=A('sub','');const tk=()=>{const d=ss.start-nowS();cd.textContent=d>0?'in '+durf(d):'started '+durf(-d)+' ago'};tk();ovT=setInterval(tk,1000);
   A('sub','lasts '+ss.durH+' h'+(ss.cnt?' · '+ss.cnt+' signals':''));const md=$('amode').value;A('m2',md=='first'?'The bot will alert the first '+N+' signals of this session':md=='loss'?'The bot will alert you when the channel posts a LOSS, then the next signal as your trade':'The bot will alert every signal');A('tx',ss.title);chime([523,659,784,1046]);say(ss.name.toLowerCase()+' starts at '+hm(ss.start))}
- else if(a.kind=='loss'){o.className='loss';A('big','🔴 LOSS');A('sub','The channel just posted a loss'+(s?' on '+s.pair:''));A('sub','➡ The NEXT signal is your trade — the bot will alert it');A('tx',a.text);
+ else if(a.kind=='loss'){o.className='loss';A('big','🔴 LOSS');A('sub',(a.chT&&CHANS.length>1?a.chT:'The channel')+' just posted '+(a.n>1?a.n+' losses in a row':'a loss')+(s?' (last on '+s.pair+')':''));A('sub','➡ The NEXT signal is your trade — the bot will alert it');A('tx',a.text);
   chime([392,330,262,392,330,262]);say('Loss posted. The next signal is your trade.')}
- else{o.className=s.side;A('lbl2',($('amode').value=='all'?'Signal — ':'🎯 YOUR TRADE — ')+(s.takeWhy||'first signal after a loss'));A('big',w+' '+s.pair+(s.otc?' OTC':''));
+ else{o.className=s.side;A('lbl2',($('amode').value=='all'?'Signal — ':'🎯 YOUR TRADE — ')+(s.takeWhy||'first signal after a loss'));A('big',w+' '+s.pair+(s.otc?' OTC':''));if(s.chT&&CHANS.length>1)A('sub','📣 '+s.chT);
   A('sub','Enter at '+pad(s.hh)+':'+pad(s.mm)+' (channel) = '+hm(s.entry)+' your time');const cd=A('sub age','');const tk=()=>{const d=s.entry-nowS();cd.textContent=d>0?'in '+durf(d):'entry time passed '+durf(-d)+' ago'};tk();ovT=setInterval(tk,1000);
   A('sub',s.len+'-min trade'+(s.gales?' · channel gales at '+[1,2].slice(0,s.gales).map(i=>hm(s.entry+i*s.len*60)).join(', '):''));if(s.afterLoss&&s.lossText&&$('amode').value=='loss')A('m2','after: “'+s.lossText+'” at '+hm(s.lossT));A('tx',s.text);
   chime(s.side=='BUY'?[660,880,1100,660,880,1100]:[1100,880,660,1100,880,660]);say((a.kind=='take'?'Your trade. ':'')+w+' '+s.pair.replace('/',' ')+', enter at '+hm(s.entry))}
@@ -2534,14 +2547,14 @@ function render(){const L=SIGS.filter(s=>isToday(s.t)),box=$('feed');box.textCon
  if(!L.length){const d=document.createElement('div');d.className='m';d.textContent='No signals yet today.';box.appendChild(d)}
  L.slice(0,60).forEach(s=>{const d=document.createElement('div');d.className='ev '+s.side+(s.status=='skipped'?' skip':'');
   const h=document.createElement('div'),b=document.createElement('b'),sp=document.createElement('span');b.className=s.side;b.textContent=(s.side=='BUY'?'🟢 CALL ':'🔴 PUT ')+s.pair+(s.otc?' OTC':'');
-  sp.className='m';sp.textContent='  enter '+hm(s.entry)+(s.test?'':' (channel '+pad(s.hh)+':'+pad(s.mm)+')')+' · '+(stTxt[s.status]||s.status);h.append(b);if(s.afterLoss){const k=document.createElement('span');k.className='bad';k.textContent=' 🎯 after a loss';h.append(k)}h.append(sp);d.appendChild(h);
+  sp.className='m';sp.textContent=(CHANS.length>1&&s.chT?'  '+short(s.chT)+' ·':'')+'  enter '+hm(s.entry)+(s.test?'':' (channel '+pad(s.hh)+':'+pad(s.mm)+')')+' · '+(stTxt[s.status]||s.status);h.append(b);if(s.afterLoss){const k=document.createElement('span');k.className='bad';k.textContent=' 🎯 after a loss';h.append(k)}h.append(sp);d.appendChild(h);
   (s.lines||[]).forEach(l=>{const x=document.createElement('div');x.className='st '+(l.cls||'');x.textContent=hms(l.t)+'  '+l.txt;d.appendChild(x)});
   if(s.chres){const x=document.createElement('div');x.className='st m';x.textContent='Channel says: '+s.chres;d.appendChild(x)}box.appendChild(d)});paint()}
 function paintSB(){const a=acct(),d=dday(),k=killed();$('sb1').textContent=k?'🛑 KILLED — no trades (tap Re-arm)':($('auto').checked?'🟢 AUTO-TRADE ON':'⚪ AUTO-TRADE OFF')+' · '+(a?a.dataset.type.toUpperCase()+' '+a.value:'Deriv not connected');
  $('kill').textContent=k?'▶ Re-arm bot':'🛑 KILL SWITCH';$('kill').style.background=k?'#2a7d2e':'#d62828';
  $('sb2').textContent='Balance: '+(bal==null?'—':(+bal).toFixed(2))+' · Today: '+d.n+' signals traded · '+d.t+' trades · '+d.w+'W / '+d.l+'L · P/L '+(d.pnl>=0?'+':'')+d.pnl.toFixed(2)+' · open '+getOpen().length;
  $('sb3').textContent='Stake $'+num('stake',1)+(+$('gales').value?' → gales $'+[1,2].slice(0,+$('gales').value).map(i=>r2(num('stake',1)*Math.pow(num('gmult',2),i))).join(' → $'):' (no gale)')+' · worst chain −$'+r2([0,1,2].slice(0,+$('gales').value+1).reduce((a,i)=>a+num('stake',1)*Math.pow(num('gmult',2),i),0))+' · daily loss limit $'+num('maxl',10);
- $('sb4').textContent='Telegram: '+(client&&client.connected?'connected':'not connected')+' · channel: '+(chan?chan.title:'not set')+(stat.poll?' · checked '+stat.poll:'')+(stat.err?' · '+stat.err:'')}
+ $('sb4').textContent='Telegram: '+(client&&client.connected?'connected':'not connected')+(CHANS.length>1?' · '+CHANS.length+' channels: '+CHANS.map(c=>short(c.title)).join(', '):' · channel: '+(chan?chan.title:'not set'))+(stat.poll?' · checked '+stat.poll:'')+(stat.err?' · '+stat.err:'')}
 function paint(){const n=nowS(),s=SIGS.filter(x=>(x.status=='scheduled'||x.afterLoss&&!$('auto').checked)&&x.entry>=n-30&&($('auto').checked||x.afterLoss)).sort((a,b)=>a.entry-b.entry)[0]||SIGS.find(x=>x.status=='running');$('nxt').classList.toggle('hide',!s);
  $('nxl').textContent=s&&s.afterLoss?'🎯 YOUR TRADE (first signal after a loss)':'NEXT TRADE';if(s){$('nx1').className='big '+s.side;$('nx1').textContent=(s.side=='BUY'?'CALL ':'PUT ')+s.pair;
   $('nx2').textContent=s.status=='running'?'▶ Trading now'+(s.lvl?' · gale '+s.lvl:''):'Enters '+hms(s.entry)+(s.entry>n?' · in '+durf(s.entry-n):'');
@@ -2563,18 +2576,19 @@ const lockOK=()=>{try{const l=JSON.parse(LS[K('lock')]||'null');return !l||l.id=
 const ask=k=>new Promise(r=>{$(k+'Box').classList.remove('hide');pending[k]=r});
 const bad=e=>{const m=String(e&&e.message||e);if(/AUTH_KEY_DUPLICATED|AUTH_KEY_UNREGISTERED|SESSION_REVOKED|SESSION_EXPIRED/.test(m)){delete LS[K('sess')];try{client.disconnect()}catch(x){}st('Saved login was reset. Close other tabs of this bot, then tap Log in for a new code.')}else st('Failed: '+m)};
 const floodSecs=e=>{const m=String((e&&(e.errorMessage||''))+' '+(e&&e.message||e)).match(/FLOOD_WAIT_(\d+)|wait of (\d+) seconds/i);return m?+(m[1]||m[2]):null};
-async function findChannel(){const want=nrm($('ch').value);if(!want){$('chst').textContent='Type the channel name first.';return null}if(!client){$('chst').textContent='Log in first.';return null}
+async function findChannel(){const names=$('ch').value.split(/[,;\n]+/).map(x=>x.trim()).filter(x=>nrm(x));if(!names.length){$('chst').textContent='Type the channel name first.';return null}if(!client){$('chst').textContent='Log in first.';return null}
  $('chst').textContent='Searching your chats…';let ds=[];try{ds=await client.getDialogs({limit:300});try{ds=ds.concat(await client.getDialogs({limit:150,folder:1}))}catch(e){}}catch(e){$('chst').textContent='Could not read your chats: '+e.message;return null}
- let L=ds.filter(d=>nrm(d.title).includes(want));const w2=nrm($('ch').value.split(/[|.]/)[0]);if(!L.length&&w2.length>=4&&w2!=want)L=ds.filter(d=>nrm(d.title).includes(w2));const d=L.find(x=>nrm(x.title)==want)||L.find(x=>x.isChannel)||L[0];
- if(!d){$('chst').textContent='❌ Not found in your chats — check the name (you must have joined the channel).';chan=null;paintSB();return null}
- const changed=!chan||chan.id!==String(d.id);chan={id:String(d.id),title:d.title,entity:d.entity};$('chst').textContent='✅ '+d.title+(L.length>1?' ('+L.length+' matches — using this one)':'');
- const was=LS[K('chid')];if(was&&was!==chan.id){['utc','tzdet','sesn','armed'].forEach(k=>delete LS[K(k)]);SESS=null;armed=null;paintTz();paintArm();log('New channel: '+d.title+' — time zone, session and loss watch start fresh')}LS[K('chid')]=chan.id;   // what was learned from one channel doesn't carry to another
- if(changed){lastId=0;await loadHistory()}paintSB();return chan}
+ const found=[],miss=[];for(const nm of names){const want=nrm(nm);let L=ds.filter(d=>nrm(d.title).includes(want));const w2=nrm(nm.split(/[|.]/)[0]);if(!L.length&&w2.length>=4&&w2!=want)L=ds.filter(d=>nrm(d.title).includes(w2));
+  const d=L.find(x=>nrm(x.title)==want)||L.find(x=>x.isChannel)||L[0];if(!d){miss.push(nm);continue}if(!found.some(f=>f.id===String(d.id)))found.push({id:String(d.id),title:d.title,entity:d.entity})}
+ if(!found.length){$('chst').textContent='❌ Not found in your chats — check the name'+(names.length>1?'s':'')+' (you must have joined the channel).';CHANS=[];chan=null;paintSB();return null}
+ const old=new Set(CHANS.map(c=>c.id));CHANS=found;$('chst').textContent=found.map(c=>'✅ '+c.title).join('\n')+(miss.length?'\n❌ not found: '+miss.join(', '):'');LS[K('chid')]=found[0].id;
+ for(const c of found)if(!old.has(c.id)){if(!CST[c.id])log('Watching '+c.title+' — its own loss count, time zone and session');await loadHistory(c)}
+ useCh(found[0]);paintSB();paintArm();paintTz();return found[0]}
 // recent posts: a signal whose entry time is still ahead is scheduled; older ones are only listed
-async function loadHistory(){if(!chan)return;try{const ms=await client.getMessages(chan.entity,{limit:30});[...ms].filter(Boolean).sort((a,b)=>a.id-b.id).forEach(m=>{if(isToday(+m.date))onPost(m,false);if(m.id>lastId)lastId=m.id})}catch(e){stat.err='history: '+e.message}render()}
-async function poll(){if(!chan||polling||!client)return;polling=true;try{const ms=await client.getMessages(chan.entity,{limit:10});[...ms].filter(m=>m&&m.id>lastId).sort((a,b)=>a.id-b.id).forEach(m=>onPost(m,true));stat.poll=new Date().toLocaleTimeString();stat.err=''}
+async function loadHistory(c){c=c||chan;if(!c)return;try{const ms=await client.getMessages(c.entity,{limit:30});useCh(c);[...ms].filter(Boolean).sort((a,b)=>a.id-b.id).forEach(m=>{if(isToday(+m.date))onPost(m,false);if(m.id>lastId)lastId=m.id})}catch(e){stat.err='history: '+e.message}render()}
+let pollI=0;async function poll(){if(!CHANS.length||polling||!client)return;polling=true;const c=CHANS[pollI++%CHANS.length];try{const ms=await client.getMessages(c.entity,{limit:10});useCh(c);[...ms].filter(m=>m&&m.id>lastId).sort((a,b)=>a.id-b.id).forEach(m=>onPost(m,true));stat.poll=new Date().toLocaleTimeString();stat.err=''}
  catch(e){const s=floodSecs(e);stat.err=s!=null?'Telegram asked to wait '+s+'s':'check failed: '+String(e.message||e).slice(0,60);if(s)await sleep(Math.min(s+1,300)*1000)}finally{polling=false}}
-async function onLive(ev){try{const m=ev.message;if(!m||!chan||String(ev.chatId)!==chan.id)return;stat.live=new Date().toLocaleTimeString();onPost(m,true)}catch(e){console.error(e)}}
+async function onLive(ev){try{const m=ev.message,c=m&&CHANS.find(x=>x.id===String(ev.chatId));if(!c)return;useCh(c);stat.live=new Date().toLocaleTimeString();onPost(m,true)}catch(e){console.error(e)}}
 let wl=null;async function wake(){try{if('wakeLock'in navigator)wl=await navigator.wakeLock.request('screen')}catch(e){}}
 async function start(){if(!lockOK())throw new Error('another tab is already running this bot — close it first');
  LS[K('lock')]=JSON.stringify({id:tabId,t:Date.now()});setInterval(()=>{LS[K('lock')]=JSON.stringify({id:tabId,t:Date.now()})},4000);
@@ -2597,7 +2611,7 @@ $('tbtn').onclick=()=>{const p=parseSig($('tmsg').value);if(p.type!='signal'){co
  if(s.status=='scheduled'){if(nowS()-s.entry>num('late',20)){s.status='skipped';(s.lines=s.lines||[]).push({t:nowS(),txt:'⏭ Not traded — the page was closed at its entry time',cls:'bad'})}else schedule(s)}});saveSigs()})();
 ['amode','firstn','lossn'].forEach(i=>$(i).addEventListener('change',()=>{paintArm();try{edRender()}catch(e){}}));
 /* ---------- edge test: the channel's own WIN / LOSS record from past posts ---------- */
-let EDGE=J('edge',null),edBusy=false;
+let EDGE=J('edge',null),EDGES=J('edges',[]),edBusy=false;
 function edge(msgs,opt){opt=opt||{};const E=[],RR=[];let ns=0,dupS=0,dupR=0;[...msgs].sort((a,b)=>a.t-b.t||a.id-b.id).forEach(m=>{const p=parseSig(m.text||'');if(p.type=='signal'){
   const k=p.pair+'|'+p.hh+':'+p.mm+'|'+p.side;const pv=E[E.length-1];if(pv&&pv.k==k&&m.t-pv.t<=1800){dupS++;return}E.push({k,id:m.id,t:m.t,pair:p.pair,word:p.word,res:null,how:'',ns});ns=0;return}
   if(parseSession(m.text||'')){ns=1;return}
@@ -2641,8 +2655,8 @@ function sessions(E,gap){E.forEach(x=>delete x.pos);const S=[];let cur=null,last
  const lv=[];E.forEach(x=>{if(!x.pos)return;const k=Math.min(x.pos,30)-1;const c=lv[k]||(lv[k]={d:0,g1:0,g2:0,g:0,u:0,L:0,q:0});c[lvl(x)]++});for(let i=0;i<lv.length;i++)lv[i]=lv[i]||{d:0,g1:0,g2:0,g:0,u:0,L:0,q:0};
  return{lv,ann:S.filter(s=>s.ann).length,n:S.length,avg:S.length?Math.round(10*E.length/S.length)/10:0,pos,afterLoss:al,afterWin:aw,ll,s2,maxRun,startL,best,worst,
   list:S.slice(-120).map(s=>({t:s.t,nDay:s.nDay,seq:s.sig.map(e=>R(e)+(e.res=='win'&&/gale/i.test(e.how)?'g':'')),pairs:s.sig.map(e=>e.word+' '+e.pair)}))}}
-async function fetchHist(days,max){const since=nowS()-days*86400,out=[];let off=0;max=max||20000;
- while(out.length<max){let ms;try{ms=await client.getMessages(chan.entity,{limit:100,offsetId:off})}catch(e){const s=floodSecs(e);if(s!=null&&s<=180){$('edst').textContent='Telegram asked to wait '+s+' s — waiting…';await sleep((s+1)*1000);continue}throw e}
+async function fetchHist(days,max,c){c=c||chan;const since=nowS()-days*86400,out=[];let off=0;max=max||20000;
+ while(out.length<max){let ms;try{ms=await client.getMessages(c.entity,{limit:100,offsetId:off})}catch(e){const s=floodSecs(e);if(s!=null&&s<=180){$('edst').textContent='Telegram asked to wait '+s+' s — waiting…';await sleep((s+1)*1000);continue}throw e}
   ms=[...(ms||[])].filter(Boolean);if(!ms.length)break;for(const m of ms){if(+m.date<since)return out;out.push({id:m.id,t:+m.date,text:String(m.message||'').slice(0,300),pic:isPic(m)})}
   off=ms[ms.length-1].id;$('edst').textContent='Reading… '+out.length+' posts, back to '+new Date(ms[ms.length-1].date*1000).toLocaleDateString();await sleep(350)}return out}
 const pct=(a,b)=>a+b?Math.round(100*a/(a+b))+'%':'—';
@@ -2665,6 +2679,17 @@ function streakBlock(A,el){const box=el('div'),{s,P,G,m}=mcfg(),N=Math.max(1,num
  const v=el('div','verd');if(best)v.append(el('div',best.v>0?'good':'bad','Best with gales (20+ results): after '+best.n+' loss'+(best.n>1?'es':'')+' in a row → '+f$(best.v)+' over this period, win rate '+best.p+'%'+(best.v>0?'':' — still a loss')));
  const few=R.filter(({c})=>{const w=c.d+c.g1+c.g2+c.g+c.u;return w+c.L>0&&w+c.L<20}).map(x=>x.n);if(few.length)v.append(el('div','m','Rows with fewer than 20 results ('+few.join(', ')+') are too small to trust.'));
  v.append(el('div','m','Your setting: alert after '+N+' loss'+(N>1?'es':'')+' in a row (highlighted). Change it on the Setup tab.'));box.appendChild(v);return box}
+function allBlock(el){const box=el('div'),{s,P,G,m}=mcfg(),N=Math.max(1,num('lossn',1));
+ box.appendChild(el('div',null,null)).appendChild(el('b',null,'All channels — after '+N+'+ loss'+(N>1?'es':'')+' in a row'));
+ box.appendChild(el('div','m','Your setting N = '+N+' (Setup tab). $'+s+' first trade, '+Math.round(P*100)+'% payout, '+G+' gales ×'+m+'. Tap a channel for its full details below.'));
+ const t=el('table','an'),h=el('tr');['Channel','Signals','Win rate (all)','After '+N+'+: signals','Win rate','With gales','No gale'].forEach(x=>h.appendChild(el('th',null,x)));t.appendChild(h);
+ EDGES.map(A=>{const all=lvSum(A.lvS||[],0),c=lvSum(A.lvS||[],N),M=money(c,s,P,G,m);return{A,all,c,M}}).sort((a,b)=>b.M.withG-a.M.withG).forEach(({A,all,c,M})=>{const r=el('tr');r.style.cursor='pointer';if(EDGE&&A.chId===EDGE.chId)r.style.outline='2px solid #f59e0b';
+  r.onclick=()=>{EDGE=A;try{PUT('edge',EDGE)}catch(e){}edRender()};const p=wr(c),pa=wr(all);
+  [short(A.title)||'?',A.n,pa==null?'—':pa+'%',nSig(c)].forEach(x=>r.appendChild(el('td',null,String(x))));r.appendChild(el('td',p==null?'':p>(pa||0)?'good':p<(pa||0)?'bad':'',p==null?'—':p+'%'+(c.d+c.g1+c.g2+c.g+c.u+c.L<20?' (few)':'')));
+  [M.withG,M.noG].forEach(v=>{const td=el('td',v>0?'good':v<0?'bad':'',f$(v));td.style.whiteSpace='nowrap';r.appendChild(td)});t.appendChild(r)});box.appendChild(t);
+ if(EDGE)box.appendChild(el('div','m','Showing details for: '+EDGE.title));return box}
+function allText(){if(EDGES.length<2)return[];const{s,P,G,m}=mcfg(),N=Math.max(1,num('lossn',1));return['ALL CHANNELS — after '+N+'+ losses in a row ($'+s+', '+Math.round(P*100)+'%, '+G+' gales ×'+m+')',
+ ...EDGES.map(A=>{const all=lvSum(A.lvS||[],0),c=lvSum(A.lvS||[],N),M=money(c,s,P,G,m);return'  '+A.title+': '+A.n+' signals, win rate '+(wr(all)??'—')+'% · after '+N+'+: '+nSig(c)+' signals, '+(wr(c)??'—')+'% · with gales '+f$(M.withG)+' · no gale '+f$(M.noG)}),'']}
 function sessText(Q){const c=b=>b.W+'/'+(b.W+b.L)+(b.p==null?'':' ('+b.p+'%)')+(b['?']?' +'+b['?']+' no result':'');
  return['Sessions: '+Q.n+' (about '+Q.avg+' signals each)','  win rate by signal number in the session — #1: '+c(Q.pos[0])+' · #2: '+c(Q.pos[1])+' · #3: '+c(Q.pos[2])+' · #4+: '+c(Q.pos[3]),
   '  within a session: after a loss the next won '+c(Q.afterLoss)+' · after a win '+c(Q.afterWin)+' · 2 losses in a row '+Q.ll+' time(s), in '+Q.s2+' session(s) · longest run '+Q.maxRun+' · sessions starting with a loss '+Q.startL,
@@ -2709,18 +2734,23 @@ if(A.sess){const sbx=el('div'),Q=A.sess,cell=b=>b.W+b.L?b.p+'% ('+b.W+'/'+(b.W+b
    s.seq.forEach((x,i)=>{d.appendChild(el('span',x[0]=='W'?'good':x[0]=='L'?'bad':'m',' #'+(i+1)+(x[0]=='W'?(x[1]?'✔g':'✔'):x[0]=='L'?'✘':'?')))});sd.appendChild(d)});sbx.appendChild(sd);
   box.insertBefore(sbx,box.children[1]);box.insertBefore(el('b',null,'All signals in a row'),sbx.nextSibling)}
  if(A.lvS)box.insertBefore(streakBlock(A,el),box.children[1]);
+ if(EDGES.length>1)box.insertBefore(allBlock(el),box.children[0]);
  box.appendChild(el('div','m brk','Direct wins '+A.direct+' · wins with gale '+A.gale+' · last signals (oldest → newest): '+R.seq.slice(-60)));
  const ss=el('details');ss.appendChild(el('summary',null,'Signal by signal'));[...A.E].reverse().slice(0,150).forEach(e=>ss.appendChild(el('div',e.res=='win'?'good':e.res=='loss'?'bad':'m',new Date(e.t*1000).toLocaleString([],{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})+' · '+e.word+' '+e.pair+' → '+(e.res?e.how:'no result posted'))));box.appendChild(ss)}
-$('edgo').onclick=async()=>{if(edBusy)return;if(!client){$('edst').textContent='Log in to Telegram first (Setup tab).';return}if(!chan&&!(await findChannel())){$('edst').textContent='Channel not found — check the name on the Setup tab.';return}
- edBusy=true;$('edgo').disabled=true;try{const ms=await fetchHist(+$('eddays').value||30);if(!ms.length){$('edst').textContent='No posts found in that period.';return}
-  const A=edge(ms,{gapMin:+$('edgap').value});A.title=chan.title;if(!A.n){$('edst').textContent='Read '+ms.length+' posts but found no signals.';return}EDGE=A;try{PUT('edge',A)}catch(e){}$('edst').textContent='✅ Read '+ms.length+' posts.';edRender()}
+$('edgo').onclick=async()=>{if(edBusy)return;if(!client){$('edst').textContent='Log in to Telegram first (Setup tab).';return}if(!CHANS.length&&!(await findChannel())){$('edst').textContent='Channel not found — check the name on the Setup tab.';return}
+ edBusy=true;$('edgo').disabled=true;const out=[],errs=[],L=[...CHANS];try{for(let i=0;i<L.length;i++){const c=L[i];try{$('edst').textContent='Reading '+c.title+(L.length>1?' ('+(i+1)+' of '+L.length+')':'')+'…';
+   const ms=await fetchHist(+$('eddays').value||30,0,c);if(!ms.length){errs.push(c.title+': no posts');continue}const A=edge(ms,{gapMin:+$('edgap').value});A.title=c.title;A.chId=c.id;if(!A.n){errs.push(c.title+': '+ms.length+' posts but no signals it can read');continue}out.push(A)}
+  catch(e){errs.push(c.title+': '+String(e.message||e).slice(0,80))}}
+  if(!out.length){$('edst').textContent='Nothing to show — '+errs.join(' · ');return}
+  const keep=EDGE&&out.find(a=>a.chId===EDGE.chId);EDGES=out;EDGE=keep||out[0];try{PUT('edges',EDGES)}catch(e){}try{PUT('edge',EDGE)}catch(e){}
+  $('edst').textContent='✅ Read '+out.length+' channel'+(out.length>1?'s':'')+(errs.length?' · ⚠ '+errs.join(' · '):'');edRender()}
  catch(e){$('edst').textContent='Failed: '+String(e.message||e).slice(0,120)}finally{edBusy=false;$('edgo').disabled=false}};
-$('edcp').onclick=async()=>{const t=edText(EDGE);try{await navigator.clipboard.writeText(t);$('edst').textContent='Copied — paste it to Claude to go through it.'}catch(e){const a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();try{document.execCommand('copy')}catch(x){}a.remove();$('edst').textContent='Copied.'}};
+$('edcp').onclick=async()=>{const t=EDGES.length>1?[...allText(),...EDGES.filter(A=>!EDGE||A.chId!==EDGE.chId).map(A=>[edText(A).split('\n')[0],...streakText(A)].join('\n')),'— full details: '+(EDGE?EDGE.title:'')+' —',edText(EDGE)].join('\n\n'):edText(EDGE);try{await navigator.clipboard.writeText(t);$('edst').textContent='Copied — paste it to Claude to go through it.'}catch(e){const a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();try{document.execCommand('copy')}catch(x){}a.remove();$('edst').textContent='Copied.'}};
 ['edstake','edpay'].forEach(i=>$(i).addEventListener('input',()=>edRender()));
 edRender();
 
 render();paintSB();paintTz();paintArm();
 if(LS[K('sess')]&&$('aid').value&&$('ahash').value){st('Resuming session…');start().catch(bad)}
-window.MT={get lstreak(){return lstreak},get lvl(){return lvl},get money(){return money},parseSession,get SESS(){return SESS},edge,edRender,get EDGE(){return EDGE},get armed(){return armed},arm,disarm,AL,bigAlert,parseSig,resultPost,times,offMin,onPost,settle,place,monitor,probe,startChain,blockMsg,render,paint,paintSB,get SIGS(){return SIGS},setChan(c){chan=c},onLive,poll,findChannel,timers,getOpen,dday};
+window.MT={get lstreak(){return lstreak},get lvl(){return lvl},get money(){return money},parseSession,get SESS(){return SESS},edge,edRender,get EDGE(){return EDGE},get armed(){return armed},arm,disarm,AL,bigAlert,parseSig,resultPost,times,offMin,onPost,settle,place,monitor,probe,startChain,blockMsg,render,paint,paintSB,get SIGS(){return SIGS},setChan(c){CHANS=[c];useCh(c)},get CHANS(){return CHANS},useCh,onLive,poll,findChannel,timers,getOpen,dday};
 </script>
 </body></html>

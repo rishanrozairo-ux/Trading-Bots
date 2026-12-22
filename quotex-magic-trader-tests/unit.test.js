@@ -91,7 +91,7 @@ test('edge test: 2 losses in a row, longest losing run, win rate after a loss',(
 test('edge test reads the channel page by page and shows the result',async()=>{const b=boot();await ready(b,{auto:false,mode:'loss'});const d=b.w.document;let id=1;const M=[],t0=now()-20*86400;
   for(let i=0;i<40;i++){const t=t0+i*7200,r=i%5==1||i%5==2?'L':'W';M.push({id:id++,date:t,message:SIGTXT('EUR/USD','10:00','PUT','10:05','x','x')});M.push({id:id++,date:t+600,message:r=='W'?'DIRECT WIN ✅':'LOSS ❌'})}
   b.w.__all=M.reverse();b.run('client={getMessages:async(e,o)=>window.__all.filter(m=>!o.offsetId||m.id<o.offsetId).slice(0,o.limit)}');d.getElementById('edgo').click();
-  assert.ok(await until(()=>/Read 80 posts/.test(d.getElementById('edst').textContent),6000),d.getElementById('edst').textContent);
+  assert.ok(await until(()=>/Read 1 channel/.test(d.getElementById('edst').textContent),6000),d.getElementById('edst').textContent);
   const R=JSON.parse(b.LS.mt_edge).posted;assert.equal(R.pairs,8);assert.equal(R.maxRun,2);assert.equal(R.afterLoss.p,50);
   assert.match(d.getElementById('edres').textContent,/2 losses in a row: 8 times · longest losing streak: 2/);assert.match(d.getElementById('edres').textContent,/After a loss, the next signal won 8 of 16 \(50%\) vs 60% for all signals → worse than average/);b.close()});
 test('the channel\'s real win/loss posts: ❌ sentence = loss, GAIN banner picture = win',async()=>{const b=boot(),d=b.w.document;
@@ -195,7 +195,7 @@ test('another channel\'s format (QUOTEX SIGNALS BOT 5M): NZDCHF-OTC / M5 / 02:05
 test('switching to another channel resets the learned time zone, session and loss watch',async()=>{const b=boot(),d=b.w.document;await ready(b,{auto:false});
   b.LS.mt_chid='-1001';b.LS.mt_utc='-180';b.LS.mt_armed=JSON.stringify({t:1,text:'❌'});
   b.run("client={getDialogs:async()=>[{id:'-2002',title:'QUOTEX SIGNALS BOT 5M🤖',isChannel:true,entity:{}}],getMessages:async()=>[]}");d.getElementById('ch').value='QUOTEX SIGNALS BOT';
-  const c=await b.MT.findChannel();assert.equal(c.id,'-2002');assert.equal(b.LS.mt_utc,undefined);assert.equal(b.LS.mt_armed,undefined);assert.equal(b.LS.mt_chid,'-2002');assert.match(d.getElementById('log').textContent,/New channel/);
+  const c=await b.MT.findChannel();assert.equal(c.id,'-2002');assert.equal(b.LS.mt_utc,undefined);assert.equal(b.MT.armed,null);assert.equal(b.LS.mt_chid,'-2002');assert.match(d.getElementById('log').textContent,/Watching QUOTEX/);
   b.LS.mt_utc='-180';await b.MT.findChannel();assert.equal(b.LS.mt_utc,'-180','same channel again: kept');b.close()});
 test('live: alert only after N losses in a row; a WIN resets the count; a lost "your trade" keeps you armed',async()=>{const b=boot(),d=b.w.document;await ready(b,{auto:false});const ov=d.getElementById('ov'),shut=()=>clearOv(b),open=()=>ov.style.display=='flex';
   d.getElementById('lossn').value='2';d.getElementById('lossn').dispatchEvent(new b.w.Event('change'));assert.match(d.getElementById('arml').textContent,/after 2 losses in a row/);
@@ -205,4 +205,21 @@ test('live: alert only after N losses in a row; a WIN resets the count; a lost "
   await sig(2);assert.ok(open());assert.match(ov.textContent,/YOUR TRADE — after 2 losses in a row/);shut();
   await post(b,id++,'💔 Loss');assert.equal(b.MT.lstreak,3);assert.ok(b.MT.armed,'streak 3 ≥ 2: next signal alerts too');shut();await sig(3);assert.ok(open());shut();
   await post(b,id++,'WIN ✅');assert.equal(b.MT.lstreak,0);await sig(4);assert.ok(!open());await post(b,id++,'💔 Loss');assert.ok(!open());assert.equal(b.MT.armed,null);b.close()});
+test('several channels: each has its own loss count; the same message number in two channels; alerts name the channel; edge test compares them',async()=>{const b=boot(),d=b.w.document;await ready(b,{auto:false});
+  const Q5=(pair,hhmm,dir)=>`💳 ${pair}\n🔥 M5\n⌛ ${hhmm}:00\n🔽 ${dir}\n💸 Payout: 83.0%`,nowHM=()=>{const x=new Date(Date.now()-8*3600e3);return pad(x.getUTCHours()+5>23?x.getUTCHours()-19:x.getUTCHours()+5)+':'+pad(x.getUTCMinutes())};
+  b.w.__H={'-1001':[],'-2002':[]};b.run("client={getDialogs:async()=>[{id:'-1001',title:'Magic Trader Signals. 📊',isChannel:true,entity:'-1001'},{id:'-2002',title:'QUOTEX SIGNALS BOT 5M🤖',isChannel:true,entity:'-2002'}],getMessages:async(e,o)=>(window.__H[e]||[]).filter(m=>!o.offsetId||m.id<o.offsetId).slice(0,o.limit)}");
+  d.getElementById('ch').value='Magic Trader Signals, QUOTEX SIGNALS BOT, Nope Channel';d.getElementById('lossn').value='2';d.getElementById('lossn').dispatchEvent(new b.w.Event('change'));
+  await b.MT.findChannel();assert.deepEqual(b.MT.CHANS.map(c=>c.id),['-1001','-2002']);assert.match(d.getElementById('chst').textContent,/✅ Magic Trader.*✅ QUOTEX.*not found: Nope Channel/s);
+  const ov=d.getElementById('ov'),open=()=>ov.style.display=='flex',shut=()=>clearOv(b),A=(id,msg)=>b.MT.onLive({chatId:'-1001',message:{id,date:now(),message:msg}}),B=(id,msg)=>b.MT.onLive({chatId:'-2002',message:{id,date:now(),message:msg}});
+  await A(5,live('EUR/USD'));await B(5,Q5('NZDCHF-OTC',nowHM(),'put'));assert.equal(b.MT.SIGS.length,2,'same message number in both channels: both read');
+  await A(6,"❌ Guys. We're continuing the analysis.");await B(6,'💔 Loss');assert.ok(!open(),'1 of 2 in each channel');assert.match(d.getElementById('arm2').textContent,/Magic Trader Signals: 1\/2 · QUOTEX SIGNALS BOT 5M: 1\/2/);
+  await A(7,live('GBP/USD','CALL'));await A(8,"❌ Guys. We're continuing the analysis.");
+  assert.equal(ov.className,'loss');assert.match(ov.textContent,/Magic Trader Signals\. 📊 just posted 2 losses in a row/);shut();assert.match(d.getElementById('arm1').textContent,/Magic Trader Signals — 2 losses in a row/);
+  await B(7,Q5('EURNZD-OTC',nowHM(),'call'));assert.ok(!open(),'B is only at 1 of 2');await A(9,live('USD/CHF'));assert.ok(open());assert.match(ov.textContent,/YOUR TRADE — after 2 losses in a row.*USD\/CHF.*📣 Magic Trader Signals/);shut();
+  await B(8,'💔 Loss');assert.equal(ov.className,'loss');assert.match(ov.textContent,/QUOTEX SIGNALS BOT 5M🤖 just posted 2 losses/);shut();
+  // edge test over both
+  let id=1;const t0=now()-5*86400;['-1001','-2002'].forEach((ch,k)=>{const H=[];for(let i=0;i<30;i++){const t=t0+i*3000,r=i%4==1||i%4==2?'L':'W';H.push({id:id++,date:t,message:k?Q5('NZDCHF-OTC',vt(i),'put'):SIGTXT('EUR/USD',vt(i),'PUT','x','x','x')},{id:id++,date:t+900,message:r=='W'?(k?'WIN ✅¹':'DIRECT WIN ✅'):(k?'💔 Loss':'LOSS ❌')})}b.w.__H[ch]=H.reverse()});
+  d.getElementById('edgo').click();assert.ok(await until(()=>/Read 2 channels/.test(d.getElementById('edst').textContent),8000),d.getElementById('edst').textContent);
+  const tx=d.getElementById('edres').textContent;assert.match(tx,/All channels — after 2\+ losses in a row/);assert.match(tx,/Magic Trader Signals/);assert.match(tx,/QUOTEX SIGNALS BOT 5M/);
+  const rows=[...d.querySelectorAll('#edres table')[0].querySelectorAll('tr')].slice(1);assert.equal(rows.length,2);rows.find(r=>/QUOTEX/.test(r.textContent)).click();assert.match(d.getElementById('edres').textContent,/Showing details for: QUOTEX/);b.close()});
 (async()=>{for(const [n,f] of T){try{await f();pass++;console.log('✔',n)}catch(e){fail++;console.log('✘',n,'\n   ',e&&e.stack||e)}}console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0)})();
