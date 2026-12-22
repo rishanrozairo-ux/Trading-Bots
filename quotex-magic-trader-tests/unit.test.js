@@ -180,4 +180,21 @@ test('default flow: session post → get-ready alert; LOSS → loss alert; next 
   await post(b,3,"❌ Guys. We're continuing the analysis.");assert.equal(ov.className,'loss');shut();
   await post(b,4,live('GBP/USD','CALL'));assert.equal(ov.style.display,'flex');assert.match(ov.textContent,/YOUR TRADE — first signal after a loss.*CALL GBP\/USD/);shut();
   await post(b,5,live('USD/CHF'));assert.notEqual(ov.style.display,'flex');b.close()});
+test('another channel\'s format (QUOTEX SIGNALS BOT 5M): NZDCHF-OTC / M5 / 02:05:00 / put; "💔 Loss"; "WIN ✅²" = gale 2; after-a-loss profit rows',async()=>{const b=boot(),MT=b.MT;
+  const Q5=(pair,hhmm,dir)=>`💳 ${pair}\n🔥 M5\n⌛ ${hhmm}:00\n🔽 ${dir}\n\n🚦 Tendência: venda\n📈 Bkt: 69.87\n💸 Payout: 83.0%\n\n🔗 REGISTER HERE\nCode : (MrSHEKO) 50% Deposit bounus`;
+  assert.deepEqual(MT.parseSig(Q5('NZDCHF-OTC','02:05','put')),{type:'signal',pair:'NZD/CHF',otc:true,side:'SELL',word:'PUT',hh:2,mm:5,len:5,gales:0});
+  assert.equal(MT.parseSig(Q5('EURNZD-OTC','02:30','call')).side,'BUY');assert.equal(MT.parseSig('QUOTEX SIGNALS BOT 5M register 10:00 call').type,undefined,'QUOTEX is not a pair');
+  assert.equal(MT.resultPost('💔 Loss').res,'loss');assert.deepEqual([MT.resultPost('WIN ✅²').gale,MT.resultPost('WIN ✅¹').gale,MT.resultPost('WIN ✅').gale],[2,1,0]);
+  assert.deepEqual(['WIN ✅²','WIN ✅¹','WIN ✅'].map(h=>MT.lvl({res:'win',how:MT.resultPost(h).text})),['g2','g1','d']);
+  // history: W L W2 L L W1 W  → after a loss: W2, L, W1 · after 2 losses: W1
+  const R=['WIN ✅','💔 Loss','WIN ✅²','💔 Loss','💔 Loss','WIN ✅¹','WIN ✅'];let id=1;const H=[],t0=1.8e9;R.forEach((r,i)=>{const t=t0+i*1500;H.push({id:id++,t,text:Q5('NZDCHF-OTC',vt(i),'put')},{id:id++,t:t+1200,text:r})});
+  const A=MT.edge(H,{gapMin:90});assert.equal(A.posted.seq,'WLWLLWW');assert.deepEqual(A.sess.lvAL,{d:0,g1:1,g2:1,g:0,u:0,L:1,q:0});assert.deepEqual(A.sess.lvAL2,{d:0,g1:1,g2:0,g:0,u:0,L:0,q:0});
+  b.LS.mt_edge=JSON.stringify(Object.assign(A,{title:'QUOTEX SIGNALS BOT 5M'}));const b2=boot(b.LS);b.close();await ready(b2,{auto:false});const tx=b2.w.document.getElementById('edres').textContent;
+  // after a loss with gales: +0.70 (g1) +0.40 (g2) −7 = −5.90
+  assert.match(tx,/➡ After a loss−\$5\.90/);assert.match(tx,/➡ After 2 losses in a row/);assert.equal(b2.MT.resultPost('HOW TO MAKE MONEY? - START HERE!!'),null);b2.close()});
+test('switching to another channel resets the learned time zone, session and loss watch',async()=>{const b=boot(),d=b.w.document;await ready(b,{auto:false});
+  b.LS.mt_chid='-1001';b.LS.mt_utc='-180';b.LS.mt_armed=JSON.stringify({t:1,text:'❌'});
+  b.run("client={getDialogs:async()=>[{id:'-2002',title:'QUOTEX SIGNALS BOT 5M🤖',isChannel:true,entity:{}}],getMessages:async()=>[]}");d.getElementById('ch').value='QUOTEX SIGNALS BOT';
+  const c=await b.MT.findChannel();assert.equal(c.id,'-2002');assert.equal(b.LS.mt_utc,undefined);assert.equal(b.LS.mt_armed,undefined);assert.equal(b.LS.mt_chid,'-2002');assert.match(d.getElementById('log').textContent,/New channel/);
+  b.LS.mt_utc='-180';await b.MT.findChannel();assert.equal(b.LS.mt_utc,'-180','same channel again: kept');b.close()});
 (async()=>{for(const [n,f] of T){try{await f();pass++;console.log('✔',n)}catch(e){fail++;console.log('✘',n,'\n   ',e&&e.stack||e)}}console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0)})();
