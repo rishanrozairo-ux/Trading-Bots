@@ -93,7 +93,7 @@ test('edge test reads the channel page by page and shows the result',async()=>{c
   b.w.__all=M.reverse();b.run('client={getMessages:async(e,o)=>window.__all.filter(m=>!o.offsetId||m.id<o.offsetId).slice(0,o.limit)}');d.getElementById('edgo').click();
   assert.ok(await until(()=>/Read 1 channel/.test(d.getElementById('edst').textContent),6000),d.getElementById('edst').textContent);
   const R=JSON.parse(b.LS.mt_edge).posted;assert.equal(R.pairs,8);assert.equal(R.maxRun,2);assert.equal(R.afterLoss.p,50);
-  assert.match(d.getElementById('edres').textContent,/2 losses in a row: 8 times · longest losing streak: 2/);assert.match(d.getElementById('edres').textContent,/After a loss, the next signal won 8 of 16 \(50%\) vs 60% for all signals → worse than average/);b.close()});
+  assert.match(d.getElementById('edres').textContent,/Every signal, no gale/);assert.match(d.getElementById('edres').textContent,/24 of 40 won \(60%\) → \+\$4\.40 over the period/);b.close()});
 test('the channel\'s real win/loss posts: ❌ sentence = loss, GAIN banner picture = win',async()=>{const b=boot(),d=b.w.document;
   const LOSS="❌ Guys. We're continuing the analysis.",SIG2="💰 5 minute expiration\nNZD/USD; 01:10; PUT 🟥\n\n🕐 TIME TO 01:15\n1st GALE —> TIME TO 01:20\n2nd GALE — TIME TO 01:25\n\n📲 Click to open the broker\n🙋‍♂️ Don't know how to trade yet? Click here";
   assert.equal(b.MT.resultPost(LOSS).res,'loss');assert.deepEqual(b.MT.parseSig(SIG2),{type:'signal',pair:'NZD/USD',otc:false,side:'SELL',word:'PUT',hh:1,mm:10,len:5,gales:2});
@@ -165,9 +165,8 @@ test('edge test: direct vs gale by signal number, and profit from the real count
   for(let k=0;k<4;k++)for(let i=0;i<2;i++){const t=t0+k*20000+i*1500;H.push({id:id++,t,text:SIGTXT('EUR/USD',vt(k*2+i),'PUT','x','x','x')},{id:id++,t:t+900,text:i==0?R[k]:'DIRECT WIN ✅'})}
   const A=MT.edge(H,{gapMin:90});assert.deepEqual(A.sess.lv[0],{d:1,g1:1,g2:0,g:1,u:0,L:1,q:0});assert.deepEqual(A.sess.lv[1],{d:4,g1:0,g2:0,g:0,u:0,L:0,q:0});
   b.run('');b.w.EDGE_SET=1;b.LS.mt_edge=JSON.stringify(Object.assign(A,{title:'T'}));const b2=boot(b.LS),d2=b2.w.document;b.close();await ready(b2,{auto:false});
-  const tx=d2.getElementById('edres').textContent;assert.match(tx,/Direct or with gale/);assert.match(tx,/Profit over this period — \$1 first trade, 85% payout, 2 gales ×2 \(full loss = \$7\.00\)/);
-  // #1: 0.85+0.70+0.40(gale unknown→gale2)−7 = −5.05
-  assert.match(tx,/#1−\$5\.05/);d2.getElementById('edstake').value='10';d2.getElementById('edstake').dispatchEvent(new b2.w.Event('input'));assert.match(d2.getElementById('edres').textContent,/#1−\$50\.50/);b2.close()});
+  const tx=d2.getElementById('edres').textContent,ng=A.ng,cnt=c=>ng.split(c).length-1,W=cnt('W'),lost=cnt('G')+cnt('U')+cnt('L'),pf=x=>(x<0?'−$':'+$')+Math.abs(x).toFixed(2);
+  assert.ok(cnt('G')>=2,'gale wins are losses with no gale');assert.ok(tx.includes(pf(W*0.85-lost)),tx);d2.getElementById('edstake').value='10';d2.getElementById('edstake').dispatchEvent(new b2.w.Event('input'));assert.ok(d2.getElementById('edres').textContent.includes(pf((W*0.85-lost)*10)));b2.close()});
 test('the session tracker never overwrites the Telegram login; a login damaged by the older version is repaired',async()=>{const b=boot(),d=b.w.document;await ready(b,{auto:false});const tg='1AQAOMTQ5LjE1NC4xNjcuNTEBu_fake_login';b.LS.mt_sess=tg;
   await post(b,1,SESSPOST('00:00'));assert.equal(b.LS.mt_sess,tg,'login untouched');assert.ok(JSON.parse(b.LS.mt_sesn).name,'tracker in its own key');b.close();
   const L2={...b.LS};L2.mt_sess=JSON.stringify({t:1,name:'OVERNIGHT SESSION',start:1,end:2,n:0});delete L2.mt_sesn;const b2=boot(L2);await tick(300);
@@ -191,7 +190,7 @@ test('another channel\'s format (QUOTEX SIGNALS BOT 5M): NZDCHF-OTC / M5 / 02:05
   const A=MT.edge(H,{gapMin:90});assert.equal(A.posted.seq,'WLWLLWW');assert.deepEqual(A.lvS[1],{d:0,g1:0,g2:1,g:0,u:0,L:1,q:0});assert.deepEqual(A.lvS[2],{d:0,g1:1,g2:0,g:0,u:0,L:0,q:0});
   b.LS.mt_edge=JSON.stringify(Object.assign(A,{title:'QUOTEX SIGNALS BOT 5M'}));const b2=boot(b.LS);b.close();await ready(b2,{auto:false});const tx=b2.w.document.getElementById('edres').textContent;
   // after a loss with gales: +0.70 (g1) +0.40 (g2) −7 = −5.90
-  assert.match(tx,/After N losses in a row/);assert.match(tx,/1\+32167%0110.*1\+−\$5\.90/,'after 1+: W2, L, W1 → +0.40+0.70−7');assert.match(tx,/2\+\+\$0\.70/);assert.equal(b2.MT.resultPost('HOW TO MAKE MONEY? - START HERE!!'),null);b2.close()});
+  assert.equal(A.ng,'WLGLLGW');assert.match(tx,/QUOTEX SIGNALS BOT 5M725 \(2 gale\)28\.6%−\$3\.30/,'2 direct wins, the gale wins count as losses');assert.equal(b2.MT.resultPost('HOW TO MAKE MONEY? - START HERE!!'),null);b2.close()});
 test('switching to another channel resets the learned time zone, session and loss watch',async()=>{const b=boot(),d=b.w.document;await ready(b,{auto:false});
   b.LS.mt_chid='-1001';b.LS.mt_utc='-180';b.LS.mt_armed=JSON.stringify({t:1,text:'❌'});
   b.run("client={getDialogs:async()=>[{id:'-2002',title:'QUOTEX SIGNALS BOT 5M🤖',isChannel:true,entity:{}}],getMessages:async()=>[]}");d.getElementById('ch').value='QUOTEX SIGNALS BOT';
@@ -220,8 +219,8 @@ test('several channels: each has its own loss count; the same message number in 
   // edge test over both
   let id=1;const t0=now()-5*86400;['-1001','-2002'].forEach((ch,k)=>{const H=[];for(let i=0;i<30;i++){const t=t0+i*3000,r=i%4==1||i%4==2?'L':'W';H.push({id:id++,date:t,message:k?Q5('NZDCHF-OTC',vt(i),'put'):SIGTXT('EUR/USD',vt(i),'PUT','x','x','x')},{id:id++,date:t+900,message:r=='W'?(k?'WIN ✅¹':'DIRECT WIN ✅'):(k?'💔 Loss':'LOSS ❌')})}b.w.__H[ch]=H.reverse()});
   d.getElementById('edgo').click();assert.ok(await until(()=>/Read 2 channels/.test(d.getElementById('edst').textContent),8000),d.getElementById('edst').textContent);
-  const tx=d.getElementById('edres').textContent;assert.match(tx,/All channels — after 2\+ losses in a row/);assert.match(tx,/Magic Trader Signals/);assert.match(tx,/QUOTEX SIGNALS BOT 5M/);
-  const rows=[...d.querySelectorAll('#edres table')[0].querySelectorAll('tr')].slice(1);assert.equal(rows.length,2);rows.find(r=>/QUOTEX/.test(r.textContent)).click();assert.match(d.getElementById('edres').textContent,/Showing details for: QUOTEX/);b.close()});
+  const tx=d.getElementById('edres').textContent;assert.match(tx,/All channels together: 15 of 60 won \(25%\) → −\$32\.25/);assert.match(tx,/Magic Trader Signals/);assert.match(tx,/QUOTEX SIGNALS BOT 5M/);
+  const rows=[...d.querySelectorAll('#edres table')[0].querySelectorAll('tr')].slice(1);assert.equal(rows.length,3);rows.find(r=>/QUOTEX/.test(r.textContent)).click();assert.match(d.getElementById('edres').textContent,/Signal by signal — QUOTEX/);b.close()});
 test('find channels: Telegram search → check readability → add by @username (no joining) → its signals alert',async()=>{const b=boot(),d=b.w.document;await ready(b,{auto:false});
   const Q5=(pair,hhmm,dir)=>`💳 ${pair}\n🔥 M5\n⌛ ${hhmm}:00\n🔽 ${dir}\n💸 Payout: 83.0%`;let id=1;const H=[];for(let i=0;i<20;i++){const t=now()-86400+i*3000;H.push({id:id++,date:t,message:Q5('NZDCHF-OTC',vt(i),'put')},{id:id++,date:t+900,message:i%3?'WIN ✅':'💔 Loss'})}
   b.w.__QX=H.reverse();assert.equal(b.MT.uname('@qx5m'),'qx5m');assert.equal(b.MT.uname('https://t.me/qx5m'),'qx5m');assert.equal(b.MT.uname('Magic Trader Signals'),null);
@@ -238,9 +237,9 @@ test('each channel\'s gale count comes from its own WIN posts: only ✅¹ → 1 
   const Q5=(hhmm)=>`💳 NZDCHF-OTC\n🔥 M5\n⌛ ${hhmm}:00\n🔽 put`,mk=(res)=>{let id=1;const H=[];res.forEach((r,i)=>{const t=1.8e9+i*1500;H.push({id:id++,t,text:Q5(vt(i))},{id:id++,t:t+1200,text:r})});return H};
   const A1=MT.edge(mk(['WIN ✅','💔 Loss','WIN ✅¹','💔 Loss','💔 Loss','WIN ✅'])),A0=MT.edge(mk(['WIN ✅','💔 Loss','WIN ✅','💔 Loss','💔 Loss','WIN ✅']));
   A1.title='One Gale Bot';A1.chId='-1';A0.title='Plain Bot';A0.chId='-2';b.LS.mt_edges=JSON.stringify([A1,A0]);b.LS.mt_edge=JSON.stringify(A1);const b2=boot(b.LS),d=b2.w.document;b.close();await ready(b2,{auto:false});
-  const tx=d.getElementById('edres').textContent;assert.match(tx,/1 gale \(from its WIN posts\)/);
-  // after 1+: One Gale: +0.70 (gale 1) −3 (1+2) +0.85 = −1.45 · Plain: +0.85 −1 +0.85 = +0.70
-  assert.match(tx,/Plain Bot0[\d%]*.*\+\$0\.70/);assert.match(tx,/One Gale Bot1[\d%]*.*−\$1\.45/);b2.close()});
+  const tx=d.getElementById('edres').textContent;
+  // no gale: Plain 3 won 3 lost → −0.45 · One Gale: the ✅¹ win is a loss → 2 won 4 lost → −2.30
+  assert.match(tx,/Plain Bot63350%−\$0\.45/);assert.match(tx,/One Gale Bot624 \(1 gale\)33\.3%−\$2\.30/);b2.close()});
 test('QUOTEX AO VIVO and @Secret_Quotex_Bot formats: OTCq pairs, RESULT boxes with "WIN 1 MTG"/"LOSS 1 MTG", a chart picture right after the signal is not a win',async()=>{const b=boot(),d=b.w.document,MT=b.MT;
   const AO=(pair,hhmm,dir)=>`QUOTEX AO VIVO\n💳 ${pair}\n🔥 M1\n⌛ ${hhmm}:00\n🔼 ${dir}\n\n↳Main Channel @unstoppable_trader\n1MTG BOT @quotex0o  @binollaofficiall\n@pocketoption0o\n↳https://broker-qx.pro/sign-up/?lid=468148`;
   const SQ=(pair,hhmm,dir)=>`@Secret_Quotex_Bot\n╭━━━━━━━ ◥◆◤ ━━━━━━━╮\n┃ 📊 PAIR      ➔ ${pair}\n┃ 🕐 TIME      ➔ ${hhmm}\n┃ ⏳ EXPIRY    ➔ M1\n┃ 🟢 DIRECTION ➔ ${dir}\n┃ 🎯 PRICE     ➔ 1.27809\n╰━━━━━━━ ◢◆◣ ━━━━━━━╯\n\n------ Trade Summary ------\n✅ Success Rate : 64.29%\n❌ Loss Rate : 35.71%\n---------------------------\n↳\n✅ Signal Sent Successfully`;
