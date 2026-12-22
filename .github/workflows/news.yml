@@ -1,0 +1,30 @@
+# Saves this week's economic calendar (Forex Factory's public feed) as news.json,
+# so the Live Pairs bot's "Get today's news" button can read it from this site.
+name: Daily economic calendar
+on:
+  schedule:
+    - cron: '17 0 * * *'
+    - cron: '17 12 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: news
+  cancel-in-progress: false
+jobs:
+  news:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download this week's calendar
+        run: |
+          curl -fsSL --retry 3 -A "Mozilla/5.0 (compatible; trading-bots-calendar)" \
+            https://nfs.faireconomy.media/ff_calendar_thisweek.json -o news.tmp
+          jq -e 'type == "array" and length > 0' news.tmp > /dev/null
+          mv news.tmp news.json
+      - name: Save it if it changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add news.json
+          git diff --cached --quiet || { git commit -m "Update economic calendar"; git push; }

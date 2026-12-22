@@ -118,7 +118,7 @@ const SESSIONS=[
   {name:'Quiet hours',mvt:'02:00–05:00',from:21,to:24,pairs:[]}];
 const $=s=>document.querySelector(s);
 const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let S={reOn:true,reMode:'highlight',reWin:3,reSame:true,strategy:'score',exp:1,minConf:7,payout:82,sound:true,fav:[],gales:0,mult:0,skipHour:true,skipHalf:false,news:'',newsWin:10,body:1.2,wick:0.3,vmin:0.7,vmax:2,rStep:0,rTol:2,rRsi:'room',rTrend:false,rStrong:false};
+let S={reOn:true,reMode:'highlight',reWin:3,reSame:true,strategy:'score',exp:1,minConf:7,payout:82,sound:true,fav:[],gales:0,mult:0,skipHour:true,skipHalf:false,news:'',newsWin:10,newsImp:'high',newsDay:'',newsSrc:'',newsEv:[],body:1.2,wick:0.3,vmin:0.7,vmax:2,rStep:0,rTol:2,rRsi:'room',rTrend:false,rStrong:false};
 const KS='lprn_set',KL='lprn_log';
 try{const own=localStorage.getItem(KS);Object.assign(S,JSON.parse(own||localStorage.getItem('lpo_set')||'{}'));if(!own){S.strategy='round';S.exp=3}}catch(e){}
 let LOG=[];try{LOG=JSON.parse(localStorage.getItem(KL)||localStorage.getItem('lpo_log')||'[]')}catch(e){}
@@ -130,13 +130,33 @@ const SNAME=()=>S.strategy==='round'?'Round-number rejection':S.strategy==='engu
 const galeMult=()=>S.mult||+((1+S.payout/100)/(S.payout/100)).toFixed(2);
 function sessAt(ts){const h=new Date(ts*1000).getUTCHours();return SESSIONS.find(s=>h>=s.from&&h<s.to)}
 function mvtMinutes(ts){const d=new Date(ts*1000);return((d.getUTCHours()+5)%24)*60+d.getUTCMinutes()}
-function newsList(){return S.news.split(/[,\s]+/).map(x=>x.match(/^(\d{1,2})[:.](\d{2})$/)).filter(Boolean).map(m=>+m[1]*60+ +m[2])}
+/* news times typed or fetched: "17:30 USD, 19:00" -> [{m:1050,cur:'USD'},{m:1140,cur:''}]; no currency = pause every pair */
+function newsList(){return[...S.news.matchAll(/(\d{1,2})[:.](\d{2})(?:\s*([A-Za-z]{3})\b)?/g)].map(m=>({m:+m[1]*60+ +m[2],cur:(m[3]||'').toUpperCase()})).filter(n=>n.m<1440)}
+const hhmm=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+const mvtDay=ts=>new Date((ts+5*3600)*1000).toISOString().slice(0,10);
+/* ---------- economic calendar: Forex Factory's public weekly feed, or the daily copy GitHub saves next to this page ---------- */
+const FF_URL='https://nfs.faireconomy.media/ff_calendar_thisweek.json',NEWS_CUR=['USD','EUR','GBP','JPY','AUD','CAD','CHF','NZD'];
+async function getNews(){
+  const st=$('#newsSt');if(st)st.textContent="Getting today's calendar…";
+  let data=null,src='';
+  for(const [u,n] of [[FF_URL,'Forex Factory'],['news.json?t='+Date.now(),'daily copy on GitHub']]){
+    try{const r=await fetch(u,{cache:'no-store'});if(r.ok){const j=await r.json();if(Array.isArray(j)&&j.length){data=j;src=n;break}}}catch(e){}}
+  if(!data){if(st)st.textContent='Could not reach the calendar. Type the times by hand for now.';toast('Calendar not reachable: type the times by hand');return}
+  const day=mvtDay(now()),want=S.newsImp==='med'?['High','Medium']:['High'];
+  const ev=data.filter(x=>want.includes(x.impact)&&NEWS_CUR.includes(x.country)).map(x=>({t:Date.parse(x.date)/1000,cur:x.country,title:String(x.title||''),imp:x.impact}))
+    .filter(x=>isFinite(x.t)&&mvtDay(x.t)===day).sort((a,b)=>a.t-b.t);
+  S.newsEv=ev.map(x=>({m:mvtMinutes(x.t),cur:x.cur,title:x.title,imp:x.imp}));
+  S.news=[...new Set(S.newsEv.map(x=>hhmm(x.m)+' '+x.cur))].join(', ');
+  S.newsDay=day;S.newsSrc=src;save();recheck();if(view==='settings')$('#view').innerHTML='';render();
+  toast(ev.length?`${ev.length} news event${ev.length>1?'s':''} today · pauses filled in`:`No ${S.newsImp==='med'?'high or medium':'high'}-impact news today`);
+}
 /* returns reason string if trading should pause at this time, else '' */
-function pauseAt(ts){
+function pauseAt(ts,sym){
   const m=new Date(ts*1000).getUTCMinutes();
   if(S.skipHour&&(m>=58||m<=2))return'Hour change (:58–:02)';
   if(S.skipHalf&&m>=28&&m<=32)return'Half-hour (:28–:32)';
-  const mm=mvtMinutes(ts);for(const n of newsList()){let d=mm-n;if(d>720)d-=1440;if(d<-720)d+=1440;if(d>=-S.newsWin&&d<=S.newsWin){const hh=String(Math.floor(n/60)).padStart(2,'0'),mi=String(n%60).padStart(2,'0');return`News at ${hh}:${mi}`}}
+  const mm=mvtMinutes(ts);for(const n of newsList()){if(sym&&n.cur&&!sym.includes(n.cur))continue;   // USD news pauses only pairs with USD
+    let d=mm-n.m;if(d>720)d-=1440;if(d<-720)d+=1440;if(d>=-S.newsWin&&d<=S.newsWin)return`News at ${hhmm(n.m)}${n.cur?' ('+n.cur+')':''}`}
   return'';
 }
 const inSess=(sym,ts)=>{const s=sessAt(ts);return!!s&&s.pairs.includes(sym)};
@@ -197,7 +217,7 @@ function engulfCheck(p){
   const d=tr5,lo3=Math.min(l[i],l[i-1],l[i-2]),hi3=Math.max(h[i],h[i-1],h[i-2]);
   const zone=d>0?lo3<=Math.max(e20[i],e50[i])+0.2*a&&c[i]>e50[i]:d<0?hi3>=Math.min(e20[i],e50[i])-0.2*a&&c[i]<e50[i]:false;
   const vr=atrAvg[i]?a/atrAvg[i]:1,vol=vr>=S.vmin&&vr<=S.vmax;
-  const eng=d>0?bull:d<0?bear:false,pz=pauseAt(closeT),time=inSess(p.sym,closeT)&&!pz;
+  const eng=d>0?bull:d<0?bear:false,pz=pauseAt(closeT,p.sym),time=inSess(p.sym,closeT)&&!pz;
   const C=[
     {k:'5m trend',ok:d!==0,txt:d>0?'5m trend is up (price above a rising EMA 50).':d<0?'5m trend is down (price below a falling EMA 50).':'5m trend is flat, so there is no direction to trade.'},
     {k:'Pullback zone',ok:zone,txt:zone?'Price pulled back into the 1m EMA 20–50 zone and held.':'Price is not in the EMA 20–50 pullback zone.'},
@@ -219,7 +239,7 @@ function rnCheck(p){
   const e20=ema(c,20),e50=ema(c,50),rs=rsiA(c).at(-1),atr=atrA(h,l,c),i=n-1,closeT=t[i]+60;
   const {st,pt}=rStep(p,atr[i]),tol=Math.max(pt,st*0.05);
   const rg=h[i]-l[i],body=Math.abs(c[i]-o[i]),top=Math.max(o[i],c[i]),bot=Math.min(o[i],c[i]),uw=h[i]-top,lw=bot-l[i];
-  const pz=pauseAt(closeT),time=inSess(p.sym,closeT)&&!pz;
+  const pz=pauseAt(closeT,p.sym),time=inSess(p.sym,closeT)&&!pz;
   let J=null;
   for(const d of [-1,1]){
     const wick=d<0?uw:lw,other=d<0?lw:uw,ratio=body>0?wick/body:99;
@@ -274,7 +294,7 @@ function reAlert(s){
 }
 function onNewCandle(p,t){
   settle(p,t);if(WATCH[p.sym]&&t>=WATCH[p.sym].until)delete WATCH[p.sym];analyze(p);engulfCheck(p);rnCheck(p);
-  if(active.some(s=>s.sym===p.sym)||pauseAt(t)||!inSess(p.sym,t))return;
+  if(active.some(s=>s.sym===p.sym)||pauseAt(t,p.sym)||!inSess(p.sym,t))return;
   let dir=null,conf=0,why='';
   if(S.strategy==='engulf'){if(p.eg&&p.eg.all){dir=p.eg.dir;conf=10;why=p.eg.C.slice(0,4).map(x=>x.txt).join(' ')}}
   else if(S.strategy==='round'){const r=p.rn;if(r&&r.all&&(!S.rStrong||r.strong)){dir=r.dir;conf=r.strong?10:8;why=r.C.slice(0,4).map(x=>x.txt).join(' ')}}
@@ -323,10 +343,16 @@ function spark(p){const c=p.c.slice(-40).map(x=>x.c);if(c.length<2)return'';cons
 const sigOf=sym=>active.find(s=>s.sym===sym);
 function stepInfo(s){const st=s.t0+s.k*s.E*60,age=now()-st,end=st+s.E*60;return{age,left:end-now(),label:s.k?`GALE ${s.k}`:'ENTRY'}}
 function sigStatus(s){const i=stepInfo(s);return i.age<20?`<span class="status st-sig ${s.k?'gale':''}">${i.label} NOW · ${mmss(20-i.age)}</span>`:`<span class="status st-late ${s.k?'gale':''}">${s.k?'GALE '+s.k+' · ':''}running · ${mmss(i.left)}</span>`}
+function newsLine(t){
+  const today=mvtDay(t),mm=mvtMinutes(t);
+  if(S.newsDay!==today)return`<div class="pause" style="opacity:.85">News not updated today. Settings → Pauses → <b>Get today's news</b>.</div>`;
+  const nx=newsList().filter(n=>n.m>=mm-S.newsWin).slice(0,2);
+  if(!nx.length)return'';
+  return`<div class="mut" style="font-size:12px;margin:-4px 2px 8px">Next news: ${nx.map(n=>{const e=(S.newsEv||[]).find(x=>x.m===n.m&&x.cur===n.cur);return`<b style="color:var(--ink)">${hhmm(n.m)}${n.cur?' '+n.cur:''}</b>${e?' '+esc(e.title):''}`}).join(' · ')}</div>`}
 function sessHTML(){
   const t=now(),s=sessAt(t),endUTC=s.to,d=new Date(t*1000),left=((endUTC-d.getUTCHours())*3600-d.getUTCMinutes()*60-d.getUTCSeconds());
   const next=SESSIONS[(SESSIONS.indexOf(s)+1)%SESSIONS.length],pz=pauseAt(t);
-  return`<div class="sess"><div><b>${esc(s.name)}</b><small>${s.mvt} Maldives time · ${s.pairs.length?s.pairs.length+' pairs scanned':'no pairs scanned'}</small></div><div style="text-align:right"><small>${esc(next.name)} in</small><b>${mmss(left)}</b></div></div>${pz&&s.pairs.length?`<div class="pause">Paused: ${esc(pz)}. No new signals until it passes.</div>`:''}`;
+  return`<div class="sess"><div><b>${esc(s.name)}</b><small>${s.mvt} Maldives time · ${s.pairs.length?s.pairs.length+' pairs scanned':'no pairs scanned'}</small></div><div style="text-align:right"><small>${esc(next.name)} in</small><b>${mmss(left)}</b></div></div>${pz&&s.pairs.length?`<div class="pause">Paused: ${esc(pz)}. ${/\(([A-Z]{3})\)/.test(pz)?'Pairs with that currency get no new signals until it passes.':'No new signals until it passes.'}</div>`:''}${newsLine(t)}`;
 }
 function egPills(p){const eg=CK(p);if(!eg)return'';return`<div class="pills">${eg.C.map(x=>`<span class="${x.ok?'ok':'no'}">${x.ok?'✓':'✗'} ${esc(x.k)}</span>`).join('')}</div>`}
 function render(){
@@ -409,7 +435,12 @@ function settingsHTML(){
   <div class="set"><span>Stake multiplier<br><small class="mut">Auto = ${(+((1+S.payout/100)/(S.payout/100)).toFixed(2))}× recovers losses plus one win at your payout</small></span><div class="chips">${[0,2,2.2,2.5].map(x=>`<button data-mu="${x}" class="${S.mult===x?'on':''}">${x?x+'×':'Auto'}</button>`).join('')}</div></div>
   ${sl('payout','Broker payout %','Used for break-even and P/L',60,95,1,S.payout)}</div>
   <div class="lbl">PAUSES</div><div class="card">${tg('skipHour','Skip around the hour','No signals from :58 to :02')}${tg('skipHalf','Skip around the half hour','No signals from :28 to :32 (many news releases are at :30)')}
-  <div class="set" style="display:block"><span>Today's news times (Maldives time)<br><small class="mut">From an economic calendar, high-impact only. Example: 17:30, 19:00</small></span><input class="txt" id="news" value="${esc(S.news)}" placeholder="17:30, 19:00" inputmode="text"></div>
+  <div class="set" style="display:block"><span>Today's news (Maldives time)<br><small class="mut">Press the button once a day before you start. It reads the economic calendar and fills in the times. A currency after a time pauses only pairs with that currency; a time on its own pauses every pair.</small></span>
+    <button class="btn" id="getNews" style="margin-top:10px">Get today's news</button>
+    <div class="chips">${[['high','High impact only'],['med','High + medium']].map(([k,l])=>`<button data-ni="${k}" class="${S.newsImp===k?'on':''}">${l}</button>`).join('')}</div>
+    <div class="mut" id="newsSt" style="font-size:12px">${S.newsDay?`${S.newsDay===mvtDay(now())?'Updated today':'<b class="dn-t">Last updated '+esc(S.newsDay)+', not today</b>'} · from ${esc(S.newsSrc||'manual')}`:'Not fetched yet'}</div>
+    ${S.newsDay===mvtDay(now())&&(S.newsEv||[]).length?`<div style="margin-top:6px">${S.newsEv.map(x=>`<div class="mut" style="font-size:13px"><b style="color:var(--ink)">${hhmm(x.m)} ${esc(x.cur)}</b> ${esc(x.title)}${x.imp==='Medium'?' <small>(medium)</small>':''}</div>`).join('')}</div>`:''}
+    <small class="mut" style="display:block;margin-top:8px">Pause times (you can edit them):</small><input class="txt" id="news" value="${esc(S.news)}" placeholder="17:30 USD, 19:00 EUR" inputmode="text"></div>
   ${sl('newsWin','Pause before and after news','Minutes either side',5,30,5,S.newsWin)}</div>
   <div class="lbl">ENGULFING RULES (KEEP THE SAME AS THE BACKTESTER)</div><div class="card">${sl('body','Engulfing body size','× average of the last 10 candles',1,2.5,.1,S.body)}${sl('wick','Max wick on close side','',.1,.6,.05,S.wick)}${sl('vmin','Volatility min (ATR ratio)','',.3,1,.05,S.vmin)}${sl('vmax','Volatility max (ATR ratio)','',1.2,4,.1,S.vmax)}</div>
   <div class="lbl">OTHER</div><div class="card">${sl('minConf','Minimum score (10-indicator mode)','',4,10,1,S.minConf)}${tg('sound','Sound and vibration alerts','')}</div>
@@ -465,10 +496,12 @@ document.addEventListener('click',e=>{
   const rrb=e.target.closest('[data-rr]');if(rrb){S.rRsi=rrb.dataset.rr;save();recheck();$('#view').innerHTML='';render();return}
   const rm=e.target.closest('[data-rm]');if(rm){S.reMode=rm.dataset.rm;save();$('#view').innerHTML='';render();return}
   const tg=e.target.closest('[data-tg]');if(tg){const k=tg.dataset.tg;S[k]=!S[k];save();tg.textContent=S[k]?'ON':'OFF';tg.className='status toggle '+(S[k]?'st-sig':'st-w');recheck();return}
+  if(e.target.id==='getNews'){getNews();return}
+  const ni=e.target.closest('[data-ni]');if(ni){S.newsImp=ni.dataset.ni;save();$('#view').innerHTML='';render();if(S.newsDay)getNews();return}
   if(e.target.id==='clr'){LOG=[];save();render()}
   if(e.target.id==='copyLog'){navigator.clipboard.writeText(summary()).then(()=>toast('Copied')).catch(()=>toast('Copy not allowed here'))}
 });
-document.addEventListener('input',e=>{const k=e.target.dataset.k;if(k){S[k]=+e.target.value;$('#v_'+k).textContent=e.target.value;save();recheck()}if(e.target.id==='news'){S.news=e.target.value;save()}});
+document.addEventListener('input',e=>{const k=e.target.dataset.k;if(k){S[k]=+e.target.value;$('#v_'+k).textContent=e.target.value;save();recheck()}if(e.target.id==='news'){S.news=e.target.value;save();recheck()}});
 $('#startBtn').onclick=()=>{try{actx=new(window.AudioContext||window.webkitAudioContext)()}catch(e){}$('#gate').remove();connect()};
 setInterval(()=>{$('#clock').textContent=new Date(now()*1000).toLocaleTimeString();render();if(reShown){const left=20-(now()-reShown.t0);if(left<=0){$('#reOv').classList.remove('show');reShown=null}else $('#reC').textContent=mmss(left)}},1000);
 render();
