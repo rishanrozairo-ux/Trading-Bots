@@ -2653,12 +2653,12 @@ function edge(msgs,opt){opt=opt||{};const E=[],RR=[];let ns=0,dupS=0,dupR=0;[...
    if(i>0){if(o[i-1]=='L'){lossNext[x]++;if(x=='L')pairs++}if(o[i-1]=='W')winNext[x]++}});
   const pc=(a,b)=>a+b?Math.round(100*a/(a+b)):null;
   return{C,seq:o.join(''),pWin:pc(C.W,C.L),afterLoss:Object.assign({p:pc(lossNext.W,lossNext.L)},lossNext),afterWin:Object.assign({p:pc(winNext.W,winNext.L)},winNext),pairs,runs2,maxRun}};
- const direct=E.filter(e=>e.res=='win'&&!/gale/i.test(e.how)).length;
+ const direct=E.filter(e=>e.res=='win'&&/^[du]$/.test(lvl(e))).length;
  // the signal right after a posted loss (any signal, across sessions)
  // losing streak right before each signal (a signal with no result posted neither extends nor breaks it) — lvS[k] = signals that came after exactly k losses in a row (5 = 5 or more)
  const Z0=()=>({d:0,g1:0,g2:0,g:0,u:0,L:0,q:0}),lvS=[0,1,2,3,4,5].map(Z0);let stk=0;E.forEach(x=>{lvS[Math.min(stk,5)][lvl(x)]++;if(x.res=='loss')stk++;else if(x.res=='win')stk=0});
  const sess=sessions(E,(+opt.gapMin||90)*60);
- return{lvS,dupS,dupR,sess,n:E.length,direct,gale:E.filter(e=>e.res=='win'&&/gale/i.test(e.how)).length,posted:one(false),strict:one(true),E:E.slice(-400),from:msgs.length?Math.min(...msgs.map(m=>m.t)):null,to:msgs.length?Math.max(...msgs.map(m=>m.t)):null,nMsgs:msgs.length,at:nowS()}}
+ return{lvS,dupS,dupR,sess,n:E.length,direct,gale:E.filter(e=>e.res=='win'&&/^g/.test(lvl(e))).length,posted:one(false),strict:one(true),E:E.slice(-400),from:msgs.length?Math.min(...msgs.map(m=>m.t)):null,to:msgs.length?Math.max(...msgs.map(m=>m.t)):null,nMsgs:msgs.length,at:nowS()}}
 // how a signal ended: d direct win · g1/g2 win on gale 1/2 · g gale win, level not said · u win shown only by the banner · L loss · q no result
 function lvl(x){if(x.res=='loss')return'L';if(x.res!='win')return'q';const h=x.how||'';if(x.pic&&!h.replace(/GAIN banner \(picture\)/,'').trim())return'u';
  {const sup=h.match(/✅\s*([1-3])\s*$/);if(sup)return+sup[1]==1?'g1':+sup[1]==2?'g2':'g'}
@@ -2688,15 +2688,18 @@ async function fetchHist(days,max,c){c=c||chan;const since=nowS()-days*86400,out
   ms=[...(ms||[])].filter(Boolean);if(!ms.length)break;for(const m of ms){if(+m.date<since)return out;out.push({id:m.id,t:+m.date,text:String(m.message||'').slice(0,300),pic:isPic(m)})}
   off=ms[ms.length-1].id;$('edst').textContent='Reading… '+out.length+' posts, back to '+new Date(ms[ms.length-1].date*1000).toLocaleDateString();await sleep(350)}return out}
 const pct=(a,b)=>a+b?Math.round(100*a/(a+b))+'%':'—';
-const mcfg=()=>({s:Math.max(0.01,+$('edstake').value||1),P:Math.min(1.5,Math.max(0.1,(+$('edpay').value||85)/100)),G:Math.max(0,Math.min(5,Math.round(num('gales',2)))),m:num('gmult',2)||2});
+// how many gales a channel uses, read from its own WIN posts: ✅² seen → 2, only ✅¹ → 1, wins never marked → 0 (null = it says "gale" without the level: use the Trade tab setting)
+function chGales(A){const c=lvSum((A&&A.lvS)||[],0);if(c.g2)return 2;if(c.g)return null;if(c.g1)return 1;return(c.d+c.u)?0:null}
+const gTxt=A=>{const g=chGales(A);return g==null?'gales from the Trade tab':g==0?'no gale (the channel never marks a gale win)':g+' gale'+(g>1?'s':'')+' (from its WIN posts)'};
+const mcfg=A=>{const set=Math.max(0,Math.min(5,Math.round(num('gales',2)))),g=A?chGales(A):null;return{s:Math.max(0.01,+$('edstake').value||1),P:Math.min(1.5,Math.max(0.1,(+$('edpay').value||85)/100)),G:g==null?set:Math.min(g,5),m:num('gmult',2)||2}};
 const wr=c=>{const w=c.d+c.g1+c.g2+c.g+c.u;return w+c.L?Math.round(100*w/(w+c.L)):null},nSig=c=>c.d+c.g1+c.g2+c.g+c.u+c.L+c.q,f$=v=>(v<0?'−$':'+$')+Math.abs(v).toFixed(Math.abs(v)<100?2:0);
 // "after N losses in a row" = every signal that came when the streak was N or more (that is what the alert does)
 function streakRows(lvS){return[1,2,3,4,5].map(n=>({n,c:lvSum(lvS,n)}))}
-function streakText(A){if(!A.lvS)return[];const{s,P,G,m}=mcfg();return['After N losses in a row (the alert\'s rule: streak of N or more; $'+s+', '+Math.round(P*100)+'% payout, '+G+' gales ×'+m+') — overall win rate '+(wr(lvSum(A.lvS,0))??'—')+'%',
+function streakText(A){if(!A.lvS)return[];const{s,P,G,m}=mcfg(A);return['After N losses in a row (the alert\'s rule: streak of N or more; $'+s+', '+Math.round(P*100)+'% payout, '+gTxt(A)+(G?' ×'+m:'')+') — overall win rate '+(wr(lvSum(A.lvS,0))??'—')+'%',
  ...streakRows(A.lvS).map(({n,c})=>{const M=money(c,s,P,G,m),W=c.d+c.g1+c.g2+c.g+c.u;return'  after '+n+(n==5?'+':'')+' loss'+(n>1?'es':'')+': '+nSig(c)+' signals · won '+W+' / lost '+c.L+' ('+(wr(c)??'—')+'%) +'+c.q+' no result · direct '+c.d+' · gale1 '+c.g1+' · gale2 '+c.g2+(c.g+c.u?' · gale(level?) '+(c.g+c.u):'')+' → with gales '+f$(M.withG)+' ('+f$(M.withGq)+' if no result = loss) · no gale '+f$(M.noG)})]}
-function streakBlock(A,el){const box=el('div'),{s,P,G,m}=mcfg(),N=Math.max(1,num('lossn',1)),all=lvSum(A.lvS,0);
+function streakBlock(A,el){const box=el('div'),{s,P,G,m}=mcfg(A),N=Math.max(1,num('lossn',1)),all=lvSum(A.lvS,0);
  box.appendChild(el('div',null,null)).appendChild(el('b',null,'After N losses in a row'));
- box.appendChild(el('div','m','Each row = every signal that came after N or more posted losses in a row — exactly the signals the loss alert gives you with "Losses in a row" set to N. Overall win rate: '+(wr(all)??'—')+'%. Profit: $'+s+' first trade, '+Math.round(P*100)+'% payout, '+G+' gales ×'+m+'.'));
+ box.appendChild(el('div','m','Each row = every signal that came after N or more posted losses in a row — exactly the signals the loss alert gives you with "Losses in a row" set to N. Overall win rate: '+(wr(all)??'—')+'%. Profit: $'+s+' first trade, '+Math.round(P*100)+'% payout, '+gTxt(A)+(G?' ×'+m:'')+'.'+(chGales(A)===0?' If it does use gales without saying so, a loss really costs more than shown.':'')));
  const t=el('table','an'),h=el('tr'),t2=el('table','an'),h2=el('tr');['Losses in a row','Signals','Won','Lost','Win rate','Direct','Gale 1','Gale 2','No result'].forEach(x=>h.appendChild(el('th',null,x)));t.appendChild(h);
  ['Losses in a row','With gales','No gale','With gales, "no result" = loss'].forEach(x=>h2.appendChild(el('th',null,x)));t2.appendChild(h2);
  const R=streakRows(A.lvS);let best=null;R.forEach(({n,c})=>{if(!nSig(c)&&n!=N)return;const M=money(c,s,P,G,m),W=c.d+c.g1+c.g2+c.g+c.u,r=el('tr'),r2=el('tr'),lab=n+'+';if(n==N){r.style.outline=r2.style.outline='2px solid #f59e0b'}
@@ -2707,21 +2710,21 @@ function streakBlock(A,el){const box=el('div'),{s,P,G,m}=mcfg(),N=Math.max(1,num
  const v=el('div','verd');if(best)v.append(el('div',best.v>0?'good':'bad','Best with gales (20+ results): after '+best.n+' loss'+(best.n>1?'es':'')+' in a row → '+f$(best.v)+' over this period, win rate '+best.p+'%'+(best.v>0?'':' — still a loss')));
  const few=R.filter(({c})=>{const w=c.d+c.g1+c.g2+c.g+c.u;return w+c.L>0&&w+c.L<20}).map(x=>x.n);if(few.length)v.append(el('div','m','Rows with fewer than 20 results ('+few.join(', ')+') are too small to trust.'));
  v.append(el('div','m','Your setting: alert after '+N+' loss'+(N>1?'es':'')+' in a row (highlighted). Change it on the Setup tab.'));box.appendChild(v);return box}
-function allBlock(el){const box=el('div'),{s,P,G,m}=mcfg(),N=Math.max(1,num('lossn',1));
+function allBlock(el){const box=el('div'),{s,P}=mcfg(),N=Math.max(1,num('lossn',1));
  box.appendChild(el('div',null,null)).appendChild(el('b',null,'All channels — after '+N+'+ loss'+(N>1?'es':'')+' in a row'));
- box.appendChild(el('div','m','Your setting N = '+N+' (Setup tab). $'+s+' first trade, '+Math.round(P*100)+'% payout, '+G+' gales ×'+m+'. Tap a channel for its full details below.'));
- const t=el('table','an'),h=el('tr');['Channel','Signals','Win rate (all)','After '+N+'+: signals','Win rate','With gales','No gale'].forEach(x=>h.appendChild(el('th',null,x)));t.appendChild(h);
- EDGES.map(A=>{const all=lvSum(A.lvS||[],0),c=lvSum(A.lvS||[],N),M=money(c,s,P,G,m);return{A,all,c,M}}).sort((a,b)=>b.M.withG-a.M.withG).forEach(({A,all,c,M})=>{const r=el('tr');r.style.cursor='pointer';if(EDGE&&A.chId===EDGE.chId)r.style.outline='2px solid #f59e0b';
+ box.appendChild(el('div','m','Your setting N = '+N+' (Setup tab). $'+s+' first trade, '+Math.round(P*100)+'% payout, each channel with its own number of gales (read from its WIN posts). Tap a channel for its full details below.'));
+ const t=el('table','an'),h=el('tr');['Channel','Gales','Signals','Win rate (all)','After '+N+'+: signals','Win rate','With its gales','No gale'].forEach(x=>h.appendChild(el('th',null,x)));t.appendChild(h);
+ EDGES.map(A=>{const{G,m}=mcfg(A),all=lvSum(A.lvS||[],0),c=lvSum(A.lvS||[],N),M=money(c,s,P,G,m);return{A,all,c,M,G}}).sort((a,b)=>b.M.withG-a.M.withG).forEach(({A,all,c,M,G})=>{const r=el('tr');r.style.cursor='pointer';if(EDGE&&A.chId===EDGE.chId)r.style.outline='2px solid #f59e0b';
   r.onclick=()=>{EDGE=A;try{PUT('edge',EDGE)}catch(e){}edRender()};const p=wr(c),pa=wr(all);
-  [short(A.title)||'?',A.n,pa==null?'—':pa+'%',nSig(c)].forEach(x=>r.appendChild(el('td',null,String(x))));r.appendChild(el('td',p==null?'':p>(pa||0)?'good':p<(pa||0)?'bad':'',p==null?'—':p+'%'+(c.d+c.g1+c.g2+c.g+c.u+c.L<20?' (few)':'')));
+  [short(A.title)||'?',chGales(A)==null?G+'?':G,A.n,pa==null?'—':pa+'%',nSig(c)].forEach(x=>r.appendChild(el('td',null,String(x))));r.appendChild(el('td',p==null?'':p>(pa||0)?'good':p<(pa||0)?'bad':'',p==null?'—':p+'%'+(c.d+c.g1+c.g2+c.g+c.u+c.L<20?' (few)':'')));
   [M.withG,M.noG].forEach(v=>{const td=el('td',v>0?'good':v<0?'bad':'',f$(v));td.style.whiteSpace='nowrap';r.appendChild(td)});t.appendChild(r)});box.appendChild(t);
  if(EDGE)box.appendChild(el('div','m','Showing details for: '+EDGE.title));return box}
-function allText(){if(EDGES.length<2)return[];const{s,P,G,m}=mcfg(),N=Math.max(1,num('lossn',1));return['ALL CHANNELS — after '+N+'+ losses in a row ($'+s+', '+Math.round(P*100)+'%, '+G+' gales ×'+m+')',
- ...EDGES.map(A=>{const all=lvSum(A.lvS||[],0),c=lvSum(A.lvS||[],N),M=money(c,s,P,G,m);return'  '+A.title+': '+A.n+' signals, win rate '+(wr(all)??'—')+'% · after '+N+'+: '+nSig(c)+' signals, '+(wr(c)??'—')+'% · with gales '+f$(M.withG)+' · no gale '+f$(M.noG)}),'']}
+function allText(){if(EDGES.length<2)return[];const{s,P}=mcfg(),N=Math.max(1,num('lossn',1));return['ALL CHANNELS — after '+N+'+ losses in a row ($'+s+', '+Math.round(P*100)+'%, each channel with its own gales)',
+ ...EDGES.map(A=>{const{G,m}=mcfg(A),all=lvSum(A.lvS||[],0),c=lvSum(A.lvS||[],N),M=money(c,s,P,G,m);return'  '+A.title+' ('+gTxt(A)+'): '+A.n+' signals, win rate '+(wr(all)??'—')+'% · after '+N+'+: '+nSig(c)+' signals, '+(wr(c)??'—')+'% · with gales '+f$(M.withG)+' · no gale '+f$(M.noG)}),'']}
 function sessText(Q){const c=b=>b.W+'/'+(b.W+b.L)+(b.p==null?'':' ('+b.p+'%)')+(b['?']?' +'+b['?']+' no result':'');
  return['Sessions: '+Q.n+' (about '+Q.avg+' signals each)','  win rate by signal number in the session — #1: '+c(Q.pos[0])+' · #2: '+c(Q.pos[1])+' · #3: '+c(Q.pos[2])+' · #4+: '+c(Q.pos[3]),
   '  within a session: after a loss the next won '+c(Q.afterLoss)+' · after a win '+c(Q.afterWin)+' · 2 losses in a row '+Q.ll+' time(s), in '+Q.s2+' session(s) · longest run '+Q.maxRun+' · sessions starting with a loss '+Q.startL,
-  ...(Q.lv&&Q.lv.length?(()=>{const N=Math.max(1,num('firstn',3)),s=+$('edstake').value||1,P=(+$('edpay').value||85)/100,G=Math.round(num('gales',2)),m=num('gmult',2)||2;
+  ...(Q.lv&&Q.lv.length?(()=>{const N=Math.max(1,num('firstn',3)),s=+$('edstake').value||1,P=(+$('edpay').value||85)/100,G=mcfg(EDGE).G,m=num('gmult',2)||2;
    return[['#1',Q.lv.slice(0,1)],['#2',Q.lv.slice(1,2)],['#3',Q.lv.slice(2,3)],['#4+',Q.lv.slice(3)],['first '+N,Q.lv.slice(0,N)],['all',Q.lv]].map(([k,a])=>{const c=lvSum(a,0),M=money(c,s,P,G,m),f=v=>(v<0?'-':'+')+'$'+Math.abs(v).toFixed(2);
     return'  '+k+': direct '+c.d+' · gale1 '+c.g1+' · gale2 '+c.g2+' · gale(level?) '+c.g+' · banner only '+c.u+' · lost '+c.L+' · no result '+c.q+' → profit ($'+s+', '+Math.round(P*100)+'%, '+G+' gales ×'+m+'): with gales '+f(M.withG)+' ('+f(M.withGq)+' if no result = loss) · no gale '+f(M.noG)+' ('+f(M.noGq)+')'})})():[]),
   '  sessions (oldest → newest): '+Q.list.slice(-40).map(s=>new Date(s.t*1000).toLocaleDateString([],{month:'short',day:'numeric'})+' S'+s.nDay+' '+s.seq.join('')).join(' | ')]}
@@ -2748,7 +2751,7 @@ if(A.sess){const sbx=el('div'),Q=A.sess,cell=b=>b.W+b.L?b.p+'% ('+b.W+'/'+(b.W+b
   v2.append(el('div',null,'2 losses in a row inside a session: '+Q.ll+' time'+(Q.ll==1?'':'s')+' ('+Q.s2+' of '+Q.n+' sessions) · longest run '+Q.maxRun+' · '+Q.startL+' sessions began with a loss'));sbx.appendChild(v2);
   const t3=el('table','an'),h3=el('tr');['Signal in session','Won','Lost','No result','Win rate'].forEach(x=>h3.appendChild(el('th',null,x)));t3.appendChild(h3);
   Q.pos.forEach((b,i)=>{if(!(b.W+b.L+b['?']))return;const r=el('tr');['#'+(i<3?i+1:'4+'),b.W,b.L,b['?']].forEach(x=>r.appendChild(el('td',null,String(x))));r.appendChild(el('td',b.p==null?'':b.p>=70?'good':b.p<55?'bad':'',cell(b)));t3.appendChild(r)});sbx.appendChild(t3);
-  if(Q.lv&&Q.lv.length){const N=Math.max(1,num('firstn',3)),s=Math.max(0.01,+$('edstake').value||1),P=Math.min(1.5,Math.max(0.1,(+$('edpay').value||85)/100)),G=Math.max(0,Math.min(5,Math.round(num('gales',2)))),m=num('gmult',2)||2;
+  if(Q.lv&&Q.lv.length){const N=Math.max(1,num('firstn',3)),s=Math.max(0.01,+$('edstake').value||1),P=Math.min(1.5,Math.max(0.1,(+$('edpay').value||85)/100)),G=mcfg(EDGE).G,m=num('gmult',2)||2;
    const rows=[['#1',Q.lv.slice(0,1)],['#2',Q.lv.slice(1,2)],['#3',Q.lv.slice(2,3)],['#4+',Q.lv.slice(3)],['First '+N+' of each session',Q.lv.slice(0,N)],['All signals',Q.lv]].map(([k,a])=>[k,lvSum(a,0)]);
    sbx.appendChild(el('div',null,null)).appendChild(el('b',null,'Direct or with gale — by signal number'));
    const t4=el('table','an'),h4=el('tr');['','Direct win','Gale 1','Gale 2','Gale (level not said)','Banner only','Lost','No result','Direct share of wins'].forEach(x=>h4.appendChild(el('th',null,x)));t4.appendChild(h4);

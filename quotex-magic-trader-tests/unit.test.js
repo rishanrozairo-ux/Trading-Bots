@@ -234,4 +234,11 @@ test('find channels: Telegram search → check readability → add by @username 
   assert.match(d.getElementById('fcres').textContent,/✓ In your list/);
   d.getElementById('ch').value='@nobody_here, @qx5m';await b.MT.findChannel();assert.match(d.getElementById('chst').textContent,/✅ QX 5M SIGNALS[\s\S]*not found: @nobody_here/);
   const x=new Date(Date.now()-8*3600e3);await b.MT.onLive({chatId:'-100777',message:{id:999,date:now(),message:'💔 Loss'}});assert.equal(d.getElementById('ov').className,'loss');b.close()});
+test('each channel\'s gale count comes from its own WIN posts: only ✅¹ → 1 gale (loss = 3× stake), never marked → no gale',async()=>{const b=boot();const MT=b.MT;
+  const Q5=(hhmm)=>`💳 NZDCHF-OTC\n🔥 M5\n⌛ ${hhmm}:00\n🔽 put`,mk=(res)=>{let id=1;const H=[];res.forEach((r,i)=>{const t=1.8e9+i*1500;H.push({id:id++,t,text:Q5(vt(i))},{id:id++,t:t+1200,text:r})});return H};
+  const A1=MT.edge(mk(['WIN ✅','💔 Loss','WIN ✅¹','💔 Loss','💔 Loss','WIN ✅'])),A0=MT.edge(mk(['WIN ✅','💔 Loss','WIN ✅','💔 Loss','💔 Loss','WIN ✅']));
+  A1.title='One Gale Bot';A1.chId='-1';A0.title='Plain Bot';A0.chId='-2';b.LS.mt_edges=JSON.stringify([A1,A0]);b.LS.mt_edge=JSON.stringify(A1);const b2=boot(b.LS),d=b2.w.document;b.close();await ready(b2,{auto:false});
+  const tx=d.getElementById('edres').textContent;assert.match(tx,/1 gale \(from its WIN posts\)/);
+  // after 1+: One Gale: +0.70 (gale 1) −3 (1+2) +0.85 = −1.45 · Plain: +0.85 −1 +0.85 = +0.70
+  assert.match(tx,/Plain Bot0[\d%]*.*\+\$0\.70/);assert.match(tx,/One Gale Bot1[\d%]*.*−\$1\.45/);b2.close()});
 (async()=>{for(const [n,f] of T){try{await f();pass++;console.log('✔',n)}catch(e){fail++;console.log('✘',n,'\n   ',e&&e.stack||e)}}console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0)})();
