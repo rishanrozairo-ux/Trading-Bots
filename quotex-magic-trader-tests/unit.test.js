@@ -104,4 +104,14 @@ test('the channel\'s real win/loss posts: ❌ sentence = loss, GAIN banner pictu
   // edge test with banners
   const M=[],t0=1.8e9;let id=1;'WWLW'.split('').forEach((r,i)=>{const tt=t0+i*1800;M.push({id:id++,t:tt,text:SIG2});if(r=='W'){M.push({id:id++,t:tt+900,text:'',pic:true});if(i==1)M.push({id:id++,t:tt+901,text:'DIRECT WIN ✅'})}else M.push({id:id++,t:tt+1500,text:LOSS})});
   const A=b.MT.edge(M);assert.equal(A.posted.seq,'WWLW');assert.equal(A.direct,3,'banner-only wins count as direct unless the text says gale');assert.equal(A.E[1].how,'DIRECT WIN ✅');assert.equal(A.posted.afterLoss.W,1);b.close()});
+test('edge test by session: win rate of signal #1/#2/#3, losses in a row inside a session',()=>{const b=boot();let id=1;const M=[],day0=1.8e9;
+  // 3 sessions a day for 4 days; each session 4 signals 30 min apart; session pattern fixed so #1 loses often
+  const pats=['LWWW','LLWW','WWLW','LWW?','WLWW','LWWL','WWWW','LLLW','WWWL','LWWW','WLLW','LWWW'];
+  pats.forEach((pt,k)=>{const st=day0+Math.floor(k/3)*86400+(k%3)*5*3600;pt.split('').forEach((r,i)=>{const t=st+i*1800;M.push({id:id++,t,text:SIGTXT('EUR/USD','10:00','PUT','x','x','x')});if(r!='?')M.push({id:id++,t:t+900,text:r=='W'?'DIRECT WIN ✅':"❌ Guys. We're continuing the analysis."})})});
+  const Q=b.MT.edge(M,{gapMin:90}).sess;assert.equal(Q.n,12);assert.equal(Q.avg,4);
+  assert.deepEqual([Q.pos[0].W,Q.pos[0].L],[5,7]);assert.equal(Q.pos[0].p,42);assert.deepEqual([Q.pos[1].W,Q.pos[1].L],[8,4]);assert.deepEqual([Q.pos[2].W,Q.pos[2].L,Q.pos[2]['?']],[9,3,0]);assert.deepEqual([Q.pos[3].W,Q.pos[3].L,Q.pos[3]['?']],[9,2,1]);
+  assert.equal(Q.worst.i,1);assert.equal(Q.best.i,3);assert.equal(Q.ll,4,'L→L inside sessions');assert.equal(Q.s2,3);assert.equal(Q.maxRun,3);assert.equal(Q.startL,7);
+  // a loss at the end of one session followed by a loss at the start of the next is NOT counted as in-session
+  const A=b.MT.edge(M,{gapMin:90});assert.ok(A.posted.pairs>Q.ll);assert.equal(Q.list[0].seq.join(''),'LWWW');
+  assert.equal(b.MT.edge(M,{gapMin:600}).sess.n,4,'a huge gap setting merges a day into one session');b.close()});
 (async()=>{for(const [n,f] of T){try{await f();pass++;console.log('✔',n)}catch(e){fail++;console.log('✘',n,'\n   ',e&&e.stack||e)}}console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0)})();

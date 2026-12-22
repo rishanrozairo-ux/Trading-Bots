@@ -47,7 +47,8 @@ table.an{width:100%;border-collapse:collapse;margin:8px 0;font-size:12px}table.a
 
 <div class="card" id="edc"><b>📊 Edge test</b>
 <div class="m" style="margin:4px 0 8px">Reads this channel's past posts and pairs each signal with the WIN / LOSS post that followed it (within an hour). Shows how often 2 losses came in a row, and whether the signal after a loss really wins more often than average. These are the channel's own posts — signals it never posted a result for are counted separately.</div>
-<div class="g2"><div><label>Look back</label><select id="eddays"><option value="7">7 days</option><option value="14">14 days</option><option value="30" selected>30 days</option><option value="60">60 days</option><option value="90">90 days</option></select></div><div style="align-self:end"><button id="edgo">Run edge test</button></div></div>
+<div class="g2"><div><label>Look back</label><select id="eddays"><option value="7">7 days</option><option value="14">14 days</option><option value="30" selected>30 days</option><option value="60">60 days</option><option value="90">90 days</option></select></div><div><label>New session after a gap of</label><select id="edgap"><option value="60">1 hour</option><option value="90" selected>1.5 hours</option><option value="120">2 hours</option><option value="180">3 hours</option></select></div></div>
+<button id="edgo">Run edge test</button>
 <div id="edst" class="m"></div><div id="edres"></div><div class="row" style="margin-top:8px"><button id="edcp" class="s hide">Copy results</button></div></div>
 <div class="card" id="dv"><b>⚡ Deriv auto-trade</b> <span class="m">(Rise/Fall on the real forex pair · demo first)</span>
 <label>Deriv PAT token</label><input id="pat" type="password" autocomplete="off">
@@ -2304,7 +2305,7 @@ const done=new Set(SIGS.map(s=>s.id));
 
 /* ---------- settings ---------- */
 (()=>{const s=$('tz');for(let v=-12;v<=14;v+=.5){const o=document.createElement('option');o.value=String(v);o.textContent=v>0?'Channel is '+v+' h behind me':v<0?'Channel is '+(-v)+' h ahead of me':'Same clock as mine';s.appendChild(o)}})();
-const CFG=['eddays','ch','snd_on','spk','alall','infer','tz','entry','late','otc','stake','gales','gmult','dur','maxl','maxn','durtry','realok','auto'];
+const CFG=['eddays','edgap','ch','snd_on','spk','alall','infer','tz','entry','late','otc','stake','gales','gmult','dur','maxl','maxn','durtry','realok','auto'];
 (()=>{const c=J('cfg',{});CFG.forEach(k=>{const e=$(k);if(!e||!(k in c))return;if(e.type=='checkbox')e.checked=!!c[k];else if(k!='ch'||String(c[k]).trim())e.value=c[k]});['aid','ahash','phone','appid'].forEach(k=>{if(LS[K(k)])$(k).value=LS[K(k)]});if(LS[K('pat')]){$('pat').value=LS[K('pat')];$('rem').checked=true}})();
 function saveCfg(){const c={};CFG.forEach(k=>{const e=$(k);c[k]=e.type=='checkbox'?e.checked:e.value});PUT('cfg',c)}
 CFG.forEach(k=>$(k).addEventListener('change',saveCfg));
@@ -2552,7 +2553,7 @@ $('tbtn').onclick=()=>{const p=parseSig($('tmsg').value);if(p.type!='signal'){co
 
 /* ---------- edge test: the channel's own WIN / LOSS record from past posts ---------- */
 let EDGE=J('edge',null),edBusy=false;
-function edge(msgs){const E=[];[...msgs].sort((a,b)=>a.t-b.t||a.id-b.id).forEach(m=>{const p=parseSig(m.text||'');if(p.type=='signal'){E.push({id:m.id,t:m.t,pair:p.pair,word:p.word,res:null,how:''});return}
+function edge(msgs,opt){opt=opt||{};const E=[];[...msgs].sort((a,b)=>a.t-b.t||a.id-b.id).forEach(m=>{const p=parseSig(m.text||'');if(p.type=='signal'){E.push({id:m.id,t:m.t,pair:p.pair,word:p.word,res:null,how:''});return}
   const r=!(m.text||'').trim()&&m.pic?{res:'win',text:'GAIN banner (picture)',pic:1}:resultPost(m.text||'');if(!r)return;
   for(let i=E.length-1;i>=0&&m.t-E[i].t<=3600;i--){if(!E[i].res||E[i].pic&&r.res=='win'&&!r.pic){E[i].res=r.res;E[i].how=r.text;E[i].pic=r.pic;break}}});
  const one=lossIf=>{const o=E.map(e=>e.res=='win'?'W':e.res=='loss'||(lossIf&&!e.res)?'L':'?'),C={W:0,L:0,'?':0};o.forEach(x=>C[x]++);
@@ -2562,17 +2563,35 @@ function edge(msgs){const E=[];[...msgs].sort((a,b)=>a.t-b.t||a.id-b.id).forEach
   const pc=(a,b)=>a+b?Math.round(100*a/(a+b)):null;
   return{C,seq:o.join(''),pWin:pc(C.W,C.L),afterLoss:Object.assign({p:pc(lossNext.W,lossNext.L)},lossNext),afterWin:Object.assign({p:pc(winNext.W,winNext.L)},winNext),pairs,runs2,maxRun}};
  const direct=E.filter(e=>e.res=='win'&&!/gale/i.test(e.how)).length;
- return{n:E.length,direct,gale:E.filter(e=>e.res=='win'&&/gale/i.test(e.how)).length,posted:one(false),strict:one(true),E:E.slice(-400),from:msgs.length?Math.min(...msgs.map(m=>m.t)):null,to:msgs.length?Math.max(...msgs.map(m=>m.t)):null,nMsgs:msgs.length,at:nowS()}}
+ const sess=sessions(E,(+opt.gapMin||90)*60);
+ return{sess,n:E.length,direct,gale:E.filter(e=>e.res=='win'&&/gale/i.test(e.how)).length,posted:one(false),strict:one(true),E:E.slice(-400),from:msgs.length?Math.min(...msgs.map(m=>m.t)):null,to:msgs.length?Math.max(...msgs.map(m=>m.t)):null,nMsgs:msgs.length,at:nowS()}}
+// group signals into sessions: a gap of more than `gap` seconds between signals starts a new one
+function sessions(E,gap){const S=[];let cur=null,last=0;E.forEach(e=>{if(!cur||e.t-last>gap){cur={t:e.t,sig:[]};S.push(cur)}e.pos=cur.sig.length+1;cur.sig.push(e);last=e.t});
+ const day={};S.forEach(s=>{const k=new Date(s.t*1000).toDateString();day[k]=(day[k]||0)+1;s.nDay=day[k]});
+ const Z=()=>({W:0,L:0,'?':0}),pos=[Z(),Z(),Z(),Z()],al=Z(),aw=Z();let ll=0,s2=0,maxRun=0,startL=0;
+ const R=e=>e.res=='win'?'W':e.res=='loss'?'L':'?';
+ S.forEach(s=>{let run=0,had2=0;s.sig.forEach((e,i)=>{const r=R(e);pos[Math.min(e.pos,4)-1][r]++;
+   if(i>0){const pr=R(s.sig[i-1]);if(pr=='L'){al[r]++;if(r=='L')ll++}if(pr=='W')aw[r]++}
+   if(r=='L'){run++;if(run>maxRun)maxRun=run;if(run==2&&!had2){had2=1;s2++}}else if(r=='W')run=0});if(R(s.sig[0])=='L')startL++});
+ const p=b=>b.W+b.L?Math.round(100*b.W/(b.W+b.L)):null;[...pos,al,aw].forEach(b=>b.p=p(b));
+ const ok=pos.slice(0,3).map((b,i)=>({i:i+1,...b})).filter(b=>b.W+b.L>=8);
+ const best=ok.length>=2?ok.reduce((a,b)=>b.p>a.p?b:a):null,worst=ok.length>=2?ok.reduce((a,b)=>b.p<a.p?b:a):null;
+ return{n:S.length,avg:S.length?Math.round(10*E.length/S.length)/10:0,pos,afterLoss:al,afterWin:aw,ll,s2,maxRun,startL,best,worst,
+  list:S.slice(-120).map(s=>({t:s.t,nDay:s.nDay,seq:s.sig.map(e=>R(e)+(e.res=='win'&&/gale/i.test(e.how)?'g':'')),pairs:s.sig.map(e=>e.word+' '+e.pair)}))}}
 async function fetchHist(days,max){const since=nowS()-days*86400,out=[];let off=0;max=max||8000;
  while(out.length<max){let ms;try{ms=await client.getMessages(chan.entity,{limit:100,offsetId:off})}catch(e){const s=floodSecs(e);if(s!=null&&s<=180){$('edst').textContent='Telegram asked to wait '+s+' s — waiting…';await sleep((s+1)*1000);continue}throw e}
   ms=[...(ms||[])].filter(Boolean);if(!ms.length)break;for(const m of ms){if(+m.date<since)return out;out.push({id:m.id,t:+m.date,text:String(m.message||'').slice(0,300),pic:isPic(m)})}
   off=ms[ms.length-1].id;$('edst').textContent='Reading… '+out.length+' posts, back to '+new Date(ms[ms.length-1].date*1000).toLocaleDateString();await sleep(350)}return out}
 const pct=(a,b)=>a+b?Math.round(100*a/(a+b))+'%':'—';
+function sessText(Q){const c=b=>b.W+'/'+(b.W+b.L)+(b.p==null?'':' ('+b.p+'%)')+(b['?']?' +'+b['?']+' no result':'');
+ return['Sessions: '+Q.n+' (about '+Q.avg+' signals each)','  win rate by signal number in the session — #1: '+c(Q.pos[0])+' · #2: '+c(Q.pos[1])+' · #3: '+c(Q.pos[2])+' · #4+: '+c(Q.pos[3]),
+  '  within a session: after a loss the next won '+c(Q.afterLoss)+' · after a win '+c(Q.afterWin)+' · 2 losses in a row '+Q.ll+' time(s), in '+Q.s2+' session(s) · longest run '+Q.maxRun+' · sessions starting with a loss '+Q.startL,
+  '  sessions (oldest → newest): '+Q.list.slice(-40).map(s=>new Date(s.t*1000).toLocaleDateString([],{month:'short',day:'numeric'})+' S'+s.nDay+' '+s.seq.join('')).join(' | ')]}
 function edText(A){if(!A)return'';const f=(k,R)=>[k+': '+R.C.W+' won, '+R.C.L+' lost'+(R.C['?']?', '+R.C['?']+' with no result':'')+' · win rate '+(R.pWin==null?'—':R.pWin+'%'),
   '  2 losses in a row: '+R.pairs+' time(s) · losing streaks of 2+: '+R.runs2+' · longest losing streak: '+R.maxRun,
   '  after a LOSS the next signal: '+R.afterLoss.W+' won / '+R.afterLoss.L+' lost ('+pct(R.afterLoss.W,R.afterLoss.L)+' won) · after a WIN: '+pct(R.afterWin.W,R.afterWin.L)+' won'].join('\n');
  return['Channel: '+(A.title||'')+' · '+new Date(A.from*1000).toLocaleDateString()+' – '+new Date(A.to*1000).toLocaleDateString()+' · '+A.nMsgs+' posts · '+A.n+' signals ('+A.direct+' direct wins, '+A.gale+' gale wins)',
-  f('Counting only posted results',A.posted),f('Counting "no result" as a loss',A.strict),'Sequence (W win, L loss, ? none): '+A.posted.seq.slice(-120)].join('\n')}
+  f('Counting only posted results',A.posted),...(A.sess?sessText(A.sess):[]),f('Counting "no result" as a loss',A.strict),'Sequence (W win, L loss, ? none): '+A.posted.seq.slice(-120)].join('\n')}
 function edRender(){const box=$('edres');box.textContent='';$('edcp').classList.toggle('hide',!EDGE);if(!EDGE)return;const A=EDGE,el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
  box.appendChild(el('div','m',(A.title||'')+' · '+new Date(A.from*1000).toLocaleDateString()+' – '+new Date(A.to*1000).toLocaleDateString()+' · '+A.nMsgs+' posts · '+A.n+' signals · checked '+new Date(A.at*1000).toLocaleString()));
  const R=A.posted,S=A.strict,v=el('div','verd'),dec=R.C.W+R.C.L,miss=R.C['?'];
@@ -2583,11 +2602,22 @@ function edRender(){const box=$('edres');box.textContent='';$('edcp').classList.
  if(miss)v.append(el('div','wait',miss+' of '+A.n+' signals ('+Math.round(100*miss/A.n)+'%) have no WIN/LOSS post. If the channel stays quiet when it loses, the real loss rate is higher — see the second row.'));box.appendChild(v);
  const tb=el('table','an'),hr=el('tr');['','Won','Lost','No result','Win rate','2 losses in a row','Longest losing run','Win rate after a loss'].forEach(x=>hr.appendChild(el('th',null,x)));tb.appendChild(hr);
  [['Posted results',R],['"No result" = loss',S]].forEach(([k,X])=>{const r=el('tr');[k,X.C.W,X.C.L,X.C['?'],X.pWin==null?'—':X.pWin+'%',X.pairs,X.maxRun,pct(X.afterLoss.W,X.afterLoss.L)].forEach(c=>r.appendChild(el('td',null,String(c))));tb.appendChild(r)});box.appendChild(tb);
+if(A.sess){const sbx=el('div'),Q=A.sess,cell=b=>b.W+b.L?b.p+'% ('+b.W+'/'+(b.W+b.L)+')':'—';sbx.appendChild(el('div',null,null)).appendChild(el('b',null,'By session'));
+  sbx.appendChild(el('div','m',Q.n+' sessions · about '+Q.avg+' signals each · a gap of more than '+($('edgap').value/60)+' h between signals starts a new session'));
+  const v2=el('div','verd');if(Q.best&&Q.worst&&Q.best.p-Q.worst.p>=10){v2.append(el('div','good','Strongest: signal #'+Q.best.i+' of the session — won '+Q.best.W+' of '+(Q.best.W+Q.best.L)+' ('+Q.best.p+'%)'),el('div','bad','Weakest: signal #'+Q.worst.i+' — won '+Q.worst.W+' of '+(Q.worst.W+Q.worst.L)+' ('+Q.worst.p+'%)'));if(Q.best.W+Q.best.L<30)v2.append(el('div','m','Small sample — check again after more sessions.'))}
+  else if(Q.best)v2.append(el('div',null,'Signals #1, #2 and #3 win about equally often (within '+(Q.best.p-Q.worst.p)+' points).'));else v2.append(el('div',null,'Not enough results per position yet (need 8+). Try a longer look-back.'));
+  const al=Q.afterLoss,n=al.W+al.L;v2.append(el('div',null,'Inside a session, after a loss the next signal won '+(n?al.W+' of '+n+' ('+al.p+'%)':'—')+' · after a win: '+(Q.afterWin.p==null?'—':Q.afterWin.p+'%')));
+  v2.append(el('div',null,'2 losses in a row inside a session: '+Q.ll+' time'+(Q.ll==1?'':'s')+' ('+Q.s2+' of '+Q.n+' sessions) · longest run '+Q.maxRun+' · '+Q.startL+' sessions began with a loss'));sbx.appendChild(v2);
+  const t3=el('table','an'),h3=el('tr');['Signal in session','Won','Lost','No result','Win rate'].forEach(x=>h3.appendChild(el('th',null,x)));t3.appendChild(h3);
+  Q.pos.forEach((b,i)=>{if(!(b.W+b.L+b['?']))return;const r=el('tr');['#'+(i<3?i+1:'4+'),b.W,b.L,b['?']].forEach(x=>r.appendChild(el('td',null,String(x))));r.appendChild(el('td',b.p==null?'':b.p>=70?'good':b.p<55?'bad':'',cell(b)));t3.appendChild(r)});sbx.appendChild(t3);
+  const sd=el('details');sd.appendChild(el('summary',null,'Session by session'));[...Q.list].reverse().slice(0,80).forEach(s=>{const d=el('div',null,null);d.style.margin='4px 0';d.appendChild(el('span','m',new Date(s.t*1000).toLocaleString([],{weekday:'short',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})+' · session '+s.nDay+'  '));
+   s.seq.forEach((x,i)=>{d.appendChild(el('span',x[0]=='W'?'good':x[0]=='L'?'bad':'m',' #'+(i+1)+(x[0]=='W'?(x[1]?'✔g':'✔'):x[0]=='L'?'✘':'?')))});sd.appendChild(d)});sbx.appendChild(sd);
+  box.insertBefore(sbx,box.children[1]);box.insertBefore(el('b',null,'All signals in a row'),sbx.nextSibling)}
  box.appendChild(el('div','m brk','Direct wins '+A.direct+' · wins with gale '+A.gale+' · last signals (oldest → newest): '+R.seq.slice(-60)));
  const ss=el('details');ss.appendChild(el('summary',null,'Signal by signal'));[...A.E].reverse().slice(0,150).forEach(e=>ss.appendChild(el('div',e.res=='win'?'good':e.res=='loss'?'bad':'m',new Date(e.t*1000).toLocaleString([],{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})+' · '+e.word+' '+e.pair+' → '+(e.res?e.how:'no result posted'))));box.appendChild(ss)}
 $('edgo').onclick=async()=>{if(edBusy)return;if(!client){$('edst').textContent='Log in to Telegram first (Setup tab).';return}if(!chan&&!(await findChannel())){$('edst').textContent='Channel not found — check the name on the Setup tab.';return}
  edBusy=true;$('edgo').disabled=true;try{const ms=await fetchHist(+$('eddays').value||30);if(!ms.length){$('edst').textContent='No posts found in that period.';return}
-  const A=edge(ms);A.title=chan.title;if(!A.n){$('edst').textContent='Read '+ms.length+' posts but found no signals.';return}EDGE=A;try{PUT('edge',A)}catch(e){}$('edst').textContent='✅ Read '+ms.length+' posts.';edRender()}
+  const A=edge(ms,{gapMin:+$('edgap').value});A.title=chan.title;if(!A.n){$('edst').textContent='Read '+ms.length+' posts but found no signals.';return}EDGE=A;try{PUT('edge',A)}catch(e){}$('edst').textContent='✅ Read '+ms.length+' posts.';edRender()}
  catch(e){$('edst').textContent='Failed: '+String(e.message||e).slice(0,120)}finally{edBusy=false;$('edgo').disabled=false}};
 $('edcp').onclick=async()=>{const t=edText(EDGE);try{await navigator.clipboard.writeText(t);$('edst').textContent='Copied — paste it to Claude to go through it.'}catch(e){const a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();try{document.execCommand('copy')}catch(x){}a.remove();$('edst').textContent='Copied.'}};
 edRender();
