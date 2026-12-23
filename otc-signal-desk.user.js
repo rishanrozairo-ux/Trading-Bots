@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.7.0
+// @version      2.8.0
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend-bounce or round-number rejection signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -598,8 +598,8 @@
     if (m.type === 'sig' && m.sig && ASSET.test(m.sig.a)) { addSig(m.sig); markPre(m.sig); ping(m.sig.id, m.sig); }
     if (m.type === 'pre' && m.pr && ASSET.test(m.pr.a)) addPre(m.pr);
     if (m.type === 'miss' && m.id) setMiss(m.id, m.why, m.cl);
-    if (m.type === 'cq' && m.x) chCheckLocal(m.x);
-    if (m.type === 'cr' && m.id) chGot(m);
+    if (m.type === 'cq' && m.x) chQueue(m.x);
+    if (m.type === 'cr' && m.id) { chGot(m); if (chPend[m.id] || (m.stage === 1 && !chDone[m.id])) { const x = chPend[m.id] || (chA && chA.x.id === m.id && chA.x); delete chPend[m.id]; chDone[m.id] = m; if (x) chShow(x, m); } else if (m.stage === 2 && chA && chA.x.id === m.id && (chA.kind === 'ok') !== m.r.ok) chShow(chA.x, m); }
     if (m.type === 'cres' && m.id) chGotRes(m);
   };
   setInterval(() => { const items = Object.keys(A).filter(n => Date.now() - A[n].last < 15000).map(summary); if (items.length) bc({ type: 'sum', items }); }, 2000);
@@ -716,8 +716,9 @@
     { const fo = u.message.forward_origin, fd = (fo && fo.date) || u.message.forward_date;     // a channel signal you forwarded or pasted
       const fc = (fo && fo.chat) || u.message.forward_from_chat, fn = fc ? fc.username || fc.title || '' : '';
       if (chParse(txt)) { const before = chl.length; chIngest(txt, fd || u.message.date, 'fwd', u.message.message_id, fn); if (chl.length === before) tgSend('Got it, but I already have that signal.'); return; } }
+    if (/^\/channels?/i.test(txt)) { const ns = [...new Set(get('chl', chl).map(x => x.ch || ''))]; return tgSend(ns.length ? '<b>Channel signals: did your check help?</b>\n' + ns.map(n => chStatsTxt(n)).join('\n\n') + '\n\nPROCEED should win clearly more than SKIP and beat break-even over 100+ signals before you trust it.' : 'No channel signals yet.'); }
     if (/^\/(start|pairs|list)/i.test(txt)) return tgSend('Pairs being scanned:', pairsKb(Object.keys(pairs()).sort()));
-    if (/^\/help/i.test(txt)) return tgSend('Send a pair name (<code>usdbrl</code>, <code>eurusd otc</code>) or tap a pair. I answer with what the scanner sees right now. Alerts arrive by themselves.\n/pairs: pair buttons');
+    if (/^\/help/i.test(txt)) return tgSend('Send a pair name (<code>usdbrl</code>, <code>eurusd otc</code>) or tap a pair. I answer with what the scanner sees right now. Alerts arrive by themselves.\n/channels: how channel signals did, PROCEED vs SKIP\n/pairs: pair buttons');
     const q = txt.replace(/[^A-Z0-9]/gi, '').toUpperCase(); if (!q) return;
     const names = Object.keys(pairs()).sort(), hit = names.filter(n => pairKey(n).startsWith(q) || pairKey(n).replace(/OTC$/, '') === q || pairKey(n).includes(q));
     if (hit.length === 1) return tgSend(analysis(hit[0]), { inline_keyboard: [[{ text: '↻ Refresh ' + nice(hit[0]), callback_data: 'p:' + hit[0] }]] });
@@ -777,7 +778,7 @@
   const chLabel = x => nice(x.a || x.key + (x.otc ? '_otc' : ''));
   function chJudge(a, d) {
     const I1 = a.I[60], I5 = a.I[300], n1 = I1 ? I1.c.length : 0, n5 = I5 ? I5.c.length : 0, up = d > 0, C = [];
-    if (n1 < 52) return { C: [{ k: `Only ${n1}/52 one-minute candles: switch this pair's chart to 1m once`, ok: false }], ok: false };
+    if (n1 < 52) return { wait: true, n1 };
     const i = n1 - 1, tu = I1.e20[i] > I1.e50[i];
     C.push({ k: `1m trend ${tu ? 'up' : 'down'} (EMA 20 ${tu ? '>' : '<'} 50)`, ok: up ? tu : !tu });
     if (n5 >= 52) { const j = n5 - 1, u5 = I5.c[j] > I5.e20[j] && I5.e20[j] > I5.e50[j], d5 = I5.c[j] < I5.e20[j] && I5.e20[j] < I5.e50[j];
@@ -791,15 +792,46 @@
     return { C, ok: C.every(c => c.ok) };
   }
   // every window: check a channel signal if this window has the pair, and measure its result from the prices
+  // every window keeps the channel signals waiting for a check; a pair is checked as soon as this window has it (open it when asked)
+  const chPend = {}, chDone = {}, chMiss = {};
+  const chQueue = x => { if (!chPend[x.id] && !chDone[x.id]) chPend[x.id] = x; };
   function chCheckLocal(x) {
-    const n = Object.keys(A).find(k => Date.now() - A[k].last < 15000 && chName(x) === k); if (!n) return;
-    const r = chJudge(A[n], x.dir), m = { type: 'cr', id: x.id, a: n, r, pay: payOf(n), stage: 1 };
-    bc(m); chGot(m);
-    if (!chTrack[x.id]) {
-      chTrack[x.id] = { x, n, lastQ: A[n].px };
-      const wait = (x.T - 8) * 1000 - Date.now();
-      if (wait > 0) setTimeout(() => { if (!A[n]) return; const r2 = chJudge(A[n], x.dir), m2 = { type: 'cr', id: x.id, a: n, r: r2, pay: payOf(n), stage: 2 }; bc(m2); chGot(m2); }, wait);
+    const n = Object.keys(A).find(k => Date.now() - A[k].last < 15000 && chName(x) === k); if (!n) return false;
+    if (!chTrack[x.id]) chTrack[x.id] = { x, n, lastQ: A[n].px };       // measure its result even if it can't be checked in time
+    const r = chJudge(A[n], x.dir); if (r.wait) { chMiss[x.id] = r.n1; return false; }
+    const m = { type: 'cr', id: x.id, a: n, r, pay: payOf(n), stage: 1 };
+    delete chPend[x.id]; chDone[x.id] = m; bc(m); chGot(m); chShow(x, m);
+    const wait = (x.T - 8) * 1000 - Date.now();
+    if (wait > 0) setTimeout(() => { if (!A[n]) return; const r2 = chJudge(A[n], x.dir); if (r2.wait) return; const m2 = { type: 'cr', id: x.id, a: n, r: r2, pay: payOf(n), stage: 2 }; bc(m2); chGot(m2); if (r2.ok !== r.ok) chShow(x, m2); }, wait);
+    return true;
+  }
+  setInterval(() => {
+    const now = Date.now() / 1000;
+    for (const id in chPend) {
+      const x = chPend[id];
+      if (now > x.T - 3) { delete chPend[id]; if (chA && chA.x.id === id && chA.kind === 'open') chHide(); continue; }   // too late to check
+      if (chCheckLocal(x)) continue;
+      if (!x.asked && now - (x.seen || (x.seen = now)) > 3) { x.asked = true; chShow(x, null); }   // no window has it: ask to open it
     }
+  }, 1000);
+  // big panel alert: OPEN the pair (amber), then PROCEED (green) or SKIP (red)
+  let chA = null, chATimer = null;
+  function chShow(x, m) {
+    if (!root) return;
+    chA = { x, kind: !m ? 'open' : m.r.ok ? 'ok' : 'no', m, pair: m ? m.a : null };
+    clearTimeout(chATimer); chATimer = setTimeout(chHide, Math.max(5000, (x.T + 2) * 1000 - Date.now()));
+    if (chA.kind !== 'no') ping('ch:' + x.id + ':' + chA.kind, null);
+    drawCh();
+  }
+  function chHide() { if (!chA) return; chA = null; if (root && !alertSig) closeAlert(); }
+  function drawCh() {
+    if (!root || !chA || alertSig) return;
+    const { x, kind, m } = chA, el = $('al'), left = Math.max(0, Math.ceil(x.T - Date.now() / 1000)), full = cfg.alw === 'window';
+    const cnt = `${left > 0 ? `Enter at ${hms(x.T)} · in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'Entry time now'} · ${tfn(x.exp)} trade`;
+    el.className = 'al on ' + (kind === 'ok' ? 'bu' : kind === 'no' ? 'se' : 'op') + (full ? ' full' : ''); $('p').classList.toggle('alerting', !full);
+    const side = x.dir > 0 ? '▲ CALL' : '▼ PUT', from = esc(x.ch || 'channel');
+    if (kind === 'open') el.innerHTML = `<div class="box"><div class="ad">OPEN</div><div class="ap">${esc(chLabel(x))}</div><div>${from} says ${side}</div><div class="aw">Open this pair on the 1m chart: I'll check it at once</div><div class="m" style="color:#e6f4f8">${cnt}</div><div class="m">Tap to close</div></div>`;
+    else el.innerHTML = `<div class="box"><div class="ad">${kind === 'ok' ? 'PROCEED' : 'SKIP'}</div><div class="ap">${side} ${esc(chLabel(x))}</div><div>${kind === 'ok' ? '✅ Your checks agree with' : '✖ Your checks do not agree with'} ${from}</div><div class="m" style="text-align:left;white-space:pre-line;color:#e6f4f8">${esc(m.r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k).join('\n'))}</div><div class="aw">${cnt}</div><div class="m">Tap to close</div></div>`;
   }
   function chTick(name, t, q) {
     for (const id in chTrack) {
@@ -819,29 +851,30 @@
     const x = chl.find(y => y.id === m.id); if (!x) return;
     x.a = m.a; if (m.pay) x.pay = m.pay;
     if (m.stage === 1) {
-      if (x.sent1) return; x.sent1 = true; x.ok = m.r.ok; x.chk = m.r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k); chSave();
+      if (x.chkd) return; x.chkd = x.sent1 = true; x.ok = m.r.ok; x.chk = m.r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k); chSave();
       const left = x.T - Date.now() / 1000;
       tgSend(`📥 <b>${esc(x.ch || 'Channel')}: ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${esc(chLabel(x))}</b> · ${tfn(x.exp)} · enter at <b>${hms(x.T)}</b>${left > 0 ? ` (in ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')})` : ' (time already passed)'}${x.pay ? ' · ' + x.pay + '%' : ''}\n` +
-        (m.r.ok ? '✅ <b>CONFIRMED</b> by your checks' : '✖ <b>NOT CONFIRMED</b>') + '\n' + esc(x.chk.join('\n')) + (x.pay ? `\nBreak-even at ${x.pay}%: ${pct(be(x.pay))}` : '') + '\n' + chStatsTxt(x.ch));
-    } else if (m.stage === 2 && x.sent1 && !x.sent2 && m.r.ok !== x.ok) {
+        (m.r.ok ? '✅ <b>PROCEED</b>: your checks agree' : '✖ <b>SKIP</b>: your checks do not agree') + '\n' + esc(x.chk.join('\n')) + (x.pay ? `\nBreak-even at ${x.pay}%: ${pct(be(x.pay))}` : '') + '\n' + chStatsTxt(x.ch));
+    } else if (m.stage === 2 && x.chkd && !x.sent2 && m.r.ok !== x.ok) {
       x.sent2 = true; x.ok = m.r.ok; x.chk = m.r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k); chSave();
-      tgSend(`⚠ <b>Changed before entry (${esc(x.ch || 'channel')}): ${esc(chLabel(x))} ${x.dir > 0 ? 'CALL' : 'PUT'} is now ${m.r.ok ? '✅ CONFIRMED' : '✖ NOT CONFIRMED'}</b>\n` + esc(x.chk.join('\n')));
+      tgSend(`⚠ <b>Changed before entry (${esc(x.ch || 'channel')}): ${esc(chLabel(x))} ${x.dir > 0 ? 'CALL' : 'PUT'} is now ${m.r.ok ? '✅ PROCEED' : '✖ SKIP'}</b>\n` + esc(x.chk.join('\n')));
     }
   }
   function chGotRes(m) {
     if (!tgLead) return;
     const x = chl.find(y => y.id === m.id); if (!x || x.res) return;
     x.en = m.en; x.ex = m.ex; x.res = m.res; chSave();
-    tgSend(`${m.res === 'win' ? '✅ WIN' : m.res === 'loss' ? '❌ LOSS' : '➖ DRAW'} · ${esc(x.ch || 'channel')} ${x.dir > 0 ? 'CALL' : 'PUT'} ${esc(chLabel(x))} · ${x.ok ? 'was confirmed' : x.ok === false ? 'was NOT confirmed' : 'not checked'}\n${px(A[x.a], m.en)} → ${px(A[x.a], m.ex)} (Quotex prices)\n` + chStatsTxt(x.ch));
+    tgSend(`${m.res === 'win' ? '✅ WIN' : m.res === 'loss' ? '❌ LOSS' : '➖ DRAW'} · ${esc(x.ch || 'channel')} ${x.dir > 0 ? 'CALL' : 'PUT'} ${esc(chLabel(x))} · ${x.ok ? 'was confirmed (PROCEED)' : x.ok === false ? 'was NOT confirmed (SKIP)' : 'not checked in time'}\n${px(A[x.a], m.en)} → ${px(A[x.a], m.ex)} (Quotex prices)\n` + chStatsTxt(x.ch));
   }
   function chStats(name) {
     const L = get('chl', chl).filter(x => !name || (x.ch || '') === name), g = f => { const d = L.filter(x => f(x) && (x.res === 'win' || x.res === 'loss')), w = d.filter(x => x.res === 'win').length; return { w, n: d.length }; };
     const cl = L.filter(x => x.claim && (x.res === 'win' || x.res === 'loss'));
-    return { all: g(() => true), ok: g(x => x.ok === true), no: g(x => x.ok === false), sig: L.length, claimN: cl.length, claimW: cl.filter(x => /win/i.test(x.claim)).length, claimTrue: cl.filter(x => (/win/i.test(x.claim)) === (x.res === 'win')).length };
+    const pays = L.filter(x => x.pay).map(x => x.pay), avgPay = pays.length ? pays.reduce((a, b) => a + b, 0) / pays.length : null;
+    return { all: g(() => true), ok: g(x => x.ok === true), no: g(x => x.ok === false), un: g(x => x.ok == null), avgPay, sig: L.length, claimN: cl.length, claimW: cl.filter(x => /win/i.test(x.claim)).length, claimTrue: cl.filter(x => (/win/i.test(x.claim)) === (x.res === 'win')).length };
   }
   function chStatsTxt(name) {
     const S = chStats(name), f = o => o.n ? `${o.w}/${o.n} (${pct(o.w / o.n)})` : '–';
-    return `<i>${esc(name || 'Channel')} so far: ${f(S.all)} · confirmed ${f(S.ok)} · not confirmed ${f(S.no)}${S.claimN ? ` · channel said WIN ${S.claimW}/${S.claimN}, matches prices ${S.claimTrue}/${S.claimN}` : ''}</i>`;
+    return `<i>${esc(name || 'Channel')} so far: ${f(S.all)} · PROCEED ${f(S.ok)} · SKIP ${f(S.no)} · not checked ${f(S.un)}${S.avgPay ? ` · break-even ${pct(be(S.avgPay))}` : ''}${S.claimN ? ` · channel said WIN ${S.claimW}/${S.claimN}, matches prices ${S.claimTrue}/${S.claimN}` : ''}</i>`;
   }
   // a new message from the channel (its page, or forwarded / pasted to your bot)
   function chIngest(text, post, src, mid, chn) {
@@ -858,9 +891,9 @@
     if (chl.some(y => (y.ch || '') === chn && y.key === x.key && y.T === x.T && y.dir === x.dir)) return true;   // already have it
     x.a = chName(x); chl.unshift(x); chSave();
     if (x.T + 5 < Date.now() / 1000) { x.sent1 = true; chSave(); tgSend(`📥 ${esc(chn || 'Channel')}: ${x.dir > 0 ? 'CALL' : 'PUT'} ${esc(chLabel(x))} at ${hms(x.T)}: that time has already passed, not checked.`); return true; }
-    bc({ type: 'cq', x }); chCheckLocal(x);
-    setTimeout(() => { const y = chl.find(z => z.id === x.id); if (y && !y.sent1) { y.sent1 = true; y.ok = null; chSave();
-      tgSend(`📥 <b>${esc(chn || 'Channel')}: ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${esc(chLabel(x))}</b> · ${tfn(x.exp)} · enter at <b>${hms(x.T)}</b>\n❔ Not checked: this pair is not open in any Quotex window. Open it (1m chart) to get checks on its next signal.`); } }, 3000);
+    bc({ type: 'cq', x }); chQueue(x);
+    setTimeout(() => { const y = chl.find(z => z.id === x.id); if (y && !y.chkd && !y.sent1) { y.sent1 = true; chSave();
+      tgSend(`📥 <b>${esc(chn || 'Channel')}: ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${esc(chLabel(x))}</b> · ${tfn(x.exp)} · enter at <b>${hms(x.T)}</b>\n👉 <b>Open ${esc(chLabel(x))} in Quotex now</b> (1m chart). I'll check it as soon as it loads and send ✅ PROCEED or ✖ SKIP.`); } }, 3000);
     return true;
   }
   // read the channel's public page t.me/s/NAME (needs the Telegram helper script 1.1)
@@ -894,7 +927,7 @@
   function chStatus() {
     if (!cfg.tgTok || !cfg.tgChat) return 'Link your bot above first: confirmations come to your Telegram.';
     const f = o => o.n ? `${o.w}/${o.n} won (${pct(o.w / o.n)})` : 'no results yet';
-    const line = (name, st) => { const S = chStats(name); return `${name || 'Forwarded'}: ${st ? st + ' · ' : ''}${S.sig} signals · all ${f(S.all)} · confirmed ${f(S.ok)} · not confirmed ${f(S.no)}` + (S.claimN ? ` · it posted WIN ${S.claimW}/${S.claimN}, Quotex prices agree on ${S.claimTrue}/${S.claimN}` : ''); };
+    const line = (name, st) => { const S = chStats(name); return `${name || 'Forwarded'}: ${st ? st + ' · ' : ''}${S.sig} signals · all ${f(S.all)} · PROCEED ${f(S.ok)} · SKIP ${f(S.no)} · not checked ${f(S.un)}${S.avgPay ? ` · break-even ${pct(be(S.avgPay))}` : ''}` + (S.claimN ? ` · it posted WIN ${S.claimW}/${S.claimN}, Quotex prices agree on ${S.claimTrue}/${S.claimN}` : ''); };
     const names = chNames(), lines = [];
     if (!cfg.chOn) lines.push('Reading is off. You can still forward signals to your bot.');
     else if (!names.length) lines.push('Enter one or more channel names.');
@@ -989,6 +1022,7 @@
   .al.full{position:fixed;inset:0;z-index:10;border-radius:0;min-height:0;background:#06222ee0}
   .al.full .box{width:min(620px,92vw);padding:40px 24px;gap:12px;border-width:6px}
   .al.full .ad{font-size:min(120px,22vw)}.al.full .ap{font-size:42px}.al.full .aw{font-size:24px}.al.full div{font-size:20px}.al.full .m{font-size:16px}
+  .op .box{border-color:#ffd84a}.op .ad{color:#ffd84a}.op.full{background:#3a300be6}
   .bu.full{background:#0b3a2ee6}.se.full{background:#3a0b14e6}
   @media (prefers-reduced-motion:no-preference){.al.on .box{animation:pop .25s ease-out}@keyframes pop{from{transform:scale(.85)}to{transform:scale(1)}}}
   `;
@@ -1063,7 +1097,7 @@
     const w = document.createElement('div'); w.innerHTML = HTML; root.appendChild(w.firstElementChild);
     $ = id => root.getElementById(id);
     const p = $('p');
-    const al = document.createElement('div'); al.id = 'al'; al.className = 'al'; p.appendChild(al); al.addEventListener('click', closeAlert);
+    const al = document.createElement('div'); al.id = 'al'; al.className = 'al'; p.appendChild(al); al.addEventListener('click', () => { chA = null; closeAlert(); });
     p.style.left = (cfg.x == null ? Math.max(8, innerWidth - 350) : Math.min(cfg.x, innerWidth - 60)) + 'px';
     p.style.top = Math.min(cfg.y, innerHeight - 50) + 'px';
     $('b').style.display = cfg.min ? 'none' : '';
@@ -1139,7 +1173,7 @@
 
   function render() {
     if (!root) return;
-    drawAlert();
+    drawAlert(); drawCh();
     const now = Date.now() / 1000, P = pairs(), names = Object.keys(P).sort();
     $('dot').className = 'dot' + (names.length ? ' on' : '');
     if (!sel || !P[sel]) setSel(names.find(x => /(USDBRL|BRLUSD).*otc/i.test(x)) || names[0] || '');
