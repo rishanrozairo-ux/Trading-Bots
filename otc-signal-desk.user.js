@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.12.0
+// @version      2.12.1
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend-bounce or round-number rejection signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -921,8 +921,20 @@
     if (!root) return;
     chA = { x, kind: !m ? 'open' : m.r.ok ? 'ok' : 'no', m, pair: m ? m.a : null };
     clearTimeout(chATimer); chATimer = setTimeout(chHide, Math.max(5000, (x.T + 2) * 1000 - Date.now()));
-    if (chA.kind !== 'no') ping('ch:' + x.id + ':' + chA.kind, null);
+    chBeep('ch:' + x.id + ':' + chA.kind, chA.kind);
     drawCh();
+  }
+  // channel alert sounds, also when this window is behind another: OPEN two beeps, PROCEED three rising, SKIP one low
+  let chAC = null;
+  function chBeep(id, kind) {
+    if (pinged.has(id)) return; pinged.add(id);
+    if (!cfg.snd) return;
+    try {
+      chAC = chAC || new (window.AudioContext || window.webkitAudioContext)(); if (chAC.state === 'suspended') chAC.resume();
+      const seq = kind === 'open' ? [[740, 0], [740, .3]] : kind === 'ok' ? [[660, 0], [880, .22], [1100, .44]] : [[330, 0]];
+      for (const [fq, at] of seq) { const o = chAC.createOscillator(), g = chAC.createGain(), t0 = chAC.currentTime + at; o.frequency.value = fq; g.gain.setValueAtTime(.2, t0); g.gain.exponentialRampToValueAtTime(.001, t0 + .2); o.connect(g).connect(chAC.destination); o.start(t0); o.stop(t0 + .22); }
+      navigator.vibrate && navigator.vibrate(kind === 'ok' ? [120, 60, 120, 60, 120] : [150]);
+    } catch (e) {}
   }
   function chHide() { if (!chA) return; chA = null; if (root) { $('chb').className = 'chb'; if (!alertSig) closeAlert(); } }
   function drawCh() {
@@ -1179,7 +1191,7 @@
       <label data-s="rn" style="margin-top:6px">RSI filter (round number)<select id="rr"><option value="room">Room to move (SELL RSI &gt; 30, BUY &lt; 70)</option><option value="turn">Turning from high/low (SELL RSI ≥ 55, BUY ≤ 45)</option><option value="off">Off</option></select></label>
       <label class="chk" data-s="tb rn"><input id="mt" type="checkbox"><span id="mtl">Higher timeframe trend must agree</span></label>
       <label class="chk"><input id="ed" type="checkbox">Hide signals with no measured edge</label>
-      <label class="chk"><input id="sn" type="checkbox">Sound on signal</label>
+      <label class="chk"><input id="sn" type="checkbox">Sound on signal (also channel alerts)</label>
       <label style="margin-top:6px">Signal alert<select id="bg"><option value="window">Whole window</option><option value="panel">In the panel</option><option value="off">Off</option></select></label>
       <label class="chk"><input id="dn" type="checkbox">Desktop notification (shows over other windows)</label>
       <label style="margin-top:6px">Get-ready alert (before the candle closes)<select id="pr"><option value="desk">Panel + desktop notification</option><option value="panel">Panel only</option><option value="off">Off</option></select></label>
