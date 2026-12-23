@@ -440,8 +440,9 @@ function edge(){
    wins when it does not. 1m/2m/5m come from Deriv's candle history (5000 candles); 15s/30s are built
    from the tick history (several pages of 5000 ticks). A close = open candle ends a streak. */
 const AN_TF=[15,30,60,120,300];
-const AN_PER={d3:{lab:'3.5 days',days:3.5,tp:6},w1:{lab:'1 week',days:7,tp:10},m1:{lab:'1 month',days:30,tp:20},m3:{lab:'3 months',days:90,tp:30}}; // tp = pages of 5000 ticks for 15s/30s
-const anPer=()=>AN_PER[S.anPer]||AN_PER.m3,anPages=G=>Math.ceil(anPer().days*86400/G/5000);
+const AN_PER={d3:{lab:'3.5 days',days:3.5,tp:10},w1:{lab:'1 week',days:7,tp:20},m1:{lab:'1 month',days:30,tp:40},m3:{lab:'3 months',days:90,tp:60}}; // tp = pages of 5000 ticks for 15s/30s
+const AN_PG=2000; // Deriv returns about 2000 candles or ticks per request
+const anPer=()=>AN_PER[S.anPer]||AN_PER.m3,anPages=G=>Math.ceil(anPer().days*86400/G/AN_PG);
 let anStop=false;
 let AN=(()=>{try{return JSON.parse(localStorage.getItem('tmb_an')||'null')}catch(e){return null}})(),anRunning=false,anProg='';
 function anStats(K){
@@ -473,14 +474,14 @@ async function runAnalysis(){
       const m=await req({ticks_history:sym,end,count:5000,style:'ticks'});const h=m.history;if(m.error||!h||!h.times||!h.times.length){if(m.error)errs++;break}
       P=h.prices.map(Number).concat(P);T=h.times.map(Number).concat(T);end=String(h.times[0]-1)}
     for(const G of AN_TF){if(anStop)break;let K=null,ft=false;
-      if(G>=60){const need=anPages(G);let all=[],e='latest',got=0;
-        for(let pg=0;pg<need&&!anStop;pg++){done++;got++;tell(`${nm} · ${durTxt(G,'s')} candles ${pg+1}/${need}`);
+      if(G>=60){const need=anPages(G),since=Math.floor(now())-anPer().days*86400;let all=[],e='latest',got=0;
+        for(let pg=0;pg<need+20&&!anStop&&!(all.length&&all[0].t<=since);pg++){done++;got++;tell(`${nm} · ${durTxt(G,'s')} candles ${pg+1}/${Math.max(need,pg+1)}`);   // until the start of the period
           const m=await req({ticks_history:sym,end:e,count:5000,style:'candles',granularity:G});
           if(m.error||!Array.isArray(m.candles)||!m.candles.length){if(m.error&&all.length)errs++;break}
           let c=m.candles.map(x=>({t:+x.epoch,o:+x.open,c:+x.close}));if(pg===0)c=c.slice(0,-1);          // newest = still forming
           if(all.length)c=c.filter(x=>x.t<all[0].t);if(!c.length)break;                                        // Deriv has nothing older
           all=c.concat(all);e=String(c[0].t-1);}
-        done+=need-got;if(all.length>20)K=all}       // count pages Deriv did not have as done
+        done+=Math.max(0,need-got);all=all.filter(x=>x.t>=since);if(all.length>20)K=all}       // count pages Deriv did not have as done
       if(!K){K=anCandles(P,T,G);ft=true}
       row[G]=anStats(K);row[G].src=ft?'ticks':'';row[G].from=K.length?K[0].t:0}
   }
@@ -499,7 +500,7 @@ function anHTML(){
   return`<div class="lbl">STREAK ANALYSIS · ALL 10 INDICES · 15S TO 5M</div><div class="card">
     <p class="mut" style="font-size:13px;margin:0">For every index and candle size: the <b style="color:var(--ink)">longest same-colour streak</b>, and after k same-colour candles in a row, <b style="color:var(--ink)">how often the next candle had the same colour again</b>. Your reversal trade wins when it does not. Around 50% means the streak tells you nothing.</p>
     <div class="chips" style="flex-wrap:wrap;margin:10px 0 0">${Object.entries(AN_PER).map(([k,v])=>`<button data-anp="${k}" class="${(S.anPer||'m3')===k?'on':''}">${v.lab}</button>`).join('')}</div>
-    <p class="mut" style="font-size:12px;margin:4px 0 0">1m, 2m and 5m candles go back ${anPer().lab}. 15s and 30s are built from the last ${anPer().tp}×5000 ticks per index (about ${Math.round(anPer().tp*5000*2/3600)} hours on the normal indices, half that on the 1s ones): Deriv has no past candles under 1 minute. About ${SYMS.length*(anPer().tp+[60,120,300].reduce((t,G)=>t+anPages(G),0))} requests${anPer().days>=30?', several minutes: keep this tab open':''}.</p>
+    <p class="mut" style="font-size:12px;margin:4px 0 0">1m, 2m and 5m candles go back ${anPer().lab}. 15s and 30s are built from the last ${anPer().tp}×${AN_PG} ticks per index (about ${Math.round(anPer().tp*AN_PG*2/3600)} hours on the normal indices, half that on the 1s ones): Deriv has no past candles under 1 minute. About ${SYMS.length*(anPer().tp+[60,120,300].reduce((t,G)=>t+anPages(G),0))} requests${anPer().days>=30?', several minutes: keep this tab open':''}.</p>
     ${anRunning?'<button class="btn stop" id="anStopB">Stop</button>':`<button class="btn" id="anRun">${AN?'Run the analysis again':'Run the analysis'}</button>`}
     ${anProg?`<p class="mut" style="font-size:12px;margin:6px 0 0">${esc(anProg)}</p>`:''}
     ${AN?`<p class="mut" style="font-size:12px;margin:8px 0 0">Last run ${new Date(AN.t*1000).toLocaleString()} · ${(AN_PER[AN.per]||AN_PER.d3).lab}. Cells: next candle same colour % / how many times it happened. <span class="up-t">Green column</span> = your streak length (${S.sN}). Fewer than about 100 times means the % can be far off by luck.</p>
