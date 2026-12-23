@@ -134,7 +134,7 @@ const SESSIONS=[
   {name:'Quiet hours',mvt:'02:00–05:00',from:21,to:24,pairs:[]}];
 const $=s=>document.querySelector(s);
 const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let S={reOn:true,reMode:'highlight',reWin:3,reSame:true,strategy:'score',exp:1,minConf:7,payout:82,sound:true,fav:[],gales:0,mult:0,skipHour:true,skipHalf:false,news:'',newsWin:10,pre:true,fsPre:true,fsSig:true,notif:false,newsImp:'high',newsDay:'',newsSrc:'',newsEv:[],body:1.2,wick:0.3,vmin:0.7,vmax:2,rStep:0,rTol:2,rRsi:'room',rTrend:false,rStrong:false,dTol:0,dMin:5,fTrend:'sig',f3:true};
+let S={reOn:true,reMode:'highlight',reWin:3,reSame:true,strategy:'score',exp:1,minConf:7,payout:82,sound:true,fav:[],gales:0,mult:0,skipHour:true,skipHalf:false,news:'',newsWin:10,pre:true,fsPre:true,fsSig:true,notif:false,newsImp:'high',newsDay:'',newsSrc:'',newsEv:[],body:1.2,wick:0.3,vmin:0.7,vmax:2,rStep:0,rTol:2,rRsi:'room',rTrend:false,rStrong:false,dTol:0,dMin:5,dStrong:false,fTrend:'sig',f3:true};
 const KS='lprn_set',KL='lprn_log';
 try{const own=localStorage.getItem(KS);Object.assign(S,JSON.parse(own||localStorage.getItem('lpo_set')||'{}'));if(!own){S.strategy='round';S.exp=3}}catch(e){}
 let LOG=[];try{LOG=JSON.parse(localStorage.getItem(KL)||localStorage.getItem('lpo_log')||'[]')}catch(e){}
@@ -343,7 +343,7 @@ function preCheck(p){
   const tmp={sym:p.sym,name:p.name,dp:p.dp,pt:p.pt,c:p.c.concat([{t:closeT,o:last.c,h:last.c,l:last.c,c:last.c}])};let dir=null;
   if(S.strategy==='round'){rnCheck(tmp);const r=tmp.rn;if(r&&r.all&&(!S.rStrong||r.strong))dir=r.dir}
   else if(S.strategy==='engulf'){engulfCheck(tmp);if(tmp.eg&&tmp.eg.all)dir=tmp.eg.dir}
-  else if(S.strategy==='dr'){drCheck(tmp);if(tmp.dr&&tmp.dr.all)dir=tmp.dr.dir}
+  else if(S.strategy==='dr'){drCheck(tmp);if(tmp.dr&&tmp.dr.all&&(!S.dStrong||tmp.dr.strong))dir=tmp.dr.dir}
   else if(S.strategy==='fs'){fsCheck(tmp);if(tmp.fs&&tmp.fs.all)dir=tmp.fs.dir}
   else{analyze(tmp);if(tmp.an&&tmp.an.dir&&tmp.an.conf>=S.minConf)dir=tmp.an.dir}
   if(!dir)return;
@@ -431,7 +431,7 @@ function onNewCandle(p,t){
   let dir=null,conf=0,why='';
   if(S.strategy==='engulf'){if(p.eg&&p.eg.all){dir=p.eg.dir;conf=10;why=p.eg.C.slice(0,4).map(x=>x.txt).join(' ')}}
   else if(S.strategy==='round'){const r=p.rn;if(r&&r.all&&(!S.rStrong||r.strong)){dir=r.dir;conf=r.strong?10:8;why=r.C.slice(0,4).map(x=>x.txt).join(' ')}}
-  else if(S.strategy==='dr'||S.strategy==='fs'){const r=S.strategy==='dr'?p.dr:p.fs;if(r&&r.all){dir=r.dir;conf=r.strong?10:8;why=r.C.slice(0,-1).map(x=>x.txt).join(' ')}}
+  else if(S.strategy==='dr'||S.strategy==='fs'){const r=S.strategy==='dr'?p.dr:p.fs;if(r&&r.all&&(S.strategy!=='dr'||!S.dStrong||r.strong)){dir=r.dir;conf=r.strong?10:8;why=r.C.slice(0,-1).map(x=>x.txt).join(' ')}}
   else if(p.an&&p.an.dir&&p.an.conf>=S.minConf){dir=p.an.dir;conf=p.an.conf;why=p.an.why.join(' ')}
   if(!dir){if(pre){const ck=CHK()?CK(p):null;notConfirmed(p,ck?'Failed: '+ck.C.filter(x=>!x.ok).map(x=>x.k).join(', ')+'.':'')}return}
   const s={id:t+p.sym,sym:p.sym,name:p.name,dir,conf,t0:t,E:S.exp,k:0,maxG:S.gales,mult:galeMult(),steps:[],dp:p.dp,why,strat:S.strategy,entry:p.c.at(-1).o};
@@ -567,7 +567,8 @@ function settingsHTML(){
   return`<div id="setv"><h1>Settings</h1>
   <div class="lbl">STRATEGY</div><div class="seg" id="strat"><button data-s="engulf" class="${S.strategy==='engulf'?'on':''}">Engulfing setup</button><button data-s="round" class="${S.strategy==='round'?'on':''}">Round number</button><button data-s="dr" class="${S.strategy==='dr'?'on':''}">Double rejection</button><button data-s="fs" class="${S.strategy==='fs'?'on':''}">Fib + SAR</button><button data-s="score" class="${S.strategy==='score'?'on':''}">10-indicator score</button></div>
   <div class="lbl">DOUBLE REJECTION RULES</div><div class="card"><div class="set"><span>Same line within<br><small class="mut">Points between the two wick tips or body edges. Auto = 12% of a normal candle, at least 2 points</small></span><div class="chips">${[0,1,2,3,5,10].map(x=>`<button data-dt="${x}" class="${+S.dTol===x?'on':''}">${x||'Auto'}</button>`).join('')}</div></div>
-  <div class="set"><span>Trend before, at least<br><small class="mut">Candles of rising (SELL) or falling (BUY) price before the two rejection candles, up to 12</small></span><div class="chips">${[3,4,5,6,8].map(x=>`<button data-dm="${x}" class="${+S.dMin===x?'on':''}">${x}</button>`).join('')}</div></div></div>
+  <div class="set"><span>Trend before, at least<br><small class="mut">Candles of rising (SELL) or falling (BUY) price before the two rejection candles, up to 12</small></span><div class="chips">${[3,4,5,6,8].map(x=>`<button data-dm="${x}" class="${+S.dMin===x?'on':''}">${x}</button>`).join('')}</div></div>
+  ${tg('dStrong','Strong signals only','Signal only when a rejection wick is at least 2× the body and over half the candle')}</div>
   <div class="lbl">FIB + SAR RULES</div><div class="card"><div class="set"><span>Trend filter<br><small class="mut">On: BUY only above a rising EMA 50, SELL only below a falling one</small></span><div class="chips">${[['sig','On'],['off','Off']].map(([k,l])=>`<button data-ft="${k}" class="${S.fTrend===k?'on':''}">${l}</button>`).join('')}</div></div>
   ${tg('f3','Skip the 3rd same-colour candle','No BUY on the 3rd green candle in a row (no SELL on the 3rd red): the move may be done')}</div>
   <div class="lbl">ROUND-NUMBER RULES</div><div class="card"><div class="set"><span>Round lines every<br><small class="mut">In points (last price digit). 10 = 0.00010 on EUR/USD, 0.010 on USD/JPY. Auto picks the smallest of 10/20/50/100… that is at least 2× the candle size (ATR)</small></span><div class="chips">${[0,10,20,50,100].map(x=>`<button data-rs="${x}" class="${+S.rStep===x?'on':''}">${x||'Auto'}</button>`).join('')}</div></div>
