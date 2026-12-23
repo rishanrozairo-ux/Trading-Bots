@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.12.3
+// @version      2.13.0
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
-// @description  Trend-bounce or round-number rejection signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
+// @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
 // @match        *://quotex.com/*
 // @match        *://*.quotex.com/*
 // @match        *://qxbroker.com/*
@@ -104,17 +104,19 @@
   const get = (k, d) => { try { const v = localStorage.getItem(KEY + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
   const put = (k, v) => { try { localStorage.setItem(KEY + k, JSON.stringify(v)); } catch (e) {} };
 
-  const DEF = { chOn: false, quiet: false, chAl: 'banner', chName: '', chLast: {}, chTz: {}, strat: 'tb', dTol: 0, dMin: 5, dStr: false, fTrend: 'sig', f3: true, pStep: 10, pStepP: {}, pTrend: 'sig', rStep: 0, rTol: 2, rTrend: true, rRsi: 'room', bExp: 15, bRev: false, tf: 15, exp: 15, del: 3, minS: 5, mtf: true, pay: 85, edge: false, snd: false, big: true, alw: 'window', dn: false, pre: 'desk', tgTok: '', tgName: '', tgChat: null, tgSig: true, tgPre: true, tgRes: true, minPay: 0, min: false, x: null, y: 80 };
+  const DEF = { chOn: false, quiet: false, mode: 'bot', resHide: false, chAl: 'banner', chName: '', chLast: {}, chTz: {}, strat: 'tb', dTol: 0, dMin: 5, dStr: false, fTrend: 'sig', f3: true, pStep: 10, pStepP: {}, pTrend: 'sig', rStep: 0, rTol: 2, rTrend: true, rRsi: 'room', bExp: 15, bRev: false, tf: 15, exp: 15, del: 3, minS: 5, mtf: true, pay: 85, edge: false, snd: false, big: true, alw: 'window', dn: false, pre: 'desk', tgTok: '', tgName: '', tgChat: null, tgSig: true, tgPre: true, tgRes: true, minPay: 0, min: false, x: null, y: 80 };
   const cfg = Object.assign({}, DEF, get('cfg2', {}));
   const SP = () => cfg.tf === 60 ? 60 : 15;          // signal candles
   const CP = () => SP() === 15 ? 60 : 300;            // confirmation candles, one timeframe up
-  const SN = { tb: 'Trend bounce', rn: 'Round-number rejection', pw: 'Pin bar across two lines', bs: 'Band + Stochastic reversal', dr: 'Double rejection at one line', fs: 'Fib pullback + SAR flip', both: 'Trend bounce + round number', all: 'All three strategies' };
+  const SN = { tb: 'Trend bounce', rn: 'Round-number rejection', pw: 'Pin bar across two lines', bs: 'Band + Stochastic reversal', dr: 'Double rejection at one line', fs: 'Fib pullback + SAR flip', pd: 'Pin bar + double rejection' };
   const LET = { tb: 'B', rn: 'R', pw: 'P', bs: 'S', dr: 'D', fs: 'F' }, GRP = { tb: 'Bounce', rn: 'Round', pw: 'Pin', bs: 'Band', dr: 'Double', fs: 'FibSAR' };
-  const ACT = () => ({ both: ['tb', 'rn'], all: ['tb', 'rn', 'bs'], rn: ['rn'], pw: ['pw'], bs: ['bs'], dr: ['dr'], fs: ['fs'] })[cfg.strat] || ['tb'];
+  if (!['tb', 'pw', 'dr', 'pd', 'fs'].includes(cfg.strat)) cfg.strat = 'tb';
+  if (cfg.quiet) { cfg.mode = 'tg'; cfg.quiet = false; }   // the 2.12 'silence my own alerts' box becomes TG-trades mode
+  const ACT = () => ({ pw: ['pw'], dr: ['dr'], pd: ['pw', 'dr'], fs: ['fs'] })[cfg.strat] || ['tb'];   // round number, band + stochastic and their combinations were removed in 2.13
   const SPg = g => g === 'bs' ? 5 : SP();                // each strategy's signal candles
   const EXg = g => g === 'bs' ? +cfg.bExp : +cfg.exp;     // and trade length
   const SPS = () => [...new Set(ACT().map(SPg))];
-  const lab = (st, sc) => st === 'pw' ? 'Pin 2+ lines' : st === 'dr' ? (sc >= 5 ? 'Strong' : 'Normal') : st === 'fs' ? 'Fib+SAR' : st === 'rn' ? (sc >= 5 ? 'Strong' : 'Normal') : sc + '/5';
+  const lab = (st, sc) => (st || 'tb') === 'tb' ? sc + '/5' + (sc >= 5 ? ' strong' : ' normal') : sc >= 5 ? 'Strong' : 'Normal';
   const RV = x => x && x.rev ? ' · REVERSE' : '';
   const tfn = P => P < 60 ? P + 's' : P / 60 + 'm';
   const TAB = Math.random().toString(36).slice(2, 8);
@@ -190,6 +192,7 @@
   // Quotex clock: tick times are server time; the largest (tick time - receive time) over the last minute is the best estimate of the offset
   let srvOff = null, offS = [];
   function noteSrv(t) { const d = t - Date.now() / 1000; if (!isFinite(d) || Math.abs(d) > 3600) return; offS.push([Date.now(), d]); while (offS.length && offS[0][0] < Date.now() - 60000) offS.shift(); srvOff = Math.max(...offS.map(x => x[1])); }
+  function drawMode() { if (!root) return; const b = $('md'); b.className = 'md ' + (cfg.mode === 'tg' ? 'tg' : 'bot'); b.textContent = cfg.mode === 'tg' ? '📡 TG trades' : '🤖 Bot trades'; }
   function drawClock() {
     if (!root) return; const el = $('clk'); if (!el) return;
     const live = srvOff != null && offS.length && offS[offS.length - 1][0] > Date.now() - 20000, now = Date.now() / 1000 + (live ? srvOff : 0), d = new Date(now * 1000);
@@ -403,14 +406,14 @@
         { k: 'Pin bar: ' + (d < 0 ? 'upper' : 'lower') + ' wick ' + (body > 0 ? ratio.toFixed(1) + '× body' : 'on a doji') + ', ' + Math.round(rg ? wick / rg * 100 : 0) + '% of the candle', ok: shape },
         { k: `Wick crosses ${n} line${n === 1 ? '' : 's'}${n ? ' (' + lines.join(', ') + ')' : ''}, needs 2 · lines every ${px(a, st)} = ${stp} pts${how}`, ok: n >= 2 },
         { k: `Closed ${d < 0 ? 'below' : 'above'} both lines (close ${px(a, c)})`, ok: shut }];
-      const X = { d, C, n: C.filter(x => x.ok).length, lines: n, ratio, stp, sc: 5, ok: shape && n >= 2 && shut };
+      const X = { d, C, n: C.filter(x => x.ok).length, lines: n, ratio, stp, sc: n >= 3 || ratio >= 3 ? 5 : 4, ok: shape && n >= 2 && shut };   // strong: crosses 3+ lines or wick 3x the body
       if (!J || X.ok > J.ok || (X.ok === J.ok && X.n > J.n)) J = X;
     }
     // reversal: the trend before the pin must point the OTHER way (SELL after an uptrend, BUY after a downtrend)
     if (cfg.pTrend === 'off') J.m = { ok: true, txt: 'Opposite-trend check off' };
     else if (cfg.pTrend === 'htf') { const m = oneMin(a, I.t[i] + SP(), -J.d), q = tfn(CP()); J.m = /collecting|no candles/.test(m.txt) ? m : { ok: m.ok, txt: `${q} trend ${m.ok ? 'is ' + (J.d < 0 ? 'up' : 'down') + ' (opposite, as needed)' : 'is not ' + (J.d < 0 ? 'up' : 'down') + ` (${J.d < 0 ? 'SELL' : 'BUY'} needs a ${J.d < 0 ? 'rising' : 'falling'} trend)`}` }; }
     else { const up = I.e20[i - 1] > I.e50[i - 1]; const ok = J.d < 0 ? up : !up; J.m = { ok, txt: `Trend before the pin: ${up ? 'up' : 'down'} (EMA 20 ${up ? '>' : '<'} 50) · ${J.d < 0 ? 'SELL needs up' : 'BUY needs down'}` }; }
-    J.base = J.ok && J.m.ok; J.sig = J.base; J.rs = I.rsi[i];
+    J.base = J.ok && J.m.ok; J.sig = J.base && J.sc >= cfg.minS; J.rs = I.rsi[i];
     J.why = `${J.d < 0 ? 'Pin bar with a long upper wick' : 'Pin bar with a long lower wick'} (${J.ratio >= 99 ? 'doji body' : J.ratio.toFixed(1) + '× the body'}) that crossed ${J.lines} round lines, every ${px(a, st)}; closed at ${px(a, c)}, against the trend. ${J.m.txt}.`;
     return J;
   }
@@ -444,7 +447,7 @@
       if (!J || X.ok > J.ok || (X.ok === J.ok && n > J.n)) J = X;
     }
     J.m = { ok: true, txt: 'no higher-timeframe check' };
-    J.base = J.ok; J.sig = J.base && (!cfg.dStr || J.sc >= 5); J.rs = I.rsi[i];   // strong = a wick at least 2x the body and over half the candle
+    J.base = J.ok; J.sig = J.base && J.sc >= cfg.minS; J.rs = I.rsi[i];   // strong = a wick at least 2x the body and over half the candle
     J.why = `After a short ${J.d < 0 ? 'rise' : 'fall'}, two candles in a row were rejected at ${px(a, J.L)} (${J.d < 0 ? 'upper' : 'lower'} wicks, any colour, on the same line). Next candle: ${J.d < 0 ? 'SELL' : 'BUY'}.`;
     return J;
   }
@@ -481,11 +484,11 @@
         { k: `RSI ${isNaN(r) ? '--' : r.toFixed(0)}, ${d > 0 ? 'low' : 'high'} ${isNaN(rEx) ? '--' : rEx.toFixed(0)} in 8 candles (${d > 0 ? 'needs a dip to 45, rising, below 65' : 'needs a rise to 55, falling, above 35'})`, ok: rsOk },
         { k: `Flip candle body ${at ? (body / at).toFixed(1) : '--'} ATR (spike if over 1.5)`, ok: calm },
         { k: three ? `3rd ${d > 0 ? 'green' : 'red'} candle in a row` + (cfg.f3 === false ? ' (allowed)' : ' (skipped)') : 'Not the 3rd same-colour candle in a row', ok: !three || cfg.f3 === false, opt: cfg.f3 === false }];
-      const n = C.filter(x => x.ok).length, X = { d, C, n, L: lv && lv.L, sc: 5, ok: C.every(x => x.ok) };
+      const n = C.filter(x => x.ok).length, X = { d, C, n, L: lv && lv.L, sc: lv && ret >= 0.5 && ret <= 0.66 && fl(i) ? 5 : 4, ok: C.every(x => x.ok) };   // strong: golden zone (50-66%) and SAR flipped on this candle
       if (!J || X.ok > J.ok || (X.ok === J.ok && n > J.n)) J = X;
     }
     J.m = { ok: true, txt: cfg.fTrend === 'htf' ? 'higher timeframe checked above' : 'no higher-timeframe check' };
-    J.base = J.ok; J.sig = J.base; J.rs = I.rsi[i];
+    J.base = J.ok; J.sig = J.base && J.sc >= cfg.minS; J.rs = I.rsi[i];
     J.why = `${J.d > 0 ? 'Uptrend pullback' : 'Downtrend rally'} to a Fibonacci level${J.L != null ? ' (' + px(a, J.L) + ')' : ''}, then Parabolic SAR flipped back ${J.d > 0 ? 'below' : 'above'} the price. Next candle: ${J.d > 0 ? 'BUY' : 'SELL'}.`;
     return J;
   }
@@ -621,11 +624,11 @@
   function setMiss(id, why, cl) {
     const p = pres.find(x => x.id === id); if (!p || p.hit || p.miss) return;
     p.miss = why; p.cl = cl;
-    if (tgLead && cfg.tgChat && cfg.tgPre && !cfg.quiet && tgPreSent.has(id)) tgSend(`✖ Not confirmed: ${p.dir > 0 ? 'BUY' : 'SELL'} ${esc(nice(p.a))} · candle closed at ${esc(cl)}\n<i>${esc(why)}</i>\nNo signal. Do not trade it.`);
+    if (tgLead && cfg.tgChat && cfg.tgPre && cfg.mode !== 'tg' && tgPreSent.has(id)) tgSend(`✖ Not confirmed: ${p.dir > 0 ? 'BUY' : 'SELL'} ${esc(nice(p.a))} · candle closed at ${esc(cl)}\n<i>${esc(why)}</i>\nNo signal. Do not trade it.`);
   }
   function markPre(sig) { const p = pres.find(x => x.id === sig.id); if (!p) return; if (p.dir === sig.dir) p.hit = true; else p.miss = p.miss || 'the candle turned: the signal went the other way'; }   // same id: pair, strategy, candle
   function preNote(pr) {
-    if (cfg.quiet || cfg.pre !== 'desk' || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    if (cfg.mode === 'tg' || cfg.pre !== 'desk' || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
     try {
       const n = new Notification(`Get ready: ${pr.dir > 0 ? 'BUY' : 'SELL'} ${nice(pr.a)}?`, { body: `${SN[pr.st]} · ${lab(pr.st, pr.sc)} so far · candle closes ${hms(pr.end)}. Open the pair now; the signal comes only if it holds.`, tag: pr.id });
       n.onclick = () => { try { window.focus(); } catch (e) {} n.close(); };
@@ -688,7 +691,7 @@
   function summary(name) {
     const a = A[name], G = {};
     for (const g of ACT()) {
-      const J = a.J[g], r = rateOf(a, g === 'dr' ? (cfg.dStr ? 5 : 4) : +cfg.minS, g);
+      const J = a.J[g], r = rateOf(a, +cfg.minS, g);
       G[g] = { sc: J ? J.sc : null, sig: J ? !!J.sig : false, nok: J ? J.C.filter(c => c.ok).length : 0, tot: J ? J.C.filter(c => !c.opt).length : 0, d: J ? J.d : 0, rate: r.r, rn: r.n, src: r.src,
         chk: J ? J.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k + (c.opt ? ' (off)' : '') + (c.lvl != null ? px(a, c.lvl) : '')).join(' · ') + ' · ' + (J.m.ok ? '✓ ' : '✗ ') + J.m.txt : '' };
     }
@@ -838,13 +841,13 @@
     return tgSend(`I'm not scanning "${esc(txt)}". Open it in a Quotex window.` + (names.length ? '\nScanning now:' : ''), names.length ? pairsKb(names) : null);
   }
   function tgOnSig(s) {
-    if (!tgLead || !cfg.tgChat || !cfg.tgSig || cfg.quiet || tgSent.has(s.id) || Date.now() / 1000 - (s.lt || 0) > 20) return;
+    if (!tgLead || !cfg.tgChat || !cfg.tgSig || cfg.mode === 'tg' || tgSent.has(s.id) || Date.now() / 1000 - (s.lt || 0) > 20) return;
     tgSent.add(s.id);
     const T = times(s), good = s.rate != null && s.rate > be(s.pay) && s.n >= 30;
     tgSend(`<b>${s.dir > 0 ? '▲ BUY' : '▼ SELL'} ${esc(nice(s.a))}</b> · ${tfn(s.p)} trade · ${s.pay ? '<b>' + s.pay + '%</b>' : 'payout ?'}\nEnter by <b>${hms(T.entry)}</b> · ends ${hms(T.exp)}\n${SN[s.st || 'tb']}${RV(s)} · ${lab(s.st, s.sc)}${s.both ? ' · both strategies agree' : ''}\nTested ${pct(s.rate)} over ${s.n}${s.src === 'history' ? ' (history)' : ''} · breakeven ${pct(be(s.pay))}${good ? '' : ' · no measured edge'}\n${payTxt(s.pay)}\n<i>${esc(s.why || '')}</i>`);
   }
   function tgOnPre(pr) {
-    if (!tgLead || !cfg.tgChat || !cfg.tgPre || cfg.quiet || tgPreSent.has(pr.id) || Date.now() / 1000 > pr.end) return;
+    if (!tgLead || !cfg.tgChat || !cfg.tgPre || cfg.mode === 'tg' || tgPreSent.has(pr.id) || Date.now() / 1000 > pr.end) return;
     tgPreSent.add(pr.id);
     tgSend(`Get ready: <b>${pr.dir > 0 ? 'BUY' : 'SELL'} ${esc(nice(pr.a))}?</b>${pr.pay ? ' · ' + pr.pay + '%' : ''}\n${SN[pr.st]}${RV(pr)} · ${lab(pr.st, pr.sc)} so far · candle closes ${hms(pr.end)}. Open the pair; trade only if the signal comes.`);
   }
@@ -864,6 +867,7 @@
   const chSave = () => { chl = chl.slice(0, 500); put('chl', chl); };
   const chTrack = {}, chWait = {};
   // "BRLUSD-OTC / M1 / 01:41:00 / call" -> {key, otc, exp, hh, mm, ss, dir}
+  const chTg = t => { if (cfg.mode === 'tg') tgSend(t); };   // channel messages to your Telegram only in TG-trades mode
   function chParse(text) {
     const t = String(text || ''), lines = t.split(/\n/).map(x => x.trim()).filter(Boolean);
     let key = null, otc = false;
@@ -929,7 +933,7 @@
   // big panel alert: OPEN the pair (amber), then PROCEED (green) or SKIP (red)
   let chA = null, chATimer = null;
   function chShow(x, m) {
-    if (!root) return;
+    if (!root || cfg.mode !== 'tg') return;   // bot mode: channel signals are still checked and counted, without alerts
     chA = { x, kind: !m ? 'open' : m.late ? 'late' : m.r.ok ? 'ok' : 'no', m, pair: m ? m.a : null };
     clearTimeout(chATimer); chATimer = setTimeout(chHide, chA.kind === 'late' ? 25000 : Math.max(5000, (x.T + 2) * 1000 - Date.now()));
     chBeep('ch:' + x.id + ':' + chA.kind, chA.kind);
@@ -991,18 +995,18 @@
     if (m.stage === 1) {
       if (x.chkd) return; x.chkd = x.sent1 = true; x.ok = m.r.ok; x.chk = m.r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k); chSave();
       const left = x.T - Date.now() / 1000;
-      tgSend(`📥 <b>${esc(x.ch || 'Channel')}: ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${esc(chLabel(x))}</b> · ${tfn(x.exp)} · enter at <b>${hms(x.T)}</b>${left > 0 ? ` (in ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')})` : ' (time already passed)'}${x.pay ? ' · ' + x.pay + '%' : ''}\n` +
+      chTg(`📥 <b>${esc(x.ch || 'Channel')}: ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${esc(chLabel(x))}</b> · ${tfn(x.exp)} · enter at <b>${hms(x.T)}</b>${left > 0 ? ` (in ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')})` : ' (time already passed)'}${x.pay ? ' · ' + x.pay + '%' : ''}\n` +
         (m.r.ok ? '✅ <b>PROCEED</b>: your checks agree' : '✖ <b>SKIP</b>: your checks do not agree') + '\n' + esc(x.chk.join('\n')) + (x.pay ? `\nBreak-even at ${x.pay}%: ${pct(be(x.pay))}` : '') + '\n' + chStatsTxt(x.ch));
     } else if (m.stage === 2 && x.chkd && !x.sent2 && m.r.ok !== x.ok) {
       x.sent2 = true; x.ok = m.r.ok; x.chk = m.r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k); chSave();
-      tgSend(`⚠ <b>Changed before entry (${esc(x.ch || 'channel')}): ${esc(chLabel(x))} ${x.dir > 0 ? 'CALL' : 'PUT'} is now ${m.r.ok ? '✅ PROCEED' : '✖ SKIP'}</b>\n` + esc(x.chk.join('\n')));
+      chTg(`⚠ <b>Changed before entry (${esc(x.ch || 'channel')}): ${esc(chLabel(x))} ${x.dir > 0 ? 'CALL' : 'PUT'} is now ${m.r.ok ? '✅ PROCEED' : '✖ SKIP'}</b>\n` + esc(x.chk.join('\n')));
     }
   }
   function chGotRes(m) {
     if (!tgLead) return;
     const x = chl.find(y => y.id === m.id); if (!x || x.res) return;
     x.en = m.en; x.ex = m.ex; x.res = m.res; chSave();
-    tgSend(`${m.res === 'win' ? '✅ WIN' : m.res === 'loss' ? '❌ LOSS' : '➖ DRAW'} · ${esc(x.ch || 'channel')} ${x.dir > 0 ? 'CALL' : 'PUT'} ${esc(chLabel(x))} · ${x.ok ? 'was confirmed (PROCEED)' : x.ok === false ? 'was NOT confirmed (SKIP)' : 'not checked in time'}\n${px(A[x.a], m.en)} → ${px(A[x.a], m.ex)} (Quotex prices)\n` + chStatsTxt(x.ch));
+    chTg(`${m.res === 'win' ? '✅ WIN' : m.res === 'loss' ? '❌ LOSS' : '➖ DRAW'} · ${esc(x.ch || 'channel')} ${x.dir > 0 ? 'CALL' : 'PUT'} ${esc(chLabel(x))} · ${x.ok ? 'was confirmed (PROCEED)' : x.ok === false ? 'was NOT confirmed (SKIP)' : 'not checked in time'}\n${px(A[x.a], m.en)} → ${px(A[x.a], m.ex)} (Quotex prices)\n` + chStatsTxt(x.ch));
   }
   function chStats(name) {
     const L = get('chl', chl).filter(x => !name || (x.ch || '') === name), g = f => { const d = L.filter(x => f(x) && (x.res === 'win' || x.res === 'loss')), w = d.filter(x => x.res === 'win').length; return { w, n: d.length }; };
@@ -1027,7 +1031,7 @@
       if (x) { x.claim = /win/i.test(cm[1]) ? 'win' : 'loss'; x.claimG = g ? +(g[1] || g[2]) : 0; chSave(); }
       return !!x;
     }
-    const tm = chTime(p, post || Date.now() / 1000, cfg.chTz[chn]); if (!tm) { tgSend(`Could not work out the entry time ${p.hh}:${String(p.mm).padStart(2, '0')} for ${esc(chn || 'that signal')}: forward it from the channel (not copied) so Telegram shows when it was posted.`); return true; }
+    const tm = chTime(p, post || Date.now() / 1000, cfg.chTz[chn]); if (!tm) { chTg(`Could not work out the entry time ${p.hh}:${String(p.mm).padStart(2, '0')} for ${esc(chn || 'that signal')}: forward it from the channel (not copied) so Telegram shows when it was posted.`); return true; }
     if (post && chn) { cfg.chTz[chn] = tm.o; put('cfg2', cfg); }
     const x = Object.assign({ id: (src || 'x') + ':' + chn + ':' + (mid || '') + ':' + p.key + ':' + tm.T, T: tm.T, post: post || Date.now() / 1000, src, ch: chn }, p);
     if (chl.some(y => (y.ch || '') === chn && y.key === x.key && y.T === x.T && y.dir === x.dir)) return true;   // already have it
@@ -1037,10 +1041,10 @@
       x.sent1 = true; x.late = Math.round(got - x.T); x.got = got; chSave();
       const who = post ? (post >= x.T - 3 ? `the channel posted it at ${hms(post)}, ${Math.round(post - x.T) >= 0 ? Math.round(post - x.T) + ' s after' : 'right at'} its own entry time` : `the channel posted it at ${hms(post)} (${Math.round(x.T - post)} s ahead), but it reached this bot only at ${hms(got)}: keep the relay page open in its own window, not minimised`) : 'no post time';
       bc({ type: 'clate', x }); chShow(x, { late: true, who });
-      tgSend(`⏰ <b>LATE · ${esc(chn || 'Channel')}: ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${esc(chLabel(x))}</b> for ${hms(x.T)}, arrived ${x.late} s ${x.late >= 0 ? 'after' : 'before'} the entry time. Skip it.\n<i>${esc(who)}.</i>`); return true; }
+      chTg(`⏰ <b>LATE · ${esc(chn || 'Channel')}: ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${esc(chLabel(x))}</b> for ${hms(x.T)}, arrived ${x.late} s ${x.late >= 0 ? 'after' : 'before'} the entry time. Skip it.\n<i>${esc(who)}.</i>`); return true; }
     bc({ type: 'cq', x }); chQueue(x);
     setTimeout(() => { const y = chl.find(z => z.id === x.id); if (y && !y.chkd && !y.sent1) { y.sent1 = true; chSave();
-      tgSend(`📥 <b>${esc(chn || 'Channel')}: ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${esc(chLabel(x))}</b> · ${tfn(x.exp)} · enter at <b>${hms(x.T)}</b>\n👉 <b>Open ${esc(chLabel(x))} in Quotex now</b> (1m chart). I'll check it as soon as it loads and send ✅ PROCEED or ✖ SKIP.`); } }, 3000);
+      chTg(`📥 <b>${esc(chn || 'Channel')}: ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${esc(chLabel(x))}</b> · ${tfn(x.exp)} · enter at <b>${hms(x.T)}</b>\n👉 <b>Open ${esc(chLabel(x))} in Quotex now</b> (1m chart). I'll check it as soon as it loads and send ✅ PROCEED or ✖ SKIP.`); } }, 3000);
     return true;
   }
   // read the channel's public page t.me/s/NAME (needs the Telegram helper script 1.1)
@@ -1102,7 +1106,7 @@
   const fresh = s => Date.now() / 1000 - (s.lt || 0) < (s.d || 0) + 2;
   function ping(id, sig) {
     if (pinged.has(id)) return; pinged.add(id);
-    if (sig && cfg.quiet) return;   // channel-only mode: our own signals stay in the list, no pop-up, sound or blinking tab
+    if (sig && cfg.mode === 'tg') return;   // channel-only mode: our own signals stay in the list, no pop-up, sound or blinking tab
     if (sig) { bigAlert(sig); flashTitle(sig); }
     if (!cfg.snd || document.visibilityState !== 'visible') return;
     try { navigator.vibrate && navigator.vibrate([120, 60, 120]); } catch (e) {}
@@ -1110,7 +1114,7 @@
   }
   // system notification (shows over other windows and apps); only the window that found the signal sends it
   function deskNote(sig) {
-    if (cfg.quiet || !cfg.dn || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    if (cfg.mode === 'tg' || !cfg.dn || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
     try {
       const T = times(sig), n = new Notification(`${sig.dir > 0 ? '▲ BUY' : '▼ SELL'} ${nice(sig.a)} · ${tfn(sig.p)}`, { body: `${SN[sig.st || 'tb']}${RV(sig)} · ${lab(sig.st, sig.sc)}${sig.both ? ' · both agree' : ''}\nEnter by ${hms(T.entry)} · ends ${hms(T.exp)}`, tag: sig.id, requireInteraction: false });
       n.onclick = () => { try { window.focus(); } catch (e) {} n.close(); };
@@ -1141,7 +1145,8 @@
   .p{position:fixed;z-index:2147483647;width:340px;max-width:calc(100vw - 16px);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#e6f4f8;background:#06222e;border:1px solid #1b4a5c;border-radius:14px;box-shadow:0 10px 30px #0008;overflow:hidden}
   .p.alerting{overflow:visible;min-height:280px}
   .h{display:flex;align-items:center;gap:8px;padding:10px 12px;background:#0b3040;cursor:move;touch-action:none;user-select:none}
-  .h b{flex:1;font-size:15px}.clk{font:700 16px/1 ui-monospace,Menlo,Consolas,monospace;color:#e6f4f8;letter-spacing:.5px;white-space:nowrap}.clk small{font-size:11px;color:#8fb3bf;font-weight:600;margin-left:5px}.dot{width:8px;height:8px;border-radius:50%;background:#ff6b70}.dot.on{background:#2fd3a0}
+  .h b{flex:1;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}.md{border:0;border-radius:999px;padding:4px 10px;font-weight:800;font-size:12px;cursor:pointer;white-space:nowrap}.md.bot{background:#2fd3a0;color:#04211b}.md.tg{background:#4aa3ff;color:#031a33}.rh{display:flex;gap:6px;align-items:center;margin-top:6px}.rh b{flex:1}.rh button{padding:3px 9px;font-size:12px}
+  .clk{font:700 16px/1 ui-monospace,Menlo,Consolas,monospace;color:#e6f4f8;letter-spacing:.5px;white-space:nowrap}.clk small{font-size:11px;color:#8fb3bf;font-weight:600;margin-left:5px}.dot{width:8px;height:8px;border-radius:50%;background:#ff6b70}.dot.on{background:#2fd3a0}
   button{font:600 13px system-ui,sans-serif;color:#e6f4f8;background:#1b4a5c;border:0;border-radius:8px;padding:8px 10px;min-height:36px;cursor:pointer}
   .b{padding:12px;display:grid;gap:10px;max-height:78vh;overflow:auto}
   .g{display:grid;grid-template-columns:1fr 1fr;gap:8px}
@@ -1177,7 +1182,7 @@
   .chb.op{border-color:#ffd84a}.chb.op b{color:#ffd84a}.chb.bu{border-color:#2fd3a0}.chb.bu b{color:#2fd3a0}.chb.se{border-color:#ff6b70}.chb.se b{color:#ff6b70}
   @media (prefers-reduced-motion:no-preference){.al.on .box{animation:pop .25s ease-out}@keyframes pop{from{transform:scale(.85)}to{transform:scale(1)}}}
   `;
-  const HTML = `<div class="p" id="p"><div class="h" id="h"><span class="dot" id="dot"></span><b>OTC signal desk</b><span id="clk" class="clk" title="Quotex time (from its price ticks), and seconds to the next 1-minute candle"></span><button id="mn">–</button></div>
+  const HTML = `<div class="p" id="p"><div class="h" id="h"><span class="dot" id="dot"></span><b title="OTC signal desk">Desk</b><button id="md" class="md" title="Switch between trading the bot's own signals and the Telegram channel signals"></button><span id="clk" class="clk" title="Quotex time (from its price ticks), and seconds to the next 1-minute candle"></span><button id="mn">–</button></div>
   <div class="b" id="b">
     <div id="pre"></div>
     <div class="sig" id="sig"></div>
@@ -1185,35 +1190,28 @@
     <div id="det"></div>
     <details id="setd"><summary>Settings</summary>
       <div class="g" style="margin-top:8px">
-        <label style="grid-column:1/-1">Strategy<select id="sg"><option value="tb">Trend bounce (5 checks)</option><option value="rn">Round-number rejection</option><option value="pw">Pin bar across two round lines</option><option value="dr">Double rejection at one line</option><option value="fs">Fib pullback + SAR flip</option><option value="both">Trend bounce + round number</option><option value="bs">Band + Stochastic reversal (5s)</option><option value="all">All three</option></select></label>
-        <label data-s="tb rn pw dr fs">Signal candles<select id="tf"><option value="15">15 s (1m check)</option><option value="60">1 min (5m check)</option></select></label>
-        <label data-s="tb rn pw dr fs">Trade length<select id="ex"><option value="15">15 s</option><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option><option value="180">3 min</option><option value="300">5 min</option></select></label>
+        <label style="grid-column:1/-1">Strategy<select id="sg"><option value="tb">Trend bounce (5 checks)</option><option value="pw">Pin bar across two round lines</option><option value="dr">Double rejection at one line</option><option value="pd">Pin bar + double rejection (both)</option><option value="fs">Fib pullback + SAR flip</option></select></label>
+        <label>Signal candles<select id="tf"><option value="15">15 s (1m check)</option><option value="60">1 min (5m check)</option></select></label>
+        <label>Trade length<select id="ex"><option value="15">15 s</option><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option><option value="180">3 min</option><option value="300">5 min</option></select></label>
         <label>Your delay<select id="dl"><option value="0">0 s</option><option value="1">1 s</option><option value="2">2 s</option><option value="3">3 s</option><option value="5">5 s</option></select></label>
-        <label>Minimum strength<select id="ms"><option value="5">5/5 only</option><option value="4">4/5 and up</option></select></label>
+        <label>Signal strength<select id="ms"><option value="5">Strong only</option><option value="4">Normal and strong</option></select></label>
         <label>Payout % (if not read)<input id="pa" type="number" min="1" max="100"></label>
         <label>Skip pairs paying under<select id="mp"><option value="0">Off</option><option value="70">70%</option><option value="75">75%</option><option value="80">80%</option><option value="85">85%</option><option value="90">90%</option></select></label>
-        <label data-s="bs" style="margin-top:6px">Band reversal trade length<select id="bx"><option value="5">5 s</option><option value="10">10 s</option><option value="15">15 s</option><option value="30">30 s</option></select></label>
-        <label data-s="bs" style="margin-top:6px">Band reversal direction<select id="bv"><option value="0">Normal (trade the setup)</option><option value="1">Reverse (trade the opposite way)</option></select></label>
-        <label data-s="rn bs">Round lines every<select id="rs"><option value="0">Auto (≈ Quotex grid)</option><option value="10">10 points</option><option value="20">20 points</option><option value="50">50 points</option><option value="100">100 points</option><option value="500">500 points</option><option value="1000">1000 points</option></select></label>
         <label data-s="fs">Trend filter<select id="ftr"><option value="sig">Signal candles (above/below a rising/falling EMA 50)</option><option value="htf">Higher timeframe (5m for 1m) must agree</option><option value="off">Off</option></select></label>
         <label class="chk" data-s="fs"><input id="f3" type="checkbox">Skip the 3rd same-colour candle in a row</label>
         <label data-s="dr">Same line within<select id="dtl"><option value="0">Auto (12% of a normal candle)</option><option value="1">1 point</option><option value="2">2 points</option><option value="3">3 points</option><option value="5">5 points</option><option value="10">10 points</option><option value="20">20 points</option></select></label>
         <label data-s="dr">Trend before, at least<select id="dmn"><option value="3">3 candles</option><option value="4">4 candles</option><option value="5">5 candles</option><option value="6">6 candles</option><option value="8">8 candles</option></select></label>
-        <label data-s="dr">Double rejection signals<select id="dst"><option value="0">Normal and strong</option><option value="1">Strong only</option></select></label>
         <label data-s="pw">Pin bar lines every<select id="pst"><option value="0">Auto (from candle size)</option><option value="5">5 points</option><option value="10">10 points (0.00010)</option><option value="20">20 points</option><option value="50">50 points</option><option value="100">100 points (0.00100)</option></select></label>
         <label data-s="pw">Trend must be opposite<select id="ptr"><option value="sig">Signal candles (EMA 20/50 before the pin)</option><option value="htf">Higher timeframe (1m for 15s, 5m for 1m)</option><option value="off">Off</option></select></label>
         <label data-s="pw"><span id="pstpl">Lines for this pair</span><select id="pstp"><option value="">Same as above</option><option value="0">Auto</option><option value="5">5 points</option><option value="10">10 points</option><option value="20">20 points</option><option value="50">50 points</option><option value="100">100 points</option></select></label>
-        <label data-s="rn">Wick tip must be within<select id="rtl"><option value="1">1 point of the line</option><option value="2">2 points of the line</option><option value="3">3 points of the line</option><option value="5">5 points of the line</option></select></label>
       </div>
-      <label class="chk" data-s="rn"><input id="rt" type="checkbox">Only with the trend (EMA 20/50)</label>
-      <label data-s="rn" style="margin-top:6px">RSI filter (round number)<select id="rr"><option value="room">Room to move (SELL RSI &gt; 30, BUY &lt; 70)</option><option value="turn">Turning from high/low (SELL RSI ≥ 55, BUY ≤ 45)</option><option value="off">Off</option></select></label>
-      <label class="chk" data-s="tb rn"><input id="mt" type="checkbox"><span id="mtl">Higher timeframe trend must agree</span></label>
+      <label class="chk" data-s="tb"><input id="mt" type="checkbox"><span id="mtl">Higher timeframe trend must agree</span></label>
       <label class="chk"><input id="ed" type="checkbox">Hide signals with no measured edge</label>
       <label class="chk"><input id="sn" type="checkbox">Sound on signal (also channel alerts)</label>
       <label style="margin-top:6px">Signal alert<select id="bg"><option value="window">Whole window</option><option value="panel">In the panel</option><option value="off">Off</option></select></label>
       <label class="chk"><input id="dn" type="checkbox">Desktop notification (shows over other windows)</label>
       <label style="margin-top:6px">Get-ready alert (before the candle closes)<select id="pr"><option value="desk">Panel + desktop notification</option><option value="panel">Panel only</option><option value="off">Off</option></select></label>
-      <div class="m" style="margin-top:6px" data-s="tb">Trend and Bounce are always required. Results count from the price after your delay.</div><div class="m" style="margin-top:6px" data-s="pw">Pin bar, any colour: a long upper wick = SELL, a long lower wick = BUY. Pick the line spacing that matches your chart (5 to 100 points, or per pair below). The wick (from the body to its tip) must cross at least 2 of those lines, and the candle must close below (SELL) or above (BUY) both of them. It is a reversal: SELL only after an uptrend, BUY only after a downtrend (Trend must be opposite). The signal comes only when the candle has closed. Minimum strength does not apply. Results count from the price after your delay.</div><div class="m" style="margin-top:6px" data-s="fs">Trades the end of a pullback in a trend. BUY: after an up-move, price pulls back into the Fibonacci zone of that move (38 to 79%) and Parabolic SAR flips back below the price (this or the previous candle). Filters: the trend (EMA 50 on the signal candles, or the higher timeframe), RSI (dipped to 45 or lower, now rising, below 65), no spike candle, and optionally not the 3rd same-colour candle in a row. SELL is the mirror. Signal when the candle closes; trade the next one. Results count from the price after your delay.</div><div class="m" style="margin-top:6px" data-s="dr">A short trend (from the number of candles you set, up to 12, moving 1.5 ATR or more), then two rejection candles in a row, any colour (pin bar with its wick toward the line, or a hammer with its body on the line; at least one must be a pin bar). Their wick tips or body edges must sit on the same line. The signal comes when the 2nd candle closes: trade the next candle the other way (SELL after an uptrend, BUY after a downtrend). Strong = one of them is a clear pin bar. Results count from the price after your delay.</div><div class="m" style="margin-top:6px" data-s="rn">Wick shape, wick on a round line and the push into it are always required. A point is the last decimal of the price (0.00001 on most pairs). Results count from the price after your delay.</div>
+      <div class="m" style="margin-top:6px" data-s="tb">Trend and Bounce are always required. Results count from the price after your delay.</div><div class="m" style="margin-top:6px" data-s="pw">Pin bar, any colour: a long upper wick = SELL, a long lower wick = BUY. Pick the line spacing that matches your chart (5 to 100 points, or per pair below). The wick (from the body to its tip) must cross at least 2 of those lines, and the candle must close below (SELL) or above (BUY) both of them. It is a reversal: SELL only after an uptrend, BUY only after a downtrend (Trend must be opposite). The signal comes only when the candle has closed. Minimum strength does not apply. Results count from the price after your delay.</div><div class="m" style="margin-top:6px" data-s="fs">Trades the end of a pullback in a trend. BUY: after an up-move, price pulls back into the Fibonacci zone of that move (38 to 79%) and Parabolic SAR flips back below the price (this or the previous candle). Filters: the trend (EMA 50 on the signal candles, or the higher timeframe), RSI (dipped to 45 or lower, now rising, below 65), no spike candle, and optionally not the 3rd same-colour candle in a row. SELL is the mirror. Signal when the candle closes; trade the next one. Results count from the price after your delay.</div><div class="m" style="margin-top:6px" data-s="dr">A short trend (from the number of candles you set, up to 12, moving 1.5 ATR or more), then two rejection candles in a row, any colour (pin bar with its wick toward the line, or a hammer with its body on the line; at least one must be a pin bar). Their wick tips or body edges must sit on the same line. The signal comes when the 2nd candle closes: trade the next candle the other way (SELL after an uptrend, BUY after a downtrend). Strong = one of them is a clear pin bar. Results count from the price after your delay.</div>
     </details>
     <details id="tgd"><summary>Telegram</summary>
       <div class="m" style="margin:6px 0">Your own bot: in Telegram, message @BotFather, send /newbot and copy the token here. Keep the token private.</div>
@@ -1227,7 +1225,6 @@
       <label>Channel names<input id="chn" autocomplete="off" placeholder="usernames like QUOTEXSIGNALSBOT_M1, separated by commas"></label>
       <label class="chk"><input id="chon" type="checkbox">Read these channels and check their signals</label>
       <label>Channel alert<select id="chal"><option value="banner">Banner at the top (no flashing)</option><option value="big">Big screen, like signal alerts</option></select></label>
-      <label class="chk"><input id="qt" type="checkbox">Trading the channel: silence my own strategy alerts (no pop-up, sound, notification or Telegram; they still show in the list and results)</label>
       <div class="m" id="chs" style="margin-top:4px;white-space:pre-line"></div>
     </details>
     <div id="res"></div>
@@ -1238,10 +1235,9 @@
   let root, $, host, timer;
   function syncControls() {
     if (!root) return;
-    $('chn').value = cfg.chName || ''; $('chon').checked = !!cfg.chOn; $('chal').value = cfg.chAl === 'banner' ? 'banner' : 'big'; $('qt').checked = !!cfg.quiet;
-    $('sg').value = cfg.strat; $('ftr').value = cfg.fTrend || 'sig'; $('f3').checked = cfg.f3 !== false; $('dtl').value = String(cfg.dTol || 0); $('dmn').value = String(cfg.dMin || 5); $('dst').value = cfg.dStr ? '1' : '0'; $('ptr').value = cfg.pTrend; $('pst').value = cfg.pStep; { const o = (cfg.pStepP || {})[sel]; $('pstp').value = o == null ? '' : String(o); $('pstpl').textContent = sel ? 'Lines for ' + nice(sel) + ' only' : 'Lines for the selected pair'; $('pstp').disabled = !sel; } $('rs').value = cfg.rStep; $('rtl').value = cfg.rTol; $('rt').checked = cfg.rTrend; $('rr').value = cfg.rRsi; for (const el of root.querySelectorAll('[data-s]')) el.style.display = el.dataset.s.split(' ').some(x => ACT().includes(x)) ? '' : 'none';
-    $('bx').value = cfg.bExp; $('bv').value = cfg.bRev ? '1' : '0';
-    const ms = $('ms').options; ms[0].text = { tb: '5/5 only', rn: 'Strong only', bs: '5/5 only', both: '5/5 or Strong only', all: '5/5 or Strong only' }[cfg.strat]; ms[1].text = { tb: '4/5 and up', rn: 'Strong and normal', bs: '4/5 and up', both: 'Also 4/5 and Normal', all: 'Also 4/5 and Normal' }[cfg.strat];
+    $('chn').value = cfg.chName || ''; $('chon').checked = !!cfg.chOn; $('chal').value = cfg.chAl === 'banner' ? 'banner' : 'big';
+    $('sg').value = cfg.strat; $('ftr').value = cfg.fTrend || 'sig'; $('f3').checked = cfg.f3 !== false; $('dtl').value = String(cfg.dTol || 0); $('dmn').value = String(cfg.dMin || 5); $('ptr').value = cfg.pTrend; $('pst').value = cfg.pStep; { const o = (cfg.pStepP || {})[sel]; $('pstp').value = o == null ? '' : String(o); $('pstpl').textContent = sel ? 'Lines for ' + nice(sel) + ' only' : 'Lines for the selected pair'; $('pstp').disabled = !sel; } for (const el of root.querySelectorAll('[data-s]')) el.style.display = el.dataset.s.split(' ').some(x => ACT().includes(x)) ? '' : 'none';
+    const ms = $('ms').options; ms[0].text = ACT().includes('tb') ? 'Strong only (5/5)' : 'Strong only'; ms[1].text = ACT().includes('tb') ? 'Normal and strong (4/5 and up)' : 'Normal and strong';
     $('tf').value = SP(); $('ex').value = cfg.exp; $('mtl').textContent = tfn(CP()) + ' trend must agree'; $('dl').value = cfg.del; $('ms').value = cfg.minS; $('pa').value = cfg.pay; $('mp').value = cfg.minPay;
     $('mt').checked = cfg.mtf; $('ed').checked = cfg.edge; $('sn').checked = cfg.snd; $('bg').value = cfg.big ? (cfg.alw === 'panel' ? 'panel' : 'window') : 'off'; $('pr').value = cfg.pre; $('tg1').checked = cfg.tgSig; $('tg2').checked = cfg.tgPre; $('tg3').checked = cfg.tgRes; $('tgt').placeholder = cfg.tgTok ? 'Saved · paste to replace' : '123456:ABC...'; $('dn').checked = cfg.dn && typeof Notification !== 'undefined' && Notification.permission === 'granted';
   }
@@ -1270,13 +1266,13 @@
 
     const save = () => {
       const tf = +$('tf').value; if (tf !== SP()) { cfg.tf = tf; $('ex').value = tf; }   // new timeframe: trade length = one candle
-      cfg.strat = $('sg').value; cfg.fTrend = $('ftr').value; cfg.f3 = $('f3').checked; cfg.dTol = +$('dtl').value; cfg.dMin = +$('dmn').value; cfg.dStr = $('dst').value === '1'; cfg.pStep = +$('pst').value; cfg.pTrend = $('ptr').value; cfg.rStep = +$('rs').value; cfg.rTol = +$('rtl').value; cfg.rTrend = $('rt').checked; cfg.rRsi = $('rr').value; cfg.bExp = +$('bx').value; cfg.bRev = $('bv').value === '1';
+      cfg.strat = $('sg').value; cfg.fTrend = $('ftr').value; cfg.f3 = $('f3').checked; cfg.dTol = +$('dtl').value; cfg.dMin = +$('dmn').value; cfg.pStep = +$('pst').value; cfg.pTrend = $('ptr').value;
       cfg.exp = +$('ex').value; cfg.del = +$('dl').value; cfg.minS = +$('ms').value; cfg.minPay = +$('mp').value; cfg.pay = Math.min(100, Math.max(1, +$('pa').value || 85));
       cfg.mtf = $('mt').checked; cfg.edge = $('ed').checked; cfg.snd = $('sn').checked; cfg.big = $('bg').value !== 'off'; if (cfg.big) cfg.alw = $('bg').value; cfg.dn = $('dn').checked; cfg.pre = $('pr').value;
       put('cfg2', cfg);
     };
     $('pstp').addEventListener('change', () => { if (!sel) return; cfg.pStepP = Object.assign({}, cfg.pStepP); const v = $('pstp').value; if (v === '') delete cfg.pStepP[sel]; else cfg.pStepP[sel] = +v; });   // runs before the save below
-    for (const id of ['sg', 'ftr', 'f3', 'dtl', 'dmn', 'dst', 'ptr', 'pst', 'pstp', 'rtl', 'rs', 'rt', 'rr', 'bx', 'bv', 'tf', 'ex', 'dl', 'ms', 'pa', 'mp', 'mt', 'ed', 'sn', 'bg', 'dn', 'pr']) $(id).addEventListener('change', async () => {
+    for (const id of ['sg', 'ftr', 'f3', 'dtl', 'dmn', 'ptr', 'pst', 'pstp', 'tf', 'ex', 'dl', 'ms', 'pa', 'mp', 'mt', 'ed', 'sn', 'bg', 'dn', 'pr']) $(id).addEventListener('change', async () => {
       if (id === 'pr' && $('pr').value === 'desk' && typeof Notification !== 'undefined' && Notification.permission === 'default') { try { await Notification.requestPermission(); } catch (e) {} }
       if (id === 'dn' && $('dn').checked && typeof Notification !== 'undefined' && Notification.permission !== 'granted') { try { await Notification.requestPermission(); } catch (e) {} if (Notification.permission !== 'granted') { $('dn').checked = false; $('dn').parentNode.lastChild.textContent = 'Desktop notification: blocked by Chrome. Allow notifications from the icon left of the address bar, then tick again.'; } } save(); for (const n in A) { backtest(A[n]); A[n].J = {}; for (const g of ACT()) { const k = A[n].k[SPg(g)]; if (k.length) A[n].J[g] = judge(A[n], k.length - 1, g); } } syncControls(); if (id === 'sn' && cfg.snd) { pinged.delete('test'); ping('test'); } render(); });
     for (const id of ['tg1', 'tg2', 'tg3']) $(id).addEventListener('change', () => { cfg.tgSig = $('tg1').checked; cfg.tgPre = $('tg2').checked; cfg.tgRes = $('tg3').checked; put('cfg2', cfg); });
@@ -1290,7 +1286,11 @@
     });
     $('chn').addEventListener('change', () => { cfg.chName = $('chn').value; cfg.chName = chNames().join(', '); $('chn').value = cfg.chName; put('cfg2', cfg); chStat = {}; });
     $('chal').addEventListener('change', () => { cfg.chAl = $('chal').value; put('cfg2', cfg); if (chA) { $('chb').className = 'chb'; if (!alertSig) closeAlert(); drawCh(); } });
-    $('qt').addEventListener('change', () => { cfg.quiet = $('qt').checked; put('cfg2', cfg); if (cfg.quiet && alertSig) closeAlert(); });
+    $('md').addEventListener('click', e => { e.stopPropagation(); cfg.mode = cfg.mode === 'tg' ? 'bot' : 'tg'; put('cfg2', cfg); if (cfg.mode === 'tg' && alertSig) closeAlert(); if (cfg.mode === 'bot') chHide(); drawMode(); render(); });
+    $('md').addEventListener('pointerdown', e => e.stopPropagation());
+    $('res').addEventListener('click', e => { const b = e.target.closest('[data-r]'); if (!b) return;
+      if (b.dataset.r === 'hide') { cfg.resHide = !cfg.resHide; put('cfg2', cfg); render(); }
+      else if (confirm('Clear all results: your signal log and the channel signal results? Export CSV first (Connection details) if you want to keep them.')) { log = []; put('log2', log); chl.length = 0; chSave(); for (const n in A) for (const g in A[n].st) A[n].st[g] = newSt(); render(); } });
     $('chon').addEventListener('change', () => { cfg.chOn = $('chon').checked; put('cfg2', cfg); chStat = {}; if (cfg.chOn) chRead().catch(() => {}); });
     $('tgx').addEventListener('click', () => { if (!cfg.tgChat) { $('tgs').textContent = 'Link your chat first: send /start to your bot.'; return; } tgSend('Test from OTC signal desk: Telegram is working.'); });
     $('tgu').addEventListener('click', () => { cfg.tgTok = ''; cfg.tgName = ''; cfg.tgChat = null; put('cfg2', cfg); put('tglead', null); put('tgoff', 0); tgLead = false; syncControls(); });
@@ -1302,7 +1302,7 @@
         log.filter(s => !s.hid).slice(0, 50).map(s => [hms(s.t), s.a, s.st || 'tb', tfn(s.tf || 15), s.dir > 0 ? 'BUY' : 'SELL', lab(s.st, s.sc), pct(s.rate), s.res || 'open'].join(' ')).join('\n') + '\n---\n' + raw.join('\n---\n');
       try { await navigator.clipboard.writeText(t); $('cpm').textContent = 'Copied'; } catch (e) { $('cpm').textContent = 'Copy blocked; select the text above'; }
     });
-    timer = setInterval(render, 500); setInterval(drawClock, 200);
+    timer = setInterval(render, 500); setInterval(drawClock, 200); drawMode();
     render();
   }
 
@@ -1352,7 +1352,7 @@
     } else if (!names.length) {
       h = `<div class="m">No prices yet</div><div>Open a Quotex chart. Every pair open in a Quotex tab is scanned here.</div>`;
     } else {
-      h = `${cfg.quiet ? '<div class="m" style="color:#ffd84a">🔕 Your own strategy alerts are silenced (channel trading). Signals still show below.</div>' : ''}<div class="m">${SN[cfg.strat]} · ${ACT().map(g => LET[g] + ' ' + tfn(SPg(g)) + ' candles, ' + tfn(EXg(g)) + ' trades' + (g === 'bs' && cfg.bRev ? ', REVERSE' : '')).join(' · ')} · ${cfg.minS < 5 ? '4/5 (normal) and up' : '5/5 (strong) only'} · ${ACT().some(g => g !== 'bs') ? tfn(CP()) + (cfg.mtf ? ' must agree · ' : ' check off · ') : ''}${cfg.del}s delay</div><div style="font-size:18px;font-weight:700">Waiting for a signal on ${names.length} pair${names.length > 1 ? 's' : ''}</div>`;
+      h = `${cfg.mode === 'tg' ? '<div class="m" style="color:#4aa3ff">📡 TG trades: alerts come from the channel signals; the bot\'s own signals still show below without alerts.</div>' : ''}<div class="m">${SN[cfg.strat]} · ${ACT().map(g => LET[g] + ' ' + tfn(SPg(g)) + ' candles, ' + tfn(EXg(g)) + ' trades' + (g === 'bs' && cfg.bRev ? ', REVERSE' : '')).join(' · ')} · ${cfg.minS < 5 ? 'normal and strong' : 'strong only'} · ${ACT().some(g => g !== 'bs') ? tfn(CP()) + (cfg.mtf ? ' must agree · ' : ' check off · ') : ''}${cfg.del}s delay</div><div style="font-size:18px;font-weight:700">Waiting for a signal on ${names.length} pair${names.length > 1 ? 's' : ''}</div>`;
     }
     $('sig').className = cls; $('sig').innerHTML = h;
     $('pre').innerHTML = cfg.pre === 'off' ? '' : pres.filter(x => now < x.end + 1 && !log.some(y => !y.hid && y.a === x.a && y.st === x.st && y.t === x.end)).map(x =>
@@ -1375,7 +1375,8 @@
     const shownLog = log.filter(x => !x.hid), done = shownLog.filter(x => x.res === 'win' || x.res === 'loss'), w = done.filter(x => x.res === 'win').length, pl = (w * cfg.pay / 100 - (done.length - w)) * 10;
     const by = ['tb', 'rn', 'pw', 'dr', 'fs', 'bs', 'bsr'].flatMap(g => [5, 15, 60].flatMap(f => [5, 4].map(k => { const d = done.filter(x => (x.st || 'tb') + (x.rev ? 'r' : '') === g && x.sc === k && (x.tf || 15) === f), ww = d.filter(x => x.res === 'win').length; return d.length ? `${g === 'bsr' ? 'Band reverse' : GRP[g]} ${tfn(f)} ${lab(g === 'bsr' ? 'bs' : g, k)}: ${ww}/${d.length} (${pct(ww / d.length)})` : ''; }))).filter(Boolean).join('<br>');
     const pd = pres.filter(x => now > x.end + 3), ph = pd.filter(x => x.hit || log.some(y => !y.hid && y.a === x.a && y.st === x.st && y.t === x.end)).length;
-    $('res').innerHTML = `<div class="m">Log: ${log.length} setups (${shownLog.length} shown) · Export CSV is under Connection details</div>` + (pd.length ? `<div class="m">Get-ready alerts this session: ${pd.length} · became signals: ${ph} (${pct(ph / pd.length)})</div>` : '') + `<div class="row"><span>Live: <b>${w}</b> won / <b>${done.length - w}</b> lost${done.length ? ' · ' + pct(w / done.length) : ''}</span><span class="m">${done.length ? (pl >= 0 ? '+$' : '−$') + Math.abs(pl).toFixed(2) + ' at $10/trade' : ''}</span></div>${by ? `<div class="m">${by}</div>` : ''}` +
+    if (cfg.resHide) { $('res').innerHTML = `<div class="rh"><b>Results</b><button data-r="hide">Show</button><button data-r="clear">Clear</button></div>`; }
+    else $('res').innerHTML = `<div class="rh"><b>Results</b><button data-r="hide">Hide</button><button data-r="clear">Clear</button></div><div class="m">Log: ${log.length} setups (${shownLog.length} shown) · Export CSV is under Connection details</div>` + (pd.length ? `<div class="m">Get-ready alerts this session: ${pd.length} · became signals: ${ph} (${pct(ph / pd.length)})</div>` : '') + `<div class="row"><span>Live: <b>${w}</b> won / <b>${done.length - w}</b> lost${done.length ? ' · ' + pct(w / done.length) : ''}</span><span class="m">${done.length ? (pl >= 0 ? '+$' : '−$') + Math.abs(pl).toFixed(2) + ' at $10/trade' : ''}</span></div>${by ? `<div class="m">${by}</div>` : ''}` +
       (shownLog.length ? `<table>${shownLog.slice(0, 8).map(x => `<tr><td>${hm(x.t)}</td><td>${nice(x.a)}</td><td>${LET[x.st || 'tb']}${x.rev ? 'r' : ''} ${tfn(x.tf || 15)}</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? 'BUY' : 'SELL'}</td><td>${lab(x.st, x.sc)}</td><td>${pct(x.rate)}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${x.res || 'open'}</td></tr>`).join('')}</table>` : '');
     $('tgs').textContent = tgStatus(); $('chs').textContent = chStatus();
     $('dbg').textContent = `This tab: ${msgs} messages, ${ticks} price ticks · ${Object.keys(A).map(n => nice(n) + ' 15s:' + A[n].k[15].length + ' 1m:' + A[n].k[60].length + ' 5m:' + A[n].k[300].length).join(', ') || 'no pairs'} · other tabs: ${Object.keys(R).map(nice).join(', ') || 'none'}`;
