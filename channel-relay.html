@@ -2247,7 +2247,7 @@ async function relay(c,m){
  const text=(m.message||'').trim();if(!text)return;
  const bot=$('bot').value.trim();if(!bot){log('No bot username set: not passed','bad');return}
  if(Date.now()/1000-m.date>600)return;      // too old to matter
- try{await client.sendMessage(bot,{message:text.slice(0,3500)+'\n\n⟦relay|'+c.name+'|'+m.date+'⟧'});sent++;P('sent',sent);log(c.title+': '+text.split('\n').slice(0,4).join(' · ').slice(0,140),'ok')}
+ try{await client.sendMessage(bot,{message:text.slice(0,3500)+'\n\n⟦relay|'+c.name+'|'+m.date+'⟧'});sent++;P('sent',sent);const lag=Math.round(Date.now()/1000-m.date);log(c.title+(lag>=10?` (posted ${new Date(m.date*1000).toLocaleTimeString()}, ${lag} s ago)`:'')+': '+text.split('\n').slice(0,4).join(' · ').slice(0,140),lag>=30?'wait':'ok')}
  catch(e){const s=floodSecs(e);log('Could not pass it to '+bot+': '+(s!=null?'Telegram asked to wait '+s+'s':e.message),'bad')}
  paint()}
 async function onLive(ev){try{const m=ev.message,c=m&&CH.find(x=>x.id===String(ev.chatId));if(c)await relay(c,m)}catch(e){console.error(e)}}

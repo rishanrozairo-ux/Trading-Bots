@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.12.1
+// @version      2.12.2
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend-bounce or round-number rejection signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -698,6 +698,7 @@
     if (m.type === 'pre' && m.pr && ASSET.test(m.pr.a)) addPre(m.pr);
     if (m.type === 'miss' && m.id) setMiss(m.id, m.why, m.cl);
     if (m.type === 'cq' && m.x) chQueue(m.x);
+    if (m.type === 'clate' && m.x) chShow(m.x, { late: true });
     if (m.type === 'cr' && m.id) { chGot(m); if (chPend[m.id] || (m.stage === 1 && !chDone[m.id])) { const x = chPend[m.id] || (chA && chA.x.id === m.id && chA.x); delete chPend[m.id]; chDone[m.id] = m; if (x) chShow(x, m); } else if (m.stage === 2 && chA && chA.x.id === m.id && (chA.kind === 'ok') !== m.r.ok) chShow(chA.x, m); }
     if (m.type === 'cres' && m.id) chGotRes(m);
   };
@@ -919,8 +920,8 @@
   let chA = null, chATimer = null;
   function chShow(x, m) {
     if (!root) return;
-    chA = { x, kind: !m ? 'open' : m.r.ok ? 'ok' : 'no', m, pair: m ? m.a : null };
-    clearTimeout(chATimer); chATimer = setTimeout(chHide, Math.max(5000, (x.T + 2) * 1000 - Date.now()));
+    chA = { x, kind: !m ? 'open' : m.late ? 'late' : m.r.ok ? 'ok' : 'no', m, pair: m ? m.a : null };
+    clearTimeout(chATimer); chATimer = setTimeout(chHide, chA.kind === 'late' ? 25000 : Math.max(5000, (x.T + 2) * 1000 - Date.now()));
     chBeep('ch:' + x.id + ':' + chA.kind, chA.kind);
     drawCh();
   }
@@ -943,8 +944,9 @@
     if (alertSig) return;
     const { x, kind, m } = chA, el = $('al'), left = Math.max(0, Math.ceil(x.T - Date.now() / 1000)), full = cfg.alw === 'window';
     const cnt = `${left > 0 ? `Enter at ${hms(x.T)} · in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'Entry time now'} · ${tfn(x.exp)} trade`;
-    el.className = 'al on ' + (kind === 'ok' ? 'bu' : kind === 'no' ? 'se' : 'op') + (full ? ' full' : ''); $('p').classList.toggle('alerting', !full);
+    el.className = 'al on ' + (kind === 'ok' ? 'bu' : kind === 'no' || kind === 'late' ? 'se' : 'op') + (full ? ' full' : ''); $('p').classList.toggle('alerting', !full);
     const side = x.dir > 0 ? '▲ CALL' : '▼ PUT', from = esc(x.ch || 'channel');
+    if (kind === 'late') { el.innerHTML = `<div class="box"><div class="ad">LATE</div><div class="ap">${side} ${esc(chLabel(x))}</div><div>${from}: entry ${hms(x.T)} already passed. Skip it.</div>${m.who ? `<div class="m" style="color:#e6f4f8">${esc(m.who)}</div>` : ''}<div class="m">Tap to close</div></div>`; return; }
     if (kind === 'open') el.innerHTML = `<div class="box"><div class="ad">OPEN</div><div class="ap">${esc(chLabel(x))}</div><div>${from} says ${side}</div><div class="aw">Open this pair on the 1m chart: I'll check it at once</div><div class="m" style="color:#e6f4f8">${cnt}</div><div class="m">Tap to close</div></div>`;
     else el.innerHTML = `<div class="box"><div class="ad">${kind === 'ok' ? 'PROCEED' : 'SKIP'}</div><div class="ap">${side} ${esc(chLabel(x))}</div><div>${kind === 'ok' ? '✅ Your checks agree with' : '✖ Your checks do not agree with'} ${from}</div><div class="m" style="text-align:left;white-space:pre-line;color:#e6f4f8">${esc(m.r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k).join('\n'))}</div><div class="aw">${cnt}</div><div class="m">Tap to close</div></div>`;
   }
@@ -952,7 +954,8 @@
   function drawChBanner() {
     const { x, kind, m } = chA, el = $('chb'), left = Math.max(0, Math.ceil(x.T - Date.now() / 1000));
     const side = x.dir > 0 ? '▲ CALL' : '▼ PUT', from = esc(x.ch || 'channel'), when = left > 0 ? `enter ${hms(x.T)} · in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'entry time now';
-    el.className = 'chb on ' + (kind === 'ok' ? 'bu' : kind === 'no' ? 'se' : 'op');
+    el.className = 'chb on ' + (kind === 'ok' ? 'bu' : kind === 'no' || kind === 'late' ? 'se' : 'op');
+    if (kind === 'late') { el.innerHTML = `<b>⏰ LATE: ${side} ${esc(chLabel(x))}</b> · ${from} · entry ${hms(x.T)} already passed (${Math.max(0, x.late || 0)} s) · skip it${m.who ? `<div style="font-size:13px;opacity:.85">${esc(m.who)}</div>` : ''} <span class="x">✕</span>`; return; }
     const fail = m ? m.r.C.filter(c => !c.ok && !c.opt).map(c => c.k) : [];
     el.innerHTML = kind === 'open'
       ? `<b>OPEN ${esc(chLabel(x))}</b> · ${from}: ${side} · ${when} · open it on the 1m chart <span class="x">✕</span>`
@@ -1019,7 +1022,12 @@
     const x = Object.assign({ id: (src || 'x') + ':' + chn + ':' + (mid || '') + ':' + p.key + ':' + tm.T, T: tm.T, post: post || Date.now() / 1000, src, ch: chn }, p);
     if (chl.some(y => (y.ch || '') === chn && y.key === x.key && y.T === x.T && y.dir === x.dir)) return true;   // already have it
     x.a = chName(x); chl.unshift(x); chSave();
-    if (x.T + 5 < Date.now() / 1000) { x.sent1 = true; chSave(); tgSend(`📥 ${esc(chn || 'Channel')}: ${x.dir > 0 ? 'CALL' : 'PUT'} ${esc(chLabel(x))} at ${hms(x.T)}: that time has already passed, not checked.`); return true; }
+    const got = Date.now() / 1000;
+    if (x.T - 3 < got) {   // arrived after (or right at) its entry time: say so on screen too, and who was late
+      x.sent1 = true; x.late = Math.round(got - x.T); x.got = got; chSave();
+      const who = post ? (post >= x.T - 3 ? `the channel posted it at ${hms(post)}, ${Math.round(post - x.T) >= 0 ? Math.round(post - x.T) + ' s after' : 'right at'} its own entry time` : `the channel posted it at ${hms(post)} (${Math.round(x.T - post)} s ahead), but it reached this bot only at ${hms(got)}: keep the relay page open in its own window, not minimised`) : 'no post time';
+      bc({ type: 'clate', x }); chShow(x, { late: true, who });
+      tgSend(`⏰ <b>LATE · ${esc(chn || 'Channel')}: ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${esc(chLabel(x))}</b> for ${hms(x.T)}, arrived ${x.late} s ${x.late >= 0 ? 'after' : 'before'} the entry time. Skip it.\n<i>${esc(who)}.</i>`); return true; }
     bc({ type: 'cq', x }); chQueue(x);
     setTimeout(() => { const y = chl.find(z => z.id === x.id); if (y && !y.chkd && !y.sent1) { y.sent1 = true; chSave();
       tgSend(`📥 <b>${esc(chn || 'Channel')}: ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${esc(chLabel(x))}</b> · ${tfn(x.exp)} · enter at <b>${hms(x.T)}</b>\n👉 <b>Open ${esc(chLabel(x))} in Quotex now</b> (1m chart). I'll check it as soon as it loads and send ✅ PROCEED or ✖ SKIP.`); } }, 3000);
