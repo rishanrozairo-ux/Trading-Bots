@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.5.3
+// @version      2.6.0
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend-bounce or round-number rejection signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -68,6 +68,13 @@
    lies between the body edge and the wick tip, and the candle must CLOSE below (SELL) / above (BUY) both.
    Reversal: the trend before the pin must be opposite (SELL after EMA 20 > 50, BUY after EMA 20 < 50;
    or the higher timeframe trend; or off). 'Higher timeframe trend must agree' does not apply to it. Judged when the candle closes (get-ready while it forms).
+   CHANNEL SIGNALS (optional): reads another Telegram channel's signals (its public page t.me/s/NAME,
+   through the Telegram helper script; or messages you forward to your bot), e.g. "BRLUSD-OTC / M1 /
+   01:41:00 / call". The entry time is converted from the channel's time zone (worked out from when it
+   was posted). The window that has the pair open checks it: 1m trend (EMA 20/50), 5m trend, RSI 14
+   and MACD on the signal's side, and that your strategy does not show the opposite setup. Your bot
+   then sends CONFIRMED or NOT CONFIRMED with the checks, rechecks 8 s before entry, and after expiry
+   the result measured from Quotex's own prices, counted separately for confirmed / not confirmed.
    LOG AND EXPORT: every setup is logged with its checks, RSI, payout and settings, including setups
    that were not shown (below your minimum strength, low payout, no edge, or the two strategies
    disagreeing), so they can be compared. Up to 3000 entries. "Export CSV" downloads them all.
@@ -81,7 +88,7 @@
   const get = (k, d) => { try { const v = localStorage.getItem(KEY + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
   const put = (k, v) => { try { localStorage.setItem(KEY + k, JSON.stringify(v)); } catch (e) {} };
 
-  const DEF = { strat: 'tb', pStep: 10, pStepP: {}, pTrend: 'sig', rStep: 0, rTol: 2, rTrend: true, rRsi: 'room', bExp: 15, bRev: false, tf: 15, exp: 15, del: 3, minS: 5, mtf: true, pay: 85, edge: false, snd: false, big: true, alw: 'window', dn: false, pre: 'desk', tgTok: '', tgName: '', tgChat: null, tgSig: true, tgPre: true, tgRes: true, minPay: 0, min: false, x: null, y: 80 };
+  const DEF = { chOn: false, chName: '', chLast: null, chTz: null, strat: 'tb', pStep: 10, pStepP: {}, pTrend: 'sig', rStep: 0, rTol: 2, rTrend: true, rRsi: 'room', bExp: 15, bRev: false, tf: 15, exp: 15, del: 3, minS: 5, mtf: true, pay: 85, edge: false, snd: false, big: true, alw: 'window', dn: false, pre: 'desk', tgTok: '', tgName: '', tgChat: null, tgSig: true, tgPre: true, tgRes: true, minPay: 0, min: false, x: null, y: 80 };
   const cfg = Object.assign({}, DEF, get('cfg2', {}));
   const SP = () => cfg.tf === 60 ? 60 : 15;          // signal candles
   const CP = () => SP() === 15 ? 60 : 300;            // confirmation candles, one timeframe up
@@ -169,6 +176,7 @@
     const a = asset(name); a.ticks++; a.px = q; a.last = Date.now(); decOf(a, q);
     secTick(a, t, q);
     preCheck(name);
+    chTick(name, t, q);
     for (const P of PERIODS) {
       const b = Math.floor(t / P) * P, k = a.k[P], lc = k[k.length - 1], f = a.f[P];
       if (lc && b <= lc.t) continue;
@@ -590,6 +598,9 @@
     if (m.type === 'sig' && m.sig && ASSET.test(m.sig.a)) { addSig(m.sig); markPre(m.sig); ping(m.sig.id, m.sig); }
     if (m.type === 'pre' && m.pr && ASSET.test(m.pr.a)) addPre(m.pr);
     if (m.type === 'miss' && m.id) setMiss(m.id, m.why, m.cl);
+    if (m.type === 'cq' && m.x) chCheckLocal(m.x);
+    if (m.type === 'cr' && m.id) chGot(m);
+    if (m.type === 'cres' && m.id) chGotRes(m);
   };
   setInterval(() => { const items = Object.keys(A).filter(n => Date.now() - A[n].last < 15000).map(summary); if (items.length) bc({ type: 'sum', items }); }, 2000);
   addEventListener('storage', e => {
@@ -701,7 +712,9 @@
       if (cq.data.startsWith('p:')) { const n = cq.data.slice(2); return tgSend(analysis(n), { inline_keyboard: [[{ text: '↻ Refresh ' + nice(n), callback_data: 'p:' + n }], [{ text: 'Pair list', callback_data: 'list' }]] }); }
       return;
     }
-    const txt = (u.message.text || '').trim();
+    const txt = (u.message.text || u.message.caption || '').trim();
+    { const fo = u.message.forward_origin, fd = (fo && fo.date) || u.message.forward_date;     // a channel signal you forwarded or pasted
+      if (chParse(txt)) { const before = chl.length; chIngest(txt, fd || u.message.date, 'fwd', u.message.message_id); if (chl.length === before) tgSend('Got it, but I already have that signal.'); return; } }
     if (/^\/(start|pairs|list)/i.test(txt)) return tgSend('Pairs being scanned:', pairsKb(Object.keys(pairs()).sort()));
     if (/^\/help/i.test(txt)) return tgSend('Send a pair name (<code>usdbrl</code>, <code>eurusd otc</code>) or tap a pair. I answer with what the scanner sees right now. Alerts arrive by themselves.\n/pairs: pair buttons');
     const q = txt.replace(/[^A-Z0-9]/gi, '').toUpperCase(); if (!q) return;
@@ -728,6 +741,155 @@
       tgSend(`${x.res === 'win' ? '✅ WIN' : x.res === 'loss' ? '❌ LOSS' : '➖ DRAW'} · ${x.dir > 0 ? 'BUY' : 'SELL'} ${esc(nice(x.a))} · ${px(A[x.a], x.entry)} → ${px(A[x.a], x.exit)}`);
     }
   }, 3000);
+  /* ---------------- channel signals: read another channel, check each signal, confirm to you ---------------- */
+  const CUR = new Set('USD EUR GBP JPY AUD CAD CHF NZD BRL ARS INR MXN PKR IDR BDT EGP NGN TRY COP DZD PHP ZAR SGD CNY HKD SEK NOK DKK PLN HUF CZK THB MYR KRW CLP PEN UAH KZT RUB SAR AED QAR MAD TND VND LKR'.split(' '));
+  let chl = get('chl', []), chStat = '', chTimer = null;
+  const chSave = () => { chl = chl.slice(0, 500); put('chl', chl); };
+  const chTrack = {}, chWait = {};
+  // "BRLUSD-OTC / M1 / 01:41:00 / call" -> {key, otc, exp, hh, mm, ss, dir}
+  function chParse(text) {
+    const t = String(text || ''), lines = t.split(/\n/).map(x => x.trim()).filter(Boolean);
+    let key = null, otc = false;
+    for (const L of lines) {
+      const m = L.match(/\b([A-Z]{3})\s*\/?\s*([A-Z]{3})(?:[\s_-]*\(?\s*(OTC)\s*\)?)?(?![A-Z])/i);
+      if (m && CUR.has(m[1].toUpperCase()) && CUR.has(m[2].toUpperCase())) { key = (m[1] + m[2]).toUpperCase(); otc = !!m[3]; break; }
+    }
+    const tm = t.match(/\b(\d{1,2}):(\d{2})(?::(\d{2}))?\b/), cp = t.match(/\b(call|put)\b/i) || t.match(/\b(buy|sell|up|down|higher|lower)\b/i);
+    if (!key || !tm || !cp) return null;
+    const em = t.match(/\bM\s?(\d{1,2})\b/) || t.match(/\b(\d{1,2})\s*min/i);
+    return { key, otc, exp: (em ? +em[1] : 1) * 60, hh: +tm[1], mm: +tm[2], ss: +(tm[3] || 0), dir: /call|buy|up|higher/i.test(cp[1]) ? 1 : -1 };
+  }
+  // entry time: the channel writes its own clock time; find the time zone that puts it just after the post (signals come ~2 min early)
+  function chTime(p, post) {
+    let best = null;
+    const tryOff = o => { const day = Math.floor((post + o * 3600) / 86400) * 86400;
+      for (const dd of [-86400, 0, 86400]) { const T = day + dd + p.hh * 3600 + p.mm * 60 + p.ss - o * 3600, g = T - post;
+        if (g >= -120 && g <= 3600 && (!best || Math.abs(g - 120) < Math.abs(best.g - 120))) best = { T, g, o }; } };
+    if (post && post > Date.now() / 1000 - 6 * 3600) for (let o = -12; o <= 14; o += 0.5) tryOff(o);
+    else if (cfg.chTz != null) tryOff(cfg.chTz);
+    return best;
+  }
+  const chName = x => { const live = Object.keys(A).concat(Object.keys(R)); return live.find(n => n.replace(/_otc$/i, 'OTC').toUpperCase().replace(/[^A-Z]/g, '') === x.key + (x.otc ? 'OTC' : '')) || live.find(n => pairKey(n) === x.key + (x.otc ? 'OTC' : '')) || null; };
+  const chLabel = x => nice(x.a || x.key + (x.otc ? '_otc' : ''));
+  function chJudge(a, d) {
+    const I1 = a.I[60], I5 = a.I[300], n1 = I1 ? I1.c.length : 0, n5 = I5 ? I5.c.length : 0, up = d > 0, C = [];
+    if (n1 < 52) return { C: [{ k: `Only ${n1}/52 one-minute candles: switch this pair's chart to 1m once`, ok: false }], ok: false };
+    const i = n1 - 1, tu = I1.e20[i] > I1.e50[i];
+    C.push({ k: `1m trend ${tu ? 'up' : 'down'} (EMA 20 ${tu ? '>' : '<'} 50)`, ok: up ? tu : !tu });
+    if (n5 >= 52) { const j = n5 - 1, u5 = I5.c[j] > I5.e20[j] && I5.e20[j] > I5.e50[j], d5 = I5.c[j] < I5.e20[j] && I5.e20[j] < I5.e50[j];
+      C.push({ k: `5m trend ${u5 ? 'up' : d5 ? 'down' : 'mixed'}`, ok: up ? u5 : d5 }); }
+    else C.push({ k: `5m trend: only ${n5}/52 candles, skipped`, ok: true, opt: true });
+    const rs = I1.rsi[i]; C.push({ k: `RSI ${isNaN(rs) ? '--' : rs.toFixed(0)} (${up ? 'needs 50 to 75' : 'needs 25 to 50'})`, ok: up ? rs > 50 && rs < 75 : rs < 50 && rs > 25 });
+    const mc = I1.macd[i] - I1.sig[i]; C.push({ k: `MACD ${mc > 0 ? 'above' : 'below'} its signal line`, ok: up ? mc > 0 : mc < 0 });
+    const opp = [], same = [];
+    for (const g of ACT()) { const J = a.J[g]; if (J && J.sig) (J.d === d ? same : opp).push(SN[g]); }
+    C.push({ k: opp.length ? `Your strategy shows the OPPOSITE: ${opp.join(', ')}` : same.length ? `Your strategy agrees: ${same.join(', ')}` : 'Your strategy: no opposite setup', ok: !opp.length });
+    return { C, ok: C.every(c => c.ok) };
+  }
+  // every window: check a channel signal if this window has the pair, and measure its result from the prices
+  function chCheckLocal(x) {
+    const n = Object.keys(A).find(k => Date.now() - A[k].last < 15000 && chName(x) === k); if (!n) return;
+    const r = chJudge(A[n], x.dir), m = { type: 'cr', id: x.id, a: n, r, pay: payOf(n), stage: 1 };
+    bc(m); chGot(m);
+    if (!chTrack[x.id]) {
+      chTrack[x.id] = { x, n, lastQ: A[n].px };
+      const wait = (x.T - 8) * 1000 - Date.now();
+      if (wait > 0) setTimeout(() => { if (!A[n]) return; const r2 = chJudge(A[n], x.dir), m2 = { type: 'cr', id: x.id, a: n, r: r2, pay: payOf(n), stage: 2 }; bc(m2); chGot(m2); }, wait);
+    }
+  }
+  function chTick(name, t, q) {
+    for (const id in chTrack) {
+      const tr = chTrack[id], x = tr.x; if (tr.n !== name) continue;
+      if (tr.en == null && t >= x.T) tr.en = t - x.T < 0.5 ? q : (tr.lastQ != null ? tr.lastQ : q);
+      if (tr.en != null && t >= x.T + x.exp) {
+        const ex = t - (x.T + x.exp) < 0.5 ? q : (tr.lastQ != null ? tr.lastQ : q), res = ex === tr.en ? 'draw' : Math.sign(ex - tr.en) === x.dir ? 'win' : 'loss';
+        const m = { type: 'cres', id, en: tr.en, ex, res }; delete chTrack[id]; bc(m); chGotRes(m); continue;
+      }
+      tr.lastQ = q;
+    }
+    for (const id in chTrack) if (Date.now() / 1000 > chTrack[id].x.T + chTrack[id].x.exp + 120) delete chTrack[id];
+  }
+  // leader: collect the checks, tell you on Telegram
+  function chGot(m) {
+    if (!tgLead) return;
+    const x = chl.find(y => y.id === m.id); if (!x) return;
+    x.a = m.a; if (m.pay) x.pay = m.pay;
+    if (m.stage === 1) {
+      if (x.sent1) return; x.sent1 = true; x.ok = m.r.ok; x.chk = m.r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k); chSave();
+      const left = x.T - Date.now() / 1000;
+      tgSend(`📥 <b>Channel: ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${esc(chLabel(x))}</b> · ${tfn(x.exp)} · enter at <b>${hms(x.T)}</b>${left > 0 ? ` (in ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')})` : ' (time already passed)'}${x.pay ? ' · ' + x.pay + '%' : ''}\n` +
+        (m.r.ok ? '✅ <b>CONFIRMED</b> by your checks' : '✖ <b>NOT CONFIRMED</b>') + '\n' + esc(x.chk.join('\n')) + (x.pay ? `\nBreak-even at ${x.pay}%: ${pct(be(x.pay))}` : '') + '\n' + chStatsTxt());
+    } else if (m.stage === 2 && x.sent1 && !x.sent2 && m.r.ok !== x.ok) {
+      x.sent2 = true; x.ok = m.r.ok; x.chk = m.r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k); chSave();
+      tgSend(`⚠ <b>Changed before entry: ${esc(chLabel(x))} ${x.dir > 0 ? 'CALL' : 'PUT'} is now ${m.r.ok ? '✅ CONFIRMED' : '✖ NOT CONFIRMED'}</b>\n` + esc(x.chk.join('\n')));
+    }
+  }
+  function chGotRes(m) {
+    if (!tgLead) return;
+    const x = chl.find(y => y.id === m.id); if (!x || x.res) return;
+    x.en = m.en; x.ex = m.ex; x.res = m.res; chSave();
+    tgSend(`${m.res === 'win' ? '✅ WIN' : m.res === 'loss' ? '❌ LOSS' : '➖ DRAW'} · channel ${x.dir > 0 ? 'CALL' : 'PUT'} ${esc(chLabel(x))} · ${x.ok ? 'was confirmed' : x.ok === false ? 'was NOT confirmed' : 'not checked'}\n${px(A[x.a], m.en)} → ${px(A[x.a], m.ex)} (Quotex prices)\n` + chStatsTxt());
+  }
+  function chStats() {
+    const L = get('chl', chl), g = f => { const d = L.filter(x => f(x) && (x.res === 'win' || x.res === 'loss')), w = d.filter(x => x.res === 'win').length; return { w, n: d.length }; };
+    const cl = L.filter(x => x.claim && (x.res === 'win' || x.res === 'loss'));
+    return { all: g(() => true), ok: g(x => x.ok === true), no: g(x => x.ok === false), sig: L.length, claimN: cl.length, claimW: cl.filter(x => /win/i.test(x.claim)).length, claimTrue: cl.filter(x => (/win/i.test(x.claim)) === (x.res === 'win')).length };
+  }
+  function chStatsTxt() {
+    const S = chStats(), f = o => o.n ? `${o.w}/${o.n} (${pct(o.w / o.n)})` : '–';
+    return `<i>Channel so far: ${f(S.all)} · confirmed ${f(S.ok)} · not confirmed ${f(S.no)}${S.claimN ? ` · channel said WIN ${S.claimW}/${S.claimN}, matches prices ${S.claimTrue}/${S.claimN}` : ''}</i>`;
+  }
+  // a new message from the channel (its page, or forwarded / pasted to your bot)
+  function chIngest(text, post, src, mid) {
+    const p = chParse(text);
+    if (!p) {    // "WIN ✅" / "Loss": what the channel claims for its last signal
+      const cm = String(text || '').match(/\b(win|loss|lose|lost)\b/i); if (!cm || !post) return false;
+      const x = chl.find(y => !y.claim && y.T + y.exp <= post + 30 && y.T + y.exp > post - 900);
+      if (x) { x.claim = /win/i.test(cm[1]) ? 'win' : 'loss'; chSave(); }
+      return !!x;
+    }
+    const tm = chTime(p, post || Date.now() / 1000); if (!tm) { chStat = 'Could not place the time ' + p.hh + ':' + String(p.mm).padStart(2, '0') + ' (no post time)'; return true; }
+    if (post) { cfg.chTz = tm.o; put('cfg2', cfg); }
+    const x = Object.assign({ id: (src || 'x') + ':' + (mid || '') + ':' + p.key + ':' + tm.T, T: tm.T, post: post || Date.now() / 1000, src }, p);
+    if (chl.some(y => y.key === x.key && y.T === x.T && y.dir === x.dir)) return true;   // already have it
+    x.a = chName(x); chl.unshift(x); chSave();
+    if (x.T + 5 < Date.now() / 1000) { x.sent1 = true; chSave(); tgSend(`📥 Channel: ${x.dir > 0 ? 'CALL' : 'PUT'} ${esc(chLabel(x))} at ${hms(x.T)}: that time has already passed, not checked.`); return true; }
+    bc({ type: 'cq', x }); chCheckLocal(x);
+    setTimeout(() => { const y = chl.find(z => z.id === x.id); if (y && !y.sent1) { y.sent1 = true; y.ok = null; chSave();
+      tgSend(`📥 <b>Channel: ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${esc(chLabel(x))}</b> · ${tfn(x.exp)} · enter at <b>${hms(x.T)}</b>\n❔ Not checked: this pair is not open in any Quotex window. Open it (1m chart) to get checks on its next signal.`); } }, 3000);
+    return true;
+  }
+  // read the channel's public page t.me/s/NAME (needs the Telegram helper script 1.1)
+  function chFetch(url) {
+    return new Promise((res, rej) => {
+      if (!document.documentElement || document.documentElement.dataset.otcsdTg !== '2') return rej(new Error('helper'));
+      const id = ++tgReq; tgWait[id] = r => r.ok ? res(r.text) : rej(new Error(r.err || 'helper error'));
+      setTimeout(() => { if (tgWait[id]) { delete tgWait[id]; rej(new Error('timeout')); } }, 30000);
+      dispatchEvent(new CustomEvent('otcsd-tg-req', { detail: JSON.stringify({ id, url, method: 'GET' }) }));
+    });
+  }
+  async function chRead() {
+    if (!tgLead || !cfg.chOn || !cfg.chName) return;
+    let html;
+    try { html = await chFetch('https://t.me/s/' + cfg.chName); }
+    catch (e) { chStat = e.message === 'helper' ? 'Reading the channel needs the Telegram helper script 1.1 or newer: install or update it, then reload this tab.' : 'Could not read the channel page: ' + e.message; return; }
+    const doc = new DOMParser().parseFromString(html, 'text/html'), posts = [...doc.querySelectorAll('.tgme_widget_message[data-post]')];
+    if (!posts.length) { chStat = `No posts found at t.me/s/${cfg.chName}: check the name (the channel must be public).`; return; }
+    const items = posts.map(el => { const tx = el.querySelector('.tgme_widget_message_text'), tm = el.querySelector('time[datetime]');
+      return { id: +(el.dataset.post.split('/')[1] || 0), text: tx ? tx.innerHTML.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'") : '', post: tm ? Date.parse(tm.getAttribute('datetime')) / 1000 : 0 }; })
+      .filter(x => x.id).sort((x, y) => x.id - y.id);
+    const nowS = Date.now() / 1000, last = cfg.chLast && cfg.chLast.name === cfg.chName ? cfg.chLast.id : null;
+    for (const it of items) if (last == null ? nowS - it.post < 180 : it.id > last) chIngest(it.text, it.post, 'ch', it.id);
+    cfg.chLast = { name: cfg.chName, id: items[items.length - 1].id }; put('cfg2', cfg);
+    chStat = `Reading t.me/s/${cfg.chName} · last post ${new Date(items[items.length - 1].post * 1000).toLocaleTimeString()} · checked ${new Date().toLocaleTimeString()}`;
+  }
+  setInterval(() => { chRead().catch(() => {}); }, 12000);
+  function chStatus() {
+    if (!cfg.tgTok || !cfg.tgChat) return 'Link your bot above first: confirmations come to your Telegram.';
+    const S = chStats(), f = o => o.n ? `${o.w}/${o.n} won (${pct(o.w / o.n)})` : 'no results yet';
+    return (cfg.chOn ? (cfg.chName ? (tgLead ? chStat || 'Starting…' : 'Another Quotex window reads the channel.') : 'Enter the channel name.') : 'Off. You can still forward its signals to your bot.') +
+      ` · ${S.sig} signals · all ${f(S.all)} · confirmed ${f(S.ok)} · not confirmed ${f(S.no)}` + (S.claimN ? ` · the channel posted WIN ${S.claimW}/${S.claimN}; Quotex prices agree on ${S.claimTrue}/${S.claimN}` : '');
+  }
   function tgStatus() {
     if (!cfg.tgTok) return 'Not set up.';
     if (tgErr === 'token') return 'Telegram refused the token. Check it and connect again.';
@@ -857,6 +1019,10 @@
       <label class="chk"><input id="tg1" type="checkbox">Send signals</label>
       <label class="chk"><input id="tg2" type="checkbox">Send get-ready alerts</label>
       <label class="chk"><input id="tg3" type="checkbox">Send results (win/loss)</label>
+      <div class="m" style="margin-top:10px"><b style="color:#e6f4f8">Channel signals</b>: read another channel's signals (pair, M1, time, call/put), check trend, momentum and your strategy, and get CONFIRMED or NOT CONFIRMED here in your Telegram. Works for a public channel (its link is t.me/NAME), with the Telegram helper script 1.1. Any channel: forward its signal messages to your bot.</div>
+      <label>Channel name<input id="chn" autocomplete="off" placeholder="the NAME in t.me/NAME"></label>
+      <label class="chk"><input id="chon" type="checkbox">Read this channel and check its signals</label>
+      <div class="m" id="chs" style="margin-top:4px"></div>
     </details>
     <div id="res"></div>
     <details><summary>Connection details</summary><div class="m" id="dbg"></div><pre id="raw"></pre><button id="csv">Export CSV</button> <button id="cp">Copy details</button> <button id="clr">Clear log</button> <span class="m" id="cpm"></span></details>
@@ -866,6 +1032,7 @@
   let root, $, host, timer;
   function syncControls() {
     if (!root) return;
+    $('chn').value = cfg.chName || ''; $('chon').checked = !!cfg.chOn;
     $('sg').value = cfg.strat; $('ptr').value = cfg.pTrend; $('pst').value = cfg.pStep; { const o = (cfg.pStepP || {})[sel]; $('pstp').value = o == null ? '' : String(o); $('pstpl').textContent = sel ? 'Lines for ' + nice(sel) + ' only' : 'Lines for the selected pair'; $('pstp').disabled = !sel; } $('rs').value = cfg.rStep; $('rtl').value = cfg.rTol; $('rt').checked = cfg.rTrend; $('rr').value = cfg.rRsi; for (const el of root.querySelectorAll('[data-s]')) el.style.display = el.dataset.s.split(' ').some(x => ACT().includes(x)) ? '' : 'none';
     $('bx').value = cfg.bExp; $('bv').value = cfg.bRev ? '1' : '0';
     const ms = $('ms').options; ms[0].text = { tb: '5/5 only', rn: 'Strong only', bs: '5/5 only', both: '5/5 or Strong only', all: '5/5 or Strong only' }[cfg.strat]; ms[1].text = { tb: '4/5 and up', rn: 'Strong and normal', bs: '4/5 and up', both: 'Also 4/5 and Normal', all: 'Also 4/5 and Normal' }[cfg.strat];
@@ -914,6 +1081,8 @@
       catch (e) { if (v && tgErr === 'token') { cfg.tgTok = old; } put('cfg2', cfg); }
       syncControls();
     });
+    $('chn').addEventListener('change', () => { cfg.chName = $('chn').value.trim().replace(/^https?:\/\//i, '').replace(/^(t\.me|telegram\.me)\//i, '').replace(/^s\//, '').replace(/^@/, '').replace(/[/?#].*$/, ''); $('chn').value = cfg.chName; cfg.chLast = null; put('cfg2', cfg); chStat = ''; });
+    $('chon').addEventListener('change', () => { cfg.chOn = $('chon').checked; put('cfg2', cfg); chStat = ''; if (cfg.chOn) chRead().catch(() => {}); });
     $('tgx').addEventListener('click', () => { if (!cfg.tgChat) { $('tgs').textContent = 'Link your chat first: send /start to your bot.'; return; } tgSend('Test from OTC signal desk: Telegram is working.'); });
     $('tgu').addEventListener('click', () => { cfg.tgTok = ''; cfg.tgName = ''; cfg.tgChat = null; put('cfg2', cfg); put('tglead', null); put('tgoff', 0); tgLead = false; syncControls(); });
     $('scan').addEventListener('click', e => { const tr = e.target.closest('tr[data-a]'); if (tr) { setSel(tr.dataset.a); syncControls(); render(); } });
@@ -999,7 +1168,7 @@
     const pd = pres.filter(x => now > x.end + 3), ph = pd.filter(x => x.hit || log.some(y => !y.hid && y.a === x.a && y.st === x.st && y.t === x.end)).length;
     $('res').innerHTML = `<div class="m">Log: ${log.length} setups (${shownLog.length} shown) · Export CSV is under Connection details</div>` + (pd.length ? `<div class="m">Get-ready alerts this session: ${pd.length} · became signals: ${ph} (${pct(ph / pd.length)})</div>` : '') + `<div class="row"><span>Live: <b>${w}</b> won / <b>${done.length - w}</b> lost${done.length ? ' · ' + pct(w / done.length) : ''}</span><span class="m">${done.length ? (pl >= 0 ? '+$' : '−$') + Math.abs(pl).toFixed(2) + ' at $10/trade' : ''}</span></div>${by ? `<div class="m">${by}</div>` : ''}` +
       (shownLog.length ? `<table>${shownLog.slice(0, 8).map(x => `<tr><td>${hm(x.t)}</td><td>${nice(x.a)}</td><td>${LET[x.st || 'tb']}${x.rev ? 'r' : ''} ${tfn(x.tf || 15)}</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? 'BUY' : 'SELL'}</td><td>${lab(x.st, x.sc)}</td><td>${pct(x.rate)}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${x.res || 'open'}</td></tr>`).join('')}</table>` : '');
-    $('tgs').textContent = tgStatus();
+    $('tgs').textContent = tgStatus(); $('chs').textContent = chStatus();
     $('dbg').textContent = `This tab: ${msgs} messages, ${ticks} price ticks · ${Object.keys(A).map(n => nice(n) + ' 15s:' + A[n].k[15].length + ' 1m:' + A[n].k[60].length + ' 5m:' + A[n].k[300].length).join(', ') || 'no pairs'} · other tabs: ${Object.keys(R).map(nice).join(', ') || 'none'}`;
     $('raw').textContent = raw.slice(0, 4).join('\n---\n');
   }
