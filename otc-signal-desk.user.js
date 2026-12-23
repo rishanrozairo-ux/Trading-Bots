@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.11.1
+// @version      2.12.0
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend-bounce or round-number rejection signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -104,7 +104,7 @@
   const get = (k, d) => { try { const v = localStorage.getItem(KEY + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
   const put = (k, v) => { try { localStorage.setItem(KEY + k, JSON.stringify(v)); } catch (e) {} };
 
-  const DEF = { chOn: false, chName: '', chLast: {}, chTz: {}, strat: 'tb', dTol: 0, dMin: 5, dStr: false, fTrend: 'sig', f3: true, pStep: 10, pStepP: {}, pTrend: 'sig', rStep: 0, rTol: 2, rTrend: true, rRsi: 'room', bExp: 15, bRev: false, tf: 15, exp: 15, del: 3, minS: 5, mtf: true, pay: 85, edge: false, snd: false, big: true, alw: 'window', dn: false, pre: 'desk', tgTok: '', tgName: '', tgChat: null, tgSig: true, tgPre: true, tgRes: true, minPay: 0, min: false, x: null, y: 80 };
+  const DEF = { chOn: false, quiet: false, chAl: 'banner', chName: '', chLast: {}, chTz: {}, strat: 'tb', dTol: 0, dMin: 5, dStr: false, fTrend: 'sig', f3: true, pStep: 10, pStepP: {}, pTrend: 'sig', rStep: 0, rTol: 2, rTrend: true, rRsi: 'room', bExp: 15, bRev: false, tf: 15, exp: 15, del: 3, minS: 5, mtf: true, pay: 85, edge: false, snd: false, big: true, alw: 'window', dn: false, pre: 'desk', tgTok: '', tgName: '', tgChat: null, tgSig: true, tgPre: true, tgRes: true, minPay: 0, min: false, x: null, y: 80 };
   const cfg = Object.assign({}, DEF, get('cfg2', {}));
   const SP = () => cfg.tf === 60 ? 60 : 15;          // signal candles
   const CP = () => SP() === 15 ? 60 : 300;            // confirmation candles, one timeframe up
@@ -611,11 +611,11 @@
   function setMiss(id, why, cl) {
     const p = pres.find(x => x.id === id); if (!p || p.hit || p.miss) return;
     p.miss = why; p.cl = cl;
-    if (tgLead && cfg.tgChat && cfg.tgPre && tgPreSent.has(id)) tgSend(`✖ Not confirmed: ${p.dir > 0 ? 'BUY' : 'SELL'} ${esc(nice(p.a))} · candle closed at ${esc(cl)}\n<i>${esc(why)}</i>\nNo signal. Do not trade it.`);
+    if (tgLead && cfg.tgChat && cfg.tgPre && !cfg.quiet && tgPreSent.has(id)) tgSend(`✖ Not confirmed: ${p.dir > 0 ? 'BUY' : 'SELL'} ${esc(nice(p.a))} · candle closed at ${esc(cl)}\n<i>${esc(why)}</i>\nNo signal. Do not trade it.`);
   }
   function markPre(sig) { const p = pres.find(x => x.id === sig.id); if (!p) return; if (p.dir === sig.dir) p.hit = true; else p.miss = p.miss || 'the candle turned: the signal went the other way'; }   // same id: pair, strategy, candle
   function preNote(pr) {
-    if (cfg.pre !== 'desk' || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    if (cfg.quiet || cfg.pre !== 'desk' || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
     try {
       const n = new Notification(`Get ready: ${pr.dir > 0 ? 'BUY' : 'SELL'} ${nice(pr.a)}?`, { body: `${SN[pr.st]} · ${lab(pr.st, pr.sc)} so far · candle closes ${hms(pr.end)}. Open the pair now; the signal comes only if it holds.`, tag: pr.id });
       n.onclick = () => { try { window.focus(); } catch (e) {} n.close(); };
@@ -827,13 +827,13 @@
     return tgSend(`I'm not scanning "${esc(txt)}". Open it in a Quotex window.` + (names.length ? '\nScanning now:' : ''), names.length ? pairsKb(names) : null);
   }
   function tgOnSig(s) {
-    if (!tgLead || !cfg.tgChat || !cfg.tgSig || tgSent.has(s.id) || Date.now() / 1000 - (s.lt || 0) > 20) return;
+    if (!tgLead || !cfg.tgChat || !cfg.tgSig || cfg.quiet || tgSent.has(s.id) || Date.now() / 1000 - (s.lt || 0) > 20) return;
     tgSent.add(s.id);
     const T = times(s), good = s.rate != null && s.rate > be(s.pay) && s.n >= 30;
     tgSend(`<b>${s.dir > 0 ? '▲ BUY' : '▼ SELL'} ${esc(nice(s.a))}</b> · ${tfn(s.p)} trade · ${s.pay ? '<b>' + s.pay + '%</b>' : 'payout ?'}\nEnter by <b>${hms(T.entry)}</b> · ends ${hms(T.exp)}\n${SN[s.st || 'tb']}${RV(s)} · ${lab(s.st, s.sc)}${s.both ? ' · both strategies agree' : ''}\nTested ${pct(s.rate)} over ${s.n}${s.src === 'history' ? ' (history)' : ''} · breakeven ${pct(be(s.pay))}${good ? '' : ' · no measured edge'}\n${payTxt(s.pay)}\n<i>${esc(s.why || '')}</i>`);
   }
   function tgOnPre(pr) {
-    if (!tgLead || !cfg.tgChat || !cfg.tgPre || tgPreSent.has(pr.id) || Date.now() / 1000 > pr.end) return;
+    if (!tgLead || !cfg.tgChat || !cfg.tgPre || cfg.quiet || tgPreSent.has(pr.id) || Date.now() / 1000 > pr.end) return;
     tgPreSent.add(pr.id);
     tgSend(`Get ready: <b>${pr.dir > 0 ? 'BUY' : 'SELL'} ${esc(nice(pr.a))}?</b>${pr.pay ? ' · ' + pr.pay + '%' : ''}\n${SN[pr.st]}${RV(pr)} · ${lab(pr.st, pr.sc)} so far · candle closes ${hms(pr.end)}. Open the pair; trade only if the signal comes.`);
   }
@@ -924,15 +924,27 @@
     if (chA.kind !== 'no') ping('ch:' + x.id + ':' + chA.kind, null);
     drawCh();
   }
-  function chHide() { if (!chA) return; chA = null; if (root && !alertSig) closeAlert(); }
+  function chHide() { if (!chA) return; chA = null; if (root) { $('chb').className = 'chb'; if (!alertSig) closeAlert(); } }
   function drawCh() {
-    if (!root || !chA || alertSig) return;
+    if (!root || !chA) return;
+    if (cfg.chAl === 'banner') return drawChBanner();
+    if (alertSig) return;
     const { x, kind, m } = chA, el = $('al'), left = Math.max(0, Math.ceil(x.T - Date.now() / 1000)), full = cfg.alw === 'window';
     const cnt = `${left > 0 ? `Enter at ${hms(x.T)} · in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'Entry time now'} · ${tfn(x.exp)} trade`;
     el.className = 'al on ' + (kind === 'ok' ? 'bu' : kind === 'no' ? 'se' : 'op') + (full ? ' full' : ''); $('p').classList.toggle('alerting', !full);
     const side = x.dir > 0 ? '▲ CALL' : '▼ PUT', from = esc(x.ch || 'channel');
     if (kind === 'open') el.innerHTML = `<div class="box"><div class="ad">OPEN</div><div class="ap">${esc(chLabel(x))}</div><div>${from} says ${side}</div><div class="aw">Open this pair on the 1m chart: I'll check it at once</div><div class="m" style="color:#e6f4f8">${cnt}</div><div class="m">Tap to close</div></div>`;
     else el.innerHTML = `<div class="box"><div class="ad">${kind === 'ok' ? 'PROCEED' : 'SKIP'}</div><div class="ap">${side} ${esc(chLabel(x))}</div><div>${kind === 'ok' ? '✅ Your checks agree with' : '✖ Your checks do not agree with'} ${from}</div><div class="m" style="text-align:left;white-space:pre-line;color:#e6f4f8">${esc(m.r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k).join('\n'))}</div><div class="aw">${cnt}</div><div class="m">Tap to close</div></div>`;
+  }
+  // a steady strip at the top of the page: no overlay, no animation, the chart stays usable
+  function drawChBanner() {
+    const { x, kind, m } = chA, el = $('chb'), left = Math.max(0, Math.ceil(x.T - Date.now() / 1000));
+    const side = x.dir > 0 ? '▲ CALL' : '▼ PUT', from = esc(x.ch || 'channel'), when = left > 0 ? `enter ${hms(x.T)} · in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'entry time now';
+    el.className = 'chb on ' + (kind === 'ok' ? 'bu' : kind === 'no' ? 'se' : 'op');
+    const fail = m ? m.r.C.filter(c => !c.ok && !c.opt).map(c => c.k) : [];
+    el.innerHTML = kind === 'open'
+      ? `<b>OPEN ${esc(chLabel(x))}</b> · ${from}: ${side} · ${when} · open it on the 1m chart <span class="x">✕</span>`
+      : `<b>${kind === 'ok' ? '✅ PROCEED' : '✖ SKIP'} ${side} ${esc(chLabel(x))}</b> · ${when} · ${kind === 'ok' ? 'your checks agree' : 'failed: ' + esc(fail.join(', ').slice(0, 140))} <span class="x">✕</span>`;
   }
   function chTick(name, t, q) {
     for (const id in chTrack) {
@@ -1060,6 +1072,7 @@
   const fresh = s => Date.now() / 1000 - (s.lt || 0) < (s.d || 0) + 2;
   function ping(id, sig) {
     if (pinged.has(id)) return; pinged.add(id);
+    if (sig && cfg.quiet) return;   // channel-only mode: our own signals stay in the list, no pop-up, sound or blinking tab
     if (sig) { bigAlert(sig); flashTitle(sig); }
     if (!cfg.snd || document.visibilityState !== 'visible') return;
     try { navigator.vibrate && navigator.vibrate([120, 60, 120]); } catch (e) {}
@@ -1067,7 +1080,7 @@
   }
   // system notification (shows over other windows and apps); only the window that found the signal sends it
   function deskNote(sig) {
-    if (!cfg.dn || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    if (cfg.quiet || !cfg.dn || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
     try {
       const T = times(sig), n = new Notification(`${sig.dir > 0 ? '▲ BUY' : '▼ SELL'} ${nice(sig.a)} · ${tfn(sig.p)}`, { body: `${SN[sig.st || 'tb']}${RV(sig)} · ${lab(sig.st, sig.sc)}${sig.both ? ' · both agree' : ''}\nEnter by ${hms(T.entry)} · ends ${hms(T.exp)}`, tag: sig.id, requireInteraction: false });
       n.onclick = () => { try { window.focus(); } catch (e) {} n.close(); };
@@ -1129,6 +1142,9 @@
   .al.full .ad{font-size:min(120px,22vw)}.al.full .ap{font-size:42px}.al.full .aw{font-size:24px}.al.full div{font-size:20px}.al.full .m{font-size:16px}
   .op .box{border-color:#ffd84a}.op .ad{color:#ffd84a}.op.full{background:#3a300be6}
   .bu.full{background:#0b3a2ee6}.se.full{background:#3a0b14e6}
+  .chb{position:fixed;top:0;left:50%;transform:translateX(-50%);z-index:2147483647;display:none;max-width:min(900px,96vw);box-sizing:border-box;padding:10px 16px;border-radius:0 0 12px 12px;background:#06222e;color:#fff;font:15px/1.35 system-ui,sans-serif;border:3px solid #ffd84a;border-top:0;cursor:pointer;box-shadow:0 4px 16px #0008}
+  .chb.on{display:block}.chb b{font-size:17px}.chb .x{opacity:.7;margin-left:8px}
+  .chb.op{border-color:#ffd84a}.chb.op b{color:#ffd84a}.chb.bu{border-color:#2fd3a0}.chb.bu b{color:#2fd3a0}.chb.se{border-color:#ff6b70}.chb.se b{color:#ff6b70}
   @media (prefers-reduced-motion:no-preference){.al.on .box{animation:pop .25s ease-out}@keyframes pop{from{transform:scale(.85)}to{transform:scale(1)}}}
   `;
   const HTML = `<div class="p" id="p"><div class="h" id="h"><span class="dot" id="dot"></span><b>OTC signal desk</b><button id="mn">–</button></div>
@@ -1180,6 +1196,8 @@
       <div class="m" style="margin-top:10px"><b style="color:#e6f4f8">Channel signals</b>: read another channel's signals (pair, M1, time, call/put), check trend, momentum and your strategy, and get a PROCEED or SKIP screen here and in your Telegram. Works for a public channel, with the Telegram helper script 1.1. Enter its username, not its title: in Telegram open the channel → its name at the top → the @name or t.me/NAME line (for example QUOTEXSIGNALSBOT_M1). A channel that hides its page or blocks forwarding: use the Channel relay page (it passes its posts to your bot); channel names are then not needed here.</div>
       <label>Channel names<input id="chn" autocomplete="off" placeholder="usernames like QUOTEXSIGNALSBOT_M1, separated by commas"></label>
       <label class="chk"><input id="chon" type="checkbox">Read these channels and check their signals</label>
+      <label>Channel alert<select id="chal"><option value="banner">Banner at the top (no flashing)</option><option value="big">Big screen, like signal alerts</option></select></label>
+      <label class="chk"><input id="qt" type="checkbox">Trading the channel: silence my own strategy alerts (no pop-up, sound, notification or Telegram; they still show in the list and results)</label>
       <div class="m" id="chs" style="margin-top:4px;white-space:pre-line"></div>
     </details>
     <div id="res"></div>
@@ -1190,7 +1208,7 @@
   let root, $, host, timer;
   function syncControls() {
     if (!root) return;
-    $('chn').value = cfg.chName || ''; $('chon').checked = !!cfg.chOn;
+    $('chn').value = cfg.chName || ''; $('chon').checked = !!cfg.chOn; $('chal').value = cfg.chAl === 'banner' ? 'banner' : 'big'; $('qt').checked = !!cfg.quiet;
     $('sg').value = cfg.strat; $('ftr').value = cfg.fTrend || 'sig'; $('f3').checked = cfg.f3 !== false; $('dtl').value = String(cfg.dTol || 0); $('dmn').value = String(cfg.dMin || 5); $('dst').value = cfg.dStr ? '1' : '0'; $('ptr').value = cfg.pTrend; $('pst').value = cfg.pStep; { const o = (cfg.pStepP || {})[sel]; $('pstp').value = o == null ? '' : String(o); $('pstpl').textContent = sel ? 'Lines for ' + nice(sel) + ' only' : 'Lines for the selected pair'; $('pstp').disabled = !sel; } $('rs').value = cfg.rStep; $('rtl').value = cfg.rTol; $('rt').checked = cfg.rTrend; $('rr').value = cfg.rRsi; for (const el of root.querySelectorAll('[data-s]')) el.style.display = el.dataset.s.split(' ').some(x => ACT().includes(x)) ? '' : 'none';
     $('bx').value = cfg.bExp; $('bv').value = cfg.bRev ? '1' : '0';
     const ms = $('ms').options; ms[0].text = { tb: '5/5 only', rn: 'Strong only', bs: '5/5 only', both: '5/5 or Strong only', all: '5/5 or Strong only' }[cfg.strat]; ms[1].text = { tb: '4/5 and up', rn: 'Strong and normal', bs: '4/5 and up', both: 'Also 4/5 and Normal', all: 'Also 4/5 and Normal' }[cfg.strat];
@@ -1208,6 +1226,7 @@
     $ = id => root.getElementById(id);
     const p = $('p');
     const al = document.createElement('div'); al.id = 'al'; al.className = 'al'; p.appendChild(al); al.addEventListener('click', () => { chA = null; closeAlert(); });
+    const chb = document.createElement('div'); chb.id = 'chb'; chb.className = 'chb'; p.appendChild(chb); chb.addEventListener('click', () => { chA = null; chb.className = 'chb'; });
     p.style.left = (cfg.x == null ? Math.max(8, innerWidth - 350) : Math.min(cfg.x, innerWidth - 60)) + 'px';
     p.style.top = Math.min(cfg.y, innerHeight - 50) + 'px';
     $('b').style.display = cfg.min ? 'none' : '';
@@ -1240,6 +1259,8 @@
       syncControls();
     });
     $('chn').addEventListener('change', () => { cfg.chName = $('chn').value; cfg.chName = chNames().join(', '); $('chn').value = cfg.chName; put('cfg2', cfg); chStat = {}; });
+    $('chal').addEventListener('change', () => { cfg.chAl = $('chal').value; put('cfg2', cfg); if (chA) { $('chb').className = 'chb'; if (!alertSig) closeAlert(); drawCh(); } });
+    $('qt').addEventListener('change', () => { cfg.quiet = $('qt').checked; put('cfg2', cfg); if (cfg.quiet && alertSig) closeAlert(); });
     $('chon').addEventListener('change', () => { cfg.chOn = $('chon').checked; put('cfg2', cfg); chStat = {}; if (cfg.chOn) chRead().catch(() => {}); });
     $('tgx').addEventListener('click', () => { if (!cfg.tgChat) { $('tgs').textContent = 'Link your chat first: send /start to your bot.'; return; } tgSend('Test from OTC signal desk: Telegram is working.'); });
     $('tgu').addEventListener('click', () => { cfg.tgTok = ''; cfg.tgName = ''; cfg.tgChat = null; put('cfg2', cfg); put('tglead', null); put('tgoff', 0); tgLead = false; syncControls(); });
@@ -1301,7 +1322,7 @@
     } else if (!names.length) {
       h = `<div class="m">No prices yet</div><div>Open a Quotex chart. Every pair open in a Quotex tab is scanned here.</div>`;
     } else {
-      h = `<div class="m">${SN[cfg.strat]} · ${ACT().map(g => LET[g] + ' ' + tfn(SPg(g)) + ' candles, ' + tfn(EXg(g)) + ' trades' + (g === 'bs' && cfg.bRev ? ', REVERSE' : '')).join(' · ')} · ${cfg.minS < 5 ? '4/5 (normal) and up' : '5/5 (strong) only'} · ${ACT().some(g => g !== 'bs') ? tfn(CP()) + (cfg.mtf ? ' must agree · ' : ' check off · ') : ''}${cfg.del}s delay</div><div style="font-size:18px;font-weight:700">Waiting for a signal on ${names.length} pair${names.length > 1 ? 's' : ''}</div>`;
+      h = `${cfg.quiet ? '<div class="m" style="color:#ffd84a">🔕 Your own strategy alerts are silenced (channel trading). Signals still show below.</div>' : ''}<div class="m">${SN[cfg.strat]} · ${ACT().map(g => LET[g] + ' ' + tfn(SPg(g)) + ' candles, ' + tfn(EXg(g)) + ' trades' + (g === 'bs' && cfg.bRev ? ', REVERSE' : '')).join(' · ')} · ${cfg.minS < 5 ? '4/5 (normal) and up' : '5/5 (strong) only'} · ${ACT().some(g => g !== 'bs') ? tfn(CP()) + (cfg.mtf ? ' must agree · ' : ' check off · ') : ''}${cfg.del}s delay</div><div style="font-size:18px;font-weight:700">Waiting for a signal on ${names.length} pair${names.length > 1 ? 's' : ''}</div>`;
     }
     $('sig').className = cls; $('sig').innerHTML = h;
     $('pre').innerHTML = cfg.pre === 'off' ? '' : pres.filter(x => now < x.end + 1 && !log.some(y => !y.hid && y.a === x.a && y.st === x.st && y.t === x.end)).map(x =>
