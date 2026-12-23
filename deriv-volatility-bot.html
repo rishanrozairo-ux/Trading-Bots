@@ -439,14 +439,23 @@ function edge(){
    in a row how often the NEXT candle had the same colour again (continuation). A reversal trade
    wins when it does not. 1m/2m/5m come from Deriv's candle history (5000 candles); 15s/30s are built
    from the tick history (several pages of 5000 ticks). A close = open candle ends a streak. */
-const AN_TF=[15,30,60,120,300],AN_PAGES=6;
+const AN_TF=[15,30,60,120,300];
+const AN_PER={d3:{lab:'3.5 days',days:3.5,tp:10},w1:{lab:'1 week',days:7,tp:20},m1:{lab:'1 month',days:30,tp:40},m3:{lab:'3 months',days:90,tp:60}}; // tp = pages of 5000 ticks for 15s/30s
+const AN_PG=2000; // Deriv returns about 2000 candles or ticks per request
+const anPer=()=>AN_PER[S.anPer]||AN_PER.m3,anPages=G=>Math.ceil(anPer().days*86400/G/AN_PG);
+let anStop=false;
 let AN=(()=>{try{return JSON.parse(localStorage.getItem('tmb_an')||'null')}catch(e){return null}})(),anRunning=false,anProg='';
 function anStats(K){
   const col=x=>x.c>x.o?1:x.c<x.o?-1:0,cont=[],tot=[];let r=0,pc=0,max=0,maxT=0,maxC=0;
   for(let i=0;i<K.length;i++){const c=col(K[i]);
     if(i&&pc&&r){tot[r]=(tot[r]||0)+1;if(c===pc)cont[r]=(cont[r]||0)+1}      // what came after a streak of r
     r=c&&c===pc?r+1:c?1:0;pc=c;if(r>max){max=r;maxT=K[i].t;maxC=c}}
-  return{n:K.length,max,maxT,maxC,cont,tot};
+  // engulfing: candle i-1 one colour, candle i the other colour with a bigger body that covers it; did candle i+1 keep candle i's colour?
+  const bu=[0,0],be=[0,0];
+  for(let i=1;i+1<K.length;i++){const a=K[i-1],b=K[i],n=col(K[i+1]);
+    if(a.c<a.o&&b.c>b.o&&b.o<=a.c&&b.c>=a.o&&b.c-b.o>a.o-a.c){bu[1]++;if(n>0)bu[0]++}
+    else if(a.c>a.o&&b.c<b.o&&b.o>=a.c&&b.c<=a.o&&b.o-b.c>a.c-a.o){be[1]++;if(n<0)be[0]++}}
+  return{n:K.length,max,maxT,maxC,cont,tot,eng:{bu,be}};
 }
 function anCandles(P,T,G){const K=[];let F=null;for(let i=0;i<P.length;i++){const b=Math.floor(T[i]/G)*G;
   if(!F||b!==F.t){if(F)K.push(F);F={t:b,o:P[i],c:P[i]}}else F.c=P[i]}
@@ -458,45 +467,71 @@ async function runAnalysis(){
   catch(e){anRunning=false;anProg='Analysis failed: '+e.message;render();return}
   ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch(x){return}const w=wait[m.req_id];if(w){delete wait[m.req_id];w(m)}};
   const req=o=>new Promise(ok=>{const r=id++;wait[r]=ok;try{ws.send(JSON.stringify({...o,req_id:r}))}catch(e){ok({error:{message:'send failed'}})}setTimeout(()=>{if(wait[r]){delete wait[r];ok({error:{message:'timeout'}})}},20000)});
-  const res={t:Math.floor(now()),rows:{}};let errs=0;
+  const per=anPer(),total=SYMS.length*(per.tp+[60,120,300].reduce((t,G)=>t+anPages(G),0));let done=0;anStop=false;
+  const res={t:Math.floor(now()),per:S.anPer||'m3',rows:{}};let errs=0;
+  const tell=t=>{anProg=`${t} · request ${done}/${total} (${Math.round(done/total*100)}%)`;render()};
   for(const [si,[sym]] of SYMS.entries()){
-    const row=res.rows[sym]={};
+    if(anStop)break;
+    const row=res.rows[sym]={},nm=`${shortName(sym)} (${si+1}/${SYMS.length})`;
     // ticks for 15s/30s (and as a fallback for the bigger candles)
     let P=[],T=[],end='latest';
-    for(let pg=0;pg<AN_PAGES;pg++){anProg=`${shortName(sym)} (${si+1}/${SYMS.length}) · ticks ${pg+1}/${AN_PAGES}`;render();
+    for(let pg=0;pg<per.tp&&!anStop;pg++){done++;tell(`${nm} · ticks ${pg+1}/${per.tp}`);
       const m=await req({ticks_history:sym,end,count:5000,style:'ticks'});const h=m.history;if(m.error||!h||!h.times||!h.times.length){if(m.error)errs++;break}
       P=h.prices.map(Number).concat(P);T=h.times.map(Number).concat(T);end=String(h.times[0]-1)}
-    for(const G of AN_TF){let K=null,ft=false;
-      if(G>=60){anProg=`${shortName(sym)} (${si+1}/${SYMS.length}) · ${durTxt(G,'s')} candles`;render();
-        const m=await req({ticks_history:sym,end:'latest',count:5000,style:'candles',granularity:G});
-        if(!m.error&&Array.isArray(m.candles)&&m.candles.length>20)K=m.candles.map(x=>({t:+x.epoch,o:+x.open,c:+x.close})).slice(0,-1)}  // last = still forming
+    for(const G of AN_TF){if(anStop)break;let K=null,ft=false;
+      if(G>=60){const need=anPages(G),since=Math.floor(now())-anPer().days*86400;let all=[],e='latest',got=0;
+        for(let pg=0;pg<need+20&&!anStop&&!(all.length&&all[0].t<=since);pg++){done++;got++;tell(`${nm} · ${durTxt(G,'s')} candles ${pg+1}/${Math.max(need,pg+1)}`);   // until the start of the period
+          const m=await req({ticks_history:sym,end:e,count:5000,style:'candles',granularity:G});
+          if(m.error||!Array.isArray(m.candles)||!m.candles.length){if(m.error&&all.length)errs++;break}
+          let c=m.candles.map(x=>({t:+x.epoch,o:+x.open,c:+x.close}));if(pg===0)c=c.slice(0,-1);          // newest = still forming
+          if(all.length)c=c.filter(x=>x.t<all[0].t);if(!c.length)break;                                        // Deriv has nothing older
+          all=c.concat(all);e=String(c[0].t-1);}
+        done+=Math.max(0,need-got);all=all.filter(x=>x.t>=since);if(all.length>20)K=all}       // count pages Deriv did not have as done
       if(!K){K=anCandles(P,T,G);ft=true}
-      row[G]=anStats(K);row[G].src=ft?'ticks':''}
+      row[G]=anStats(K);row[G].src=ft?'ticks':'';row[G].from=K.length?K[0].t:0}
   }
   try{ws.close()}catch(e){}
   AN=res;try{localStorage.setItem('tmb_an',JSON.stringify(AN))}catch(e){}
-  anRunning=false;anProg=errs?`Done (${errs} history request${errs>1?'s':''} refused by Deriv; those indices have fewer candles)`:'Done';render();
+  anRunning=false;anProg=(anStop?'Stopped by you: the tables show what was fetched so far. ':'Done. ')+(errs?`${errs} history request${errs>1?'s were':' was'} refused by Deriv, so some rows cover less time (see the dates).`:'');render();
 }
 function anCell(x,k){const t=x&&x.tot[k]||0,c=x&&x.cont[k]||0;return t?`${(c/t*100).toFixed(0)}%<small class="mut"> /${t}</small>`:'<span class="mut">–</span>'}
 function anHTML(){
   const ks=[...new Set([S.sN-2,S.sN-1,+S.sN,S.sN+1].filter(k=>k>=1))];
   const sum=G=>{const o={n:0,max:0,cont:[],tot:[]};for(const sy in AN.rows){const x=AN.rows[sy][G];if(!x)continue;o.n+=x.n;o.max=Math.max(o.max,x.max);x.tot.forEach((v,k)=>{if(v){o.tot[k]=(o.tot[k]||0)+v;o.cont[k]=(o.cont[k]||0)+(x.cont[k]||0)}})}return o};
   const head=`<tr><th style="text-align:left">Candles</th><th>Count</th><th>Longest</th>${ks.map(k=>`<th class="${k===+S.sN?'up-t':''}">After ${k}</th>`).join('')}</tr>`;
-  const line=(lab,x)=>`<tr><td style="text-align:left">${lab}</td><td>${x.n}</td><td><b>${x.max}</b></td>${ks.map(k=>`<td>${anCell(x,k)}</td>`).join('')}</tr>`;
+  const dd=t=>t?new Date(t*1000).toLocaleDateString([],{day:'numeric',month:'short'}):'';
+  const line=(lab,x)=>`<tr><td style="text-align:left">${lab}${x.from?`<br><small class="mut">since ${dd(x.from)}</small>`:''}</td><td>${x.n}</td><td><b>${x.max}</b></td>${ks.map(k=>`<td>${anCell(x,k)}</td>`).join('')}</tr>`;
   const tbl=(title,rows)=>`<div style="margin-top:12px"><b>${title}</b><div style="overflow-x:auto"><table class="an">${head}${rows}</table></div></div>`;
   return`<div class="lbl">STREAK ANALYSIS · ALL 10 INDICES · 15S TO 5M</div><div class="card">
     <p class="mut" style="font-size:13px;margin:0">For every index and candle size: the <b style="color:var(--ink)">longest same-colour streak</b>, and after k same-colour candles in a row, <b style="color:var(--ink)">how often the next candle had the same colour again</b>. Your reversal trade wins when it does not. Around 50% means the streak tells you nothing.</p>
-    <button class="btn" id="anRun" ${anRunning?'disabled':''}>${anRunning?'Running…':AN?'Run the analysis again':'Run the analysis'}</button>
+    <div class="chips" style="flex-wrap:wrap;margin:10px 0 0">${Object.entries(AN_PER).map(([k,v])=>`<button data-anp="${k}" class="${(S.anPer||'m3')===k?'on':''}">${v.lab}</button>`).join('')}</div>
+    <p class="mut" style="font-size:12px;margin:4px 0 0">1m, 2m and 5m candles go back ${anPer().lab}. 15s and 30s are built from the last ${anPer().tp}×${AN_PG} ticks per index (about ${Math.round(anPer().tp*AN_PG*2/3600)} hours on the normal indices, half that on the 1s ones): Deriv has no past candles under 1 minute. About ${SYMS.length*(anPer().tp+[60,120,300].reduce((t,G)=>t+anPages(G),0))} requests${anPer().days>=30?', several minutes: keep this tab open':''}.</p>
+    ${anRunning?'<button class="btn stop" id="anStopB">Stop</button>':`<button class="btn" id="anRun">${AN?'Run the analysis again':'Run the analysis'}</button>`}
     ${anProg?`<p class="mut" style="font-size:12px;margin:6px 0 0">${esc(anProg)}</p>`:''}
-    ${AN?`<p class="mut" style="font-size:12px;margin:8px 0 0">Last run ${new Date(AN.t*1000).toLocaleString()}. Cells: next candle same colour % / how many times it happened. <span class="up-t">Green column</span> = your streak length (${S.sN}). Fewer than about 100 times means the % can be far off by luck.</p>
+    ${AN?`<p class="mut" style="font-size:12px;margin:8px 0 0">Last run ${new Date(AN.t*1000).toLocaleString()} · ${(AN_PER[AN.per]||AN_PER.d3).lab}. Cells: next candle same colour % / how many times it happened. <span class="up-t">Green column</span> = your streak length (${S.sN}). Fewer than about 100 times means the % can be far off by luck.</p>
       ${tbl('All indices together',AN_TF.map(G=>line(durTxt(G,'s'),sum(G))).join(''))}
       ${Object.keys(AN.rows).map(sy=>tbl(esc(symName(sy)),AN_TF.map(G=>AN.rows[sy][G]?line(durTxt(G,'s')+(AN.rows[sy][G].src?'*':''),AN.rows[sy][G]):'').join(''))).join('')}
-      <p class="mut" style="font-size:12px;margin:10px 0 0">* built from ticks (about ${AN_PAGES}×5000 ticks per index), so fewer candles. 1m, 2m and 5m use up to 5000 of Deriv's own candles. The Longest column depends on how many candles were checked: more candles, longer record streaks.</p>
+      <p class="mut" style="font-size:12px;margin:10px 0 0">* built from ticks, so a shorter period. 1m, 2m and 5m use Deriv's own past candles. The Longest column depends on how many candles were checked: more candles, longer record streaks.</p>
+      ${engHTML()}
       <button class="btn ghost" id="anCsv">Download analysis (CSV)</button>`:''}
   </div>`;
 }
+function engHTML(){
+  const be=edge().be,sumE=G=>{const o={bu:[0,0],be:[0,0]};for(const sy in AN.rows){const x=AN.rows[sy][G];if(!x||!x.eng)continue;for(const k of['bu','be'])for(const j of[0,1])o[k][j]+=x.eng[k][j]}return o};
+  if(!Object.values(AN.rows).some(r=>Object.values(r).some(x=>x&&x.eng)))return'<p class="mut" style="font-size:12px;margin:12px 0 0">Engulfing test: run the analysis again to include it.</p>';
+  const cell=([c,t],full)=>{if(!t)return'<span class="mut">–</span>';const p=c/t*100,[lo,hi]=wilson(c,t);return`<span class="${lo>be?'up-t':hi<be?'dn-t':''}">${p.toFixed(1)}%</span><small class="mut"> /${t}${full?` · ${lo.toFixed(0)}–${hi.toFixed(0)}%`:''}</small>`};
+  const both=e=>[e.bu[0]+e.be[0],e.bu[1]+e.be[1]];
+  return`<div style="margin-top:16px"><b>Engulfing continuation</b>
+    <p class="mut" style="font-size:12px;margin:4px 0 0">Bullish: a red candle, then a green one whose body is bigger and covers the red body. Continuation = the next candle is green too (Rise wins). Bearish is the mirror. % / cases · 95% range. Break-even ${be.toFixed(1)}%: green would mean clearly above it, red clearly below.</p>
+    <div style="overflow-x:auto"><table class="an"><tr><th style="text-align:left">All indices</th><th>Bullish → green</th><th>Bearish → red</th><th>Both</th></tr>
+    ${AN_TF.map(G=>{const e=sumE(G);return`<tr><td style="text-align:left">${durTxt(G,'s')}</td><td>${cell(e.bu)}</td><td>${cell(e.be)}</td><td>${cell(both(e),1)}</td></tr>`}).join('')}
+    ${(()=>{const t={bu:[0,0],be:[0,0]};AN_TF.forEach(G=>{const e=sumE(G);for(const k of['bu','be'])for(const j of[0,1])t[k][j]+=e[k][j]});return`<tr><td style="text-align:left"><b>All sizes</b></td><td>${cell(t.bu)}</td><td>${cell(t.be)}</td><td><b>${cell(both(t),1)}</b></td></tr>`})()}</table></div>
+    <div style="overflow-x:auto;margin-top:8px"><table class="an"><tr><th style="text-align:left">Both, by index</th>${AN_TF.map(G=>`<th>${durTxt(G,'s')}</th>`).join('')}</tr>
+    ${Object.keys(AN.rows).map(sy=>`<tr><td style="text-align:left">${esc(shortName(sy))}</td>${AN_TF.map(G=>{const x=AN.rows[sy][G];return`<td>${x&&x.eng?cell(both(x.eng)):'–'}</td>`}).join('')}</tr>`).join('')}</table></div></div>`;
+}
 function anCsv(){const rows=[['index','candles','candle_count','longest_streak','after_k_same','next_same','times']];
-  for(const sy in AN.rows)for(const G of AN_TF){const x=AN.rows[sy][G];if(!x)continue;for(let k=1;k<x.tot.length;k++)if(x.tot[k])rows.push([symName(sy),G+'s',x.n,x.max,k,x.cont[k]||0,x.tot[k]])}
+  for(const sy in AN.rows)for(const G of AN_TF){const x=AN.rows[sy][G];if(!x)continue;for(let k=1;k<x.tot.length;k++)if(x.tot[k])rows.push([symName(sy),G+'s',x.n,x.max,k,x.cont[k]||0,x.tot[k]]);
+    if(x.eng){rows.push([symName(sy),G+'s',x.n,x.max,'engulf_bull',x.eng.bu[0],x.eng.bu[1]]);rows.push([symName(sy),G+'s',x.n,x.max,'engulf_bear',x.eng.be[0],x.eng.be[1]])}}
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([rows.map(r=>r.join(',')).join('\n')],{type:'text/csv'}));a.download=`streak-analysis-${new Date().toISOString().slice(0,10)}.csv`;a.click()}
 
 /* ================= rendering ================= */
@@ -701,6 +736,8 @@ document.addEventListener('click',e=>{
   if(e.target.id==='vsReset'){for(const s of S.syms)delete VS[s+'|'+durKey()+'|'+fsig()];save();render();return}
   if(e.target.id==='csvBtn'){csv();return}
   if(e.target.id==='anRun'){runAnalysis();return}
+  if(e.target.id==='anStopB'){anStop=true;anProg='Stopping…';render();return}
+  const anp=e.target.closest('[data-anp]');if(anp){if(anRunning)return toast('Wait for the analysis to finish, or stop it');S.anPer=anp.dataset.anp;save();render();return}
   if(e.target.id==='anCsv'){anCsv();return}
   if(e.target.id==='clrBtn'){if(confirm('Clear all saved trade history on this device?')){HIST=[];save();render()}return}
 });
