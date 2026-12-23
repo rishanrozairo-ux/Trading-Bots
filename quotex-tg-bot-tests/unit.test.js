@@ -267,4 +267,31 @@ test('edge test: each hour (your time) — no-gale results by the hour the signa
   assert.ok(tx().includes(p(h0)+':00–'+p(h1)+':00'+'42250% (few)−$0.30'),tx());assert.ok(tx().includes(p(h1)+':00–'+p((h1+1)%24)+':00'+'32166.7% (few)+$0.70'));
   const sel=[...d.querySelectorAll('#edres select')][0];sel.value='-2';sel.dispatchEvent(new b2.w.Event('change'));assert.ok(tx().includes(p(h0)+':00–'+p(h1)+':00'+'1010% (few)−$1.00'),'only Chan B');
   assert.match(b2.run('ngText()'),/BY HOUR \(your time, all channels, no gale\):/);b2.close()});
+test('indicator check (live): the real pair\'s 1-min candles from Deriv vote on each signal; the result is logged against the WIN/LOSS post',async()=>{const b=boot(),d=b.w.document,D=b.D;await ready(b,{auto:false,mode:'all'});
+  assert.equal(d.getElementById('vmode').value,'show','default: show the check');D.trend.frxUSDCHF=1;
+  await post(b,1,live('USD/CHF','CALL'));const s=b.MT.SIGS[0];assert.ok(await until(()=>s.v,3000),'checked');assert.ok(s.v.m>0,'uptrend agrees with CALL: '+JSON.stringify(s.v));
+  assert.ok(D.hist.some(m=>m.ticks_history=='frxUSDCHF'&&m.style=='candles'&&m.granularity==60),'asked Deriv for 1-min candles');assert.ok(s.lines.some(l=>/✅ Indicators \(real USD\/CHF/.test(l.txt)),'shown on the signal');
+  await post(b,2,'WIN ✅');assert.equal(b.run('VLOG.length'),1);assert.equal(b.run('VLOG[0].w'),1);assert.equal(b.run('VLOG[0].pass'),1);
+  await post(b,3,live('USD/CHF','PUT'));const s2=b.MT.SIGS[0];assert.ok(await until(()=>s2.v,3000));assert.equal(s2.v.m,-s.v.m,'PUT in an uptrend: same votes, against');
+  await post(b,4,'WIN ✅¹');assert.equal(b.run('VLOG[0].w'),0,'a gale win is a loss with no gale');assert.equal(b.run('VLOG[0].pass'),0);
+  D.noPrice.push('frxEURUSD');await post(b,5,live('EUR/USD','CALL'));const s3=b.MT.SIGS[0];assert.ok(await until(()=>s3.v,3000));assert.ok(s3.v.nodata,'no price → no data, not a pass');b.close()});
+test('indicator check "only alert / trade when it agrees": the alert waits for the check and is dropped when the indicators disagree',async()=>{const b=boot(),d=b.w.document,D=b.D;await ready(b,{auto:false,mode:'all'});
+  d.getElementById('vmode').value='only';D.trend.frxUSDCHF=-1;const ov=d.getElementById('ov');
+  await post(b,1,live('USD/CHF','CALL'));const s=b.MT.SIGS[0];assert.notEqual(ov.style.display,'flex','no alert before the check');assert.ok(await until(()=>s.v,3000));await new Promise(r=>setTimeout(r,50));
+  assert.ok(s.v.m<0);assert.notEqual(ov.style.display,'flex','downtrend: CALL not alerted');assert.ok(s.lines.some(l=>/🔕 No alert/.test(l.txt)));
+  await post(b,2,live('USD/CHF','PUT'));const s2=b.MT.SIGS[0];assert.ok(await until(()=>ov.style.display=='flex',3000),'PUT in a downtrend: alerted');assert.match(ov.textContent,/✅ Indicators: PUT: \d+ indicators agree/);
+  assert.match(b.run("blockMsg(SIGS[1],0)"),/indicators did not confirm/);b.close()});
+test('indicator check on past signals: Deriv candles before each signal, results by score, real-market and OTC apart, your setting vs all',async()=>{const b=boot(),D=b.D;const MT=b.MT;
+  const Q=(pair,i,dir)=>`💳 ${pair}\n🔥 M1\n⌛ ${vt(i)}:00\n${dir=='call'?'🔼':'🔽'} ${dir}`,t0=Math.floor(Date.now()/1000)-3*86400;let id=1;const H=[];
+  // USD/CHF rises: CALLs win, PUTs lose · EUR/JPY OTC: random-ish
+  for(let i=0;i<40;i++){const t=t0+i*1800,call=i%2==0;H.push({id:id++,t,text:Q('USDCHF',i,call?'call':'put')},{id:id++,t:t+90,text:call?'WIN ✅':'💔 Loss'});H.push({id:id++,t:t+600,text:Q('EURJPY-OTC',i,'call')},{id:id++,t:t+690,text:i%3?'WIN ✅':'💔 Loss'})}
+  D.trend.frxUSDCHF=1;D.trend.frxEURJPY=-1;const A=MT.edge(H);assert.equal(A.sg.length,80);A.title='QUOTEX SIGNALS BOT 1M';A.chId='-7';
+  b.LS.mt_edges=JSON.stringify([A]);b.LS.mt_edge=JSON.stringify(A);const b2=boot(b.LS),d=b2.w.document;b.close();b2.w.__D.trend.frxUSDCHF=1;b2.w.__D.trend.frxEURJPY=-1;await ready(b2,{auto:false});
+  const go=[...d.querySelectorAll('#edres button')].find(x=>/Test on past signals/.test(x.textContent));assert.ok(go);go.click();
+  assert.ok(await until(()=>/Real-market signals/.test(d.getElementById('edres').textContent),8000),d.getElementById('edres').textContent.slice(-300));
+  const E=JSON.parse(b2.LS.mt_edges)[0].vbt;assert.equal(E.real.all.n,40);assert.equal(E.otc.all.n,40);
+  const sc=g=>g.s.reduce((a,o,i)=>a+(i-10)*o.n,0);assert.ok(E.real.s.slice(13).reduce((a,o)=>a+o.n,0)==20,'the 20 CALLs score +3 or more');assert.equal(E.real.s.slice(13).reduce((a,o)=>a+o.W,0),20,'…and all won');
+  const tx=d.getElementById('edres').textContent;assert.match(tx,/✅ Your setting: score 3\+20200100%/);assert.match(tx,/OTC signals/);assert.match(tx,/With your setting: 20 of 20 won \(100%\) vs 50% for all 40 signals with price data → the check helps/);
+  assert.match(b2.run('ngText()'),/INDICATOR CHECK ON PAST SIGNALS — QUOTEX SIGNALS BOT 1M/);
+  assert.ok(b2.w.__D.hist.every(m=>m.granularity==60&&m.count==5000&&typeof m.end=='number'),'history: 5000-candle pages before each signal');b2.close()});
 (async()=>{for(const [n,f] of T){try{await f();pass++;console.log('✔',n)}catch(e){fail++;console.log('✘',n,'\n   ',e&&e.stack||e)}}console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0)})();

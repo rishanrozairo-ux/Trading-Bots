@@ -98,6 +98,9 @@ table.an{width:100%;border-collapse:collapse;margin:8px 0;font-size:12px}table.a
 <div class="g2"><div><label>Alert me for</label><select id="amode"><option value="loss" selected>The next signal after N losses in a row</option><option value="first">The first signals of each session</option><option value="all">Every signal</option></select></div><div><label>How many signals per session</label><input id="firstn" value="3" inputmode="numeric"></div></div>
 <div class="g2"><div><label>Losses in a row (N)</label><input id="lossn" value="1" inputmode="numeric"></div><div class="m" style="align-self:end">Loss alert and “your trade” only after N posted losses in a row; a WIN resets the count.</div></div>
 <label><input type="checkbox" id="infer"> Count "no WIN posted before the next signal" as a loss</label>
+<div class="g2"><div><label>📈 Indicator check (real-market 1-min prices from Deriv)</label><select id="vmode"><option value="off">Off</option><option value="show" selected>Show it on each signal</option><option value="only">Only alert / trade when it agrees</option></select></div><div><label>Agree by at least (score 1–10)</label><input id="vmin" value="3" inputmode="numeric"></div></div>
+<label><input type="checkbox" id="vtrend"> Also skip when the 5-min trend points the other way</label>
+<div class="m">The bot runs the Live Scanner's 10 indicators (EMA, RSI, MACD, Bollinger, Stochastic, CCI, Williams %R, ADX, SAR, Momentum) on the real pair. Score = indicators for the signal's side minus those against. Deriv has no OTC prices: for OTC signals it checks the real market, which Quotex's OTC price may not follow — the Edge test tab shows whether it helps.</div>
 <div class="row"><button id="tready" class="s">Test session alert</button><button id="tloss" class="s">Test loss alert</button><button id="ttake" class="s">Test next-trade alert</button></div>
 <div class="row"><button id="notif" class="s">Enable notifications</button></div>
 <label>Test a message against the filter (uses now as the post time)</label><textarea id="tmsg" rows="4" placeholder="USD/INR; 09:25; PUT&#10;TIME TO 09:30&#10;1st GALE — TIME TO 09:35&#10;2nd GALE —> TIME TO 09:40"></textarea><button id="tbtn" class="s">Check</button> <div id="tres" class="m" style="white-space:pre-wrap"></div>
@@ -2313,7 +2316,7 @@ const done=new Set(SIGS.map(s=>(s.ch||LS[K('chid')]||'')+':'+s.id));
 
 /* ---------- settings ---------- */
 (()=>{const s=$('tz');for(let v=-12;v<=14;v+=.5){const o=document.createElement('option');o.value=String(v);o.textContent=v>0?'Channel is '+v+' h behind me':v<0?'Channel is '+(-v)+' h ahead of me':'Same clock as mine';s.appendChild(o)}})();
-const CFG=['eddays','edgap','ch','snd_on','spk','amode','firstn','lossn','edstake','edpay','infer','tz','entry','late','otc','stake','gales','gmult','dur','maxl','maxn','durtry','realok','auto'];
+const CFG=['eddays','edgap','ch','snd_on','spk','amode','firstn','lossn','edstake','edpay','infer','tz','entry','late','otc','stake','gales','gmult','dur','maxl','maxn','durtry','realok','auto','vmode','vmin','vtrend'];
 (()=>{const c=J('cfg',{});CFG.forEach(k=>{const e=$(k);if(!e||!(k in c))return;if(e.type=='checkbox')e.checked=!!c[k];else if(k!='ch'||String(c[k]).trim())e.value=c[k]});['aid','ahash','phone','appid'].forEach(k=>{if(LS[K(k)])$(k).value=LS[K(k)]});if(LS[K('pat')]){$('pat').value=LS[K('pat')];$('rem').checked=true}})();
 function saveCfg(){const c={};CFG.forEach(k=>{const e=$(k);c[k]=e.type=='checkbox'?e.checked:e.value});PUT('cfg',c)}
 CFG.forEach(k=>$(k).addEventListener('change',saveCfg));
@@ -2378,7 +2381,7 @@ function onPost(m,live){const r=onPost0(m,live);saveCh();return r}
 function onPost0(m,live){const dk=(chan?chan.id:'')+':'+(m&&m.id);if(!m||m.id==null||done.has(dk))return null;done.add(dk);if(m.id>lastId)lastId=m.id;
  const text=m.message||'',t=+m.date||nowS(),p=parseSig(text);
  if(!text.trim()&&isPic(m)){const s0=SIGS.find(x=>!x.test&&mc(x));if(!s0||t-s0.t<150)return null;if(dupRes('win',t)){log(hms(t)+' · ignored — repeated GAIN banner');return null}const s=SIGS.find(x=>!x.test&&mc(x)&&x.t<=t&&t-x.t<3600&&t-x.t>=150&&!x.chres);if(!s)return null;s.chres='GAIN banner (picture)';s.chPic=1;alRes(s.id,'win');saveSigs();render();noteRes('win',t,s);winIn();return null}
- if(p.type!='signal'){const sp=parseSession(text);if(sp){onSession(sp,t,text,live);return null}const r=resultPost(text);const dr=r&&dupRes(r.res,t,r.text);if(dr){if(dr=='dup')log(hms(t)+' · ignored — repeated result post: '+r.text.slice(0,50));return null}if(r){const s=SIGS.find(x=>!x.test&&mc(x)&&x.t<=t&&t-x.t<3600&&(!x.chres||x.chPic&&r.res=='win'));if(s){s.chres=r.text;s.chPic=0;alRes(s.id,r.res);saveSigs();render()}noteRes(r.res,t,s);
+ if(p.type!='signal'){const sp=parseSession(text);if(sp){onSession(sp,t,text,live);return null}const r=resultPost(text);const dr=r&&dupRes(r.res,t,r.text);if(dr){if(dr=='dup')log(hms(t)+' · ignored — repeated result post: '+r.text.slice(0,50));return null}if(r){const s=SIGS.find(x=>!x.test&&mc(x)&&x.t<=t&&t-x.t<3600&&(!x.chres||x.chPic&&r.res=='win'));if(s){s.chres=r.text;s.chPic=0;alRes(s.id,r.res);vnote(s,r);saveSigs();render()}noteRes(r.res,t,s);
   if(r.res=='loss'){const on=lossIn(t,r.text,s);if(live&&on&&$('amode').value=='loss')bigAlert({kind:'loss',t,text:r.text,s,chT:chan&&chan.title,n:lstreak});else if(live)notify((CHANS.length>1&&chan?short(chan.title)+': ':'')+'LOSS posted'+($('amode').value=='loss'?' ('+lstreak+' of '+Math.max(1,num('lossn',1))+' in a row)':''),r.text)}else if(r.res=='win')winIn();return null}
   log(hms(t)+' · ignored — '+p.why+(text?': '+text.replace(/\s+/g,' ').slice(0,70):''));return null}
  const pv=SIGS.find(x=>!x.test&&mc(x)),dup=pv&&pv.pair==p.pair&&pv.hh==p.hh&&pv.mm==p.mm&&pv.side==p.side&&Math.abs(t-pv.t)<=1800?pv:null;
@@ -2389,13 +2392,20 @@ function onPost0(m,live){const dk=(chan?chan.id:'')+':'+(m&&m.id);if(!m||m.id==n
  s.pos=sessPos(s);SIGS.unshift(s);if(armed){s.afterLoss=1;s.lossText=armed.text;s.lossT=armed.t;disarm()}
  const mode=$('amode').value,N=Math.max(1,num('firstn',3));s.take=mode=='loss'?!!s.afterLoss:mode=='first'?s.pos<=N:true;
  s.takeWhy=mode=='loss'?(lstreak>1?'after '+lstreak+' losses in a row':'first signal after a loss'):'signal #'+s.pos+' of the session'+(s.sess?' ('+s.sess+')':'')+(mode=='first'?' · alerting #1–#'+N:'');
- if(s.take)alAdd(s);paintArm();saveSigs();if(live&&s.take)bigAlert({kind:'take',s});
+ const vm=live&&$('vmode')?vmode():'off',vhold=vm=='only'&&s.take;if(vm!='off')s.vpend=1;if(vhold)s.take=false;   // "only when indicators agree": hold the alert until the check is back
+ if(s.take)alAdd(s);paintArm();saveSigs();if(live&&s.take)bigAlert({kind:'take',s});if(vm!='off')vrun(s,vhold);
  line(s,'Signal '+pad(p.hh)+':'+pad(p.mm)+' channel time = '+hm(T.sigT)+' your time · enter '+hms(T.entry)+' · '+p.len+' min'+(p.gales?' · channel plans '+p.gales+' gale'+(p.gales>1?'s':''):''));
  const late=nowS()-T.entry;
  if(late>num('late',20)){setSt(s,'skipped','⏭ Not traded — the bot got this signal '+durf(late)+' after its entry time','bad');return s}
  if(p.otc&&!$('otc').checked){setSt(s,'skipped','⏭ Not traded — OTC pair (broker-made price; Deriv trades the real market). Tick "Trade OTC signals" on Setup to allow.','bad');return s}
  s.status='scheduled';saveSigs();schedule(s);probe(s);return s}
 
+// run the indicator check on a live signal; with "only when it agrees", the alert waits for it
+async function vrun(s,hold){let v;try{v=await vcheck(s)}catch(e){v={nodata:1,err:String(e.message||e)}}s.v=v;s.vpend=0;const ok=vpass(v);
+ line(s,(ok?'✅':v.nodata?'⚪':'⛔')+' Indicators (real '+s.pair+', Deriv 1-min): '+vtxt(v,s.side)+(v.err?' — '+v.err:'')+(s.otc?' · OTC signal: Quotex\'s OTC price is made by the broker, so the real market may not match it':''),ok?'good':v.nodata?'m':'bad');
+ if(hold){if(ok){s.take=true;s.takeWhy=(s.takeWhy||'')+' · indicators agree';alAdd(s);paintArm();bigAlert({kind:'take',s})}else line(s,'🔕 No alert — the indicators did not confirm this signal','m')}
+ if(!ok&&$('vmode').value=='only'&&s.status=='scheduled'){clearTimeout(timers[s.id]);delete timers[s.id];setSt(s,'skipped','⏭ Not traded — the indicators did not confirm it','bad')}
+ saveSigs();render()}
 /* ---------- Deriv ---------- */
 const API='https://api.derivws.com/trading/v1/options/accounts',HD=()=>({Authorization:'Bearer '+$('pat').value.trim(),'Deriv-App-ID':$('appid').value.trim()});
 let bal=null;const acct=()=>$('acc').selectedOptions&&$('acc').selectedOptions[0];
@@ -2436,7 +2446,7 @@ async function probe(s){if(!acct()||!$('pat').value.trim()||s.status!='scheduled
  if(r.ok){s.dur=r.dur;s.payout=Math.round(100*(r.payout-r.ask)/r.ask);line(s,'Deriv: '+s.pair+' is offered · '+r.dur+'-min Rise/Fall'+(r.dur!=s.len?' (Deriv refused '+s.len+' min)':'')+' · payout '+s.payout+'%')}
  else if(r.deriv&&s.status=='scheduled'){clearTimeout(timers[s.id]);delete timers[s.id];setSt(s,'skipped','⏭ Not traded — Deriv: '+r.err,'bad')}
  else line(s,'Deriv check failed ('+r.err+') — will try again at entry time','wait')}
-function blockMsg(s,lvl){if(killed())return'🛑 kill switch is ON';if(!s.test&&!$('auto').checked)return'auto-trade is OFF';const a=acct();if(!a)return'Deriv is not connected (Trade tab)';
+function blockMsg(s,lvl){if(killed())return'🛑 kill switch is ON';if(!s.test&&!lvl&&$('vmode').value=='only'&&!vpass(s.v))return s.vpend?'the indicator check had not finished':'the indicators did not confirm it';if(!s.test&&!$('auto').checked)return'auto-trade is OFF';const a=acct();if(!a)return'Deriv is not connected (Trade tab)';
  if(a.dataset.type=='real'&&!$('realok').checked)return'REAL account not allowed (tick the box)';const d=dday(),l=num('maxl',10);if(l>0&&d.pnl<=-l)return'daily loss limit reached ('+d.pnl.toFixed(2)+')';
  if(!lvl&&!s.test){if(!s.take)return'not one of the signals you chose ('+$('amode').selectedOptions[0].textContent.toLowerCase()+')';if(d.n>=num('maxn',10))return'max '+num('maxn',10)+' signals per day reached';const run=SIGS.find(x=>x!==s&&x.status=='running');if(run)return'the '+run.pair+' trade/gale from '+hm(run.entry)+' is still running'}return''}
 const timers={};
@@ -2540,7 +2550,7 @@ function nextOv(){clearInterval(ovT);const o=$('ov'),a=ovQ.shift();if(!a){o.styl
   chime([392,330,262,392,330,262]);say('Loss posted. The next signal is your trade.')}
  else{o.className=s.side;A('lbl2',($('amode').value=='all'?'Signal — ':'🎯 YOUR TRADE — ')+(s.takeWhy||'first signal after a loss'));A('big',w+' '+s.pair+(s.otc?' OTC':''));if(s.chT&&CHANS.length>1)A('sub','📣 '+s.chT);
   A('sub','Enter at '+pad(s.hh)+':'+pad(s.mm)+' (channel) = '+hm(s.entry)+' your time');const cd=A('sub age','');const tk=()=>{const d=s.entry-nowS();cd.textContent=d>0?'in '+durf(d):'entry time passed '+durf(-d)+' ago'};tk();ovT=setInterval(tk,1000);
-  A('sub',s.len+'-min trade'+(s.gales?' · channel gales at '+[1,2].slice(0,s.gales).map(i=>hm(s.entry+i*s.len*60)).join(', '):''));if(s.afterLoss&&s.lossText&&$('amode').value=='loss')A('m2','after: “'+s.lossText+'” at '+hm(s.lossT));A('tx',s.text);
+  A('sub',s.len+'-min trade'+(s.gales?' · channel gales at '+[1,2].slice(0,s.gales).map(i=>hm(s.entry+i*s.len*60)).join(', '):''));if(s.afterLoss&&s.lossText&&$('amode').value=='loss')A('m2','after: “'+s.lossText+'” at '+hm(s.lossT));if(s.v)A('m2',(vpass(s.v)?'✅ ':'⚠ ')+'Indicators: '+vtxt(s.v,s.side));A('tx',s.text);
   chime(s.side=='BUY'?[660,880,1100,660,880,1100]:[1100,880,660,1100,880,660]);say((a.kind=='take'?'Your trade. ':'')+w+' '+s.pair.replace('/',' ')+', enter at '+hm(s.entry))}
  const b=document.createElement('button');b.textContent='Got it';b.onclick=nextOv;o.appendChild(b);if(ovQ.length)A('m2','+'+ovQ.length+' more')}
 function say(t){if(!$('spk').checked||!window.speechSynthesis)return;try{speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(t))}catch(e){}}
@@ -2639,11 +2649,57 @@ $('fcgo').onclick=fcSearch;$('fcq').addEventListener('keydown',e=>{if(e.key=='En
 /* ---------- start-up ---------- */
 (()=>{const open=getOpen();SIGS.forEach(s=>{if(s.status=='running'&&!open.some(o=>o.sid===s.id)){s.status='failed';(s.lines=s.lines||[]).push({t:nowS(),txt:'❌ Page was closed while this trade was being placed',cls:'bad'})}
  if(s.status=='scheduled'){if(nowS()-s.entry>num('late',20)){s.status='skipped';(s.lines=s.lines||[]).push({t:nowS(),txt:'⏭ Not traded — the page was closed at its entry time',cls:'bad'})}else schedule(s)}});saveSigs()})();
-['amode','firstn','lossn'].forEach(i=>$(i).addEventListener('change',()=>{paintArm();try{edRender()}catch(e){}}));
+['amode','firstn','lossn'].forEach(i=>$(i).addEventListener('change',()=>{paintArm();try{edRender()}catch(e){}}));/* ---------- indicator check: real-market 1-min candles from Deriv (public, no login) + the scanner's 10 indicators ---------- */
+const DURLS=['wss://api.derivws.com/trading/v1/options/ws/public','wss://ws.derivws.com/websockets/v3?app_id=1089','wss://ws.binaryws.com/websockets/v3?app_id=1089'];
+let dws=null,dwsU=0,dwsP=null,dreqN=0;const dwait={};
+function dconn(){if(dws&&dws.readyState==1)return Promise.resolve(dws);if(dwsP)return dwsP;
+ dwsP=new Promise((res,rej)=>{let tries=0;const open=()=>{let ok=0,w;try{w=new WebSocket(DURLS[dwsU])}catch(e){return next()}
+   const to=setTimeout(()=>{if(!ok){try{w.close()}catch(e){}next()}},8000);
+   w.onopen=()=>{ok=1;clearTimeout(to);dws=w;dwsP=null;res(w)};
+   w.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch(x){return}const id=m.req_id||(m.echo_req&&m.echo_req.req_id),f=dwait[id];if(f){delete dwait[id];f(m)}};
+   w.onclose=()=>{clearTimeout(to);if(dws===w){dws=null;for(const k in dwait){const f=dwait[k];delete dwait[k];f({error:{message:'connection closed'}})}}if(!ok)next()}};
+  const next=()=>{dwsU=(dwsU+1)%DURLS.length;if(++tries>=DURLS.length*2){dwsP=null;rej(new Error('cannot reach Deriv prices'))}else setTimeout(open,500)};open()});return dwsP}
+// 1-min candles of a real pair (frxEURUSD), the `count` before `end` (epoch, or 'latest')
+async function dcandles(sym,end,count){const w=await dconn(),id=++dreqN;
+ return new Promise(res=>{const to=setTimeout(()=>{delete dwait[id];res({err:'Deriv did not answer'})},15000);
+  dwait[id]=m=>{clearTimeout(to);if(m.error)return res({err:m.error.message||'error'});res({c:(m.candles||[]).map(x=>({t:+x.epoch,o:+x.open,h:+x.high,l:+x.low,c:+x.close}))})};
+  try{w.send(JSON.stringify({ticks_history:sym,style:'candles',granularity:60,end:end||'latest',count:count||300,req_id:id}))}catch(e){clearTimeout(to);delete dwait[id];res({err:'send failed'})}})}
+const iema=(a,n)=>{const k=2/(n+1),r=[];let e=a[0];for(let i=0;i<a.length;i++){e=i?a[i]*k+e*(1-k):a[0];r.push(e)}return r};
+const ismaL=(a,n,end=a.length)=>{let s=0;for(let i=end-n;i<end;i++)s+=a[i];return s/n};
+function irsi(c,n=14){let g=0,l=0,r=[];for(let i=1;i<c.length;i++){const d=c[i]-c[i-1],up=Math.max(d,0),dn=Math.max(-d,0);if(i<=n){g+=up/n;l+=dn/n}else{g=(g*(n-1)+up)/n;l=(l*(n-1)+dn)/n}r.push(l===0?100:100-100/(1+g/l))}return r}
+function imacd(c){const a=iema(c,12),b=iema(c,26),m=a.map((v,i)=>v-b[i]),s=iema(m,9);return m.map((v,i)=>v-s[i])}
+function istoch(h,l,c,n=14){const raw=[];for(let i=n-1;i<c.length;i++){let hh=-1e18,ll=1e18;for(let j=i-n+1;j<=i;j++){hh=Math.max(hh,h[j]);ll=Math.min(ll,l[j])}raw.push(hh===ll?50:(c[i]-ll)/(hh-ll)*100)}const k=raw.map((v,i)=>i<2?v:(raw[i]+raw[i-1]+raw[i-2])/3);const d=k.map((v,i)=>i<2?v:(k[i]+k[i-1]+k[i-2])/3);return{k:k[k.length-1],d:d[d.length-1]}}
+function icci(h,l,c,end,n=20){const tp=[];for(let i=end-n;i<end;i++)tp.push((h[i]+l[i]+c[i])/3);const m=tp.reduce((a,b)=>a+b)/n,md=tp.reduce((a,b)=>a+Math.abs(b-m),0)/n;return md?(tp[tp.length-1]-m)/(0.015*md):0}
+function iwillr(h,l,c,n=14){const e=c.length;let hh=-1e18,ll=1e18;for(let i=e-n;i<e;i++){hh=Math.max(hh,h[i]);ll=Math.min(ll,l[i])}return hh===ll?-50:(hh-c[e-1])/(hh-ll)*-100}
+function iadx(h,l,c,n=14){let tr=0,pd=0,md=0,ad=0,cnt=0,pdi=0,mdi=0;for(let i=1;i<c.length;i++){const t=Math.max(h[i]-l[i],Math.abs(h[i]-c[i-1]),Math.abs(l[i]-c[i-1])),u=h[i]-h[i-1],d=l[i-1]-l[i],p=u>d&&u>0?u:0,m=d>u&&d>0?d:0;if(i<=n){tr+=t;pd+=p;md+=m}else{tr=tr-tr/n+t;pd=pd-pd/n+p;md=md-md/n+m}if(i>=n&&tr){pdi=100*pd/tr;mdi=100*md/tr;const dx=pdi+mdi?100*Math.abs(pdi-mdi)/(pdi+mdi):0;if(cnt<n){ad+=dx/n;cnt++}else ad=(ad*(n-1)+dx)/n}}return{adx:ad,pdi,mdi}}
+function ipsar(h,l){let up=true,af=.02,ep=h[0],sar=l[0];for(let i=1;i<h.length;i++){sar=sar+af*(ep-sar);if(up){sar=Math.min(sar,l[i-1],l[Math.max(i-2,0)]);if(l[i]<sar){up=false;sar=ep;ep=l[i];af=.02}else if(h[i]>ep){ep=h[i];af=Math.min(af+.02,.2)}}else{sar=Math.max(sar,h[i-1],h[Math.max(i-2,0)]);if(h[i]>sar){up=true;sar=ep;ep=h[i];af=.02}else if(l[i]<ep){ep=l[i];af=Math.min(af+.02,.2)}}}return{sar,up}}
+function iagg(cs,sec){const out=[];for(const k of cs){const b=Math.floor(k.t/sec)*sec,o=out[out.length-1];if(o&&o.t===b){o.h=Math.max(o.h,k.h);o.l=Math.min(o.l,k.l);o.c=k.c}else out.push({t:b,o:k.o,h:k.h,l:k.l,c:k.c})}return out}
+function itrend(cs){if(cs.length<25)return'flat';const c=cs.map(x=>x.c),a=iema(c,9),b=iema(c,21),p=c[c.length-1],A=a[a.length-1],B=b[b.length-1];return p>A&&A>B?'up':p<A&&A<B?'down':'flat'}
+// the 10 votes on closed candles (same rules as the Live Pairs Scanner)
+function ivote(cs){if(cs.length<60)return null;const c=cs.map(x=>x.c),h=cs.map(x=>x.h),l=cs.map(x=>x.l),n=c.length,px=c[n-1];
+ const e20=iema(c,20)[n-1],e50=iema(c,50)[n-1],r=irsi(c),rs=r[r.length-1],rs1=r[r.length-2],mh=imacd(c),m0=mh[n-1],m1=mh[n-2];
+ const mid=ismaL(c,20),sd=Math.sqrt(c.slice(-20).reduce((a,v)=>a+(v-mid)**2,0)/20),bu=mid+2*sd,bl=mid-2*sd;
+ const st=istoch(h,l,c),cc=icci(h,l,c,n),cc1=icci(h,l,c,n-1),wr=iwillr(h,l,c),ad=iadx(h,l,c),ps=ipsar(h,l),mo=px-c[n-11];
+ const V=[px>e20&&e20>e50?1:px<e20&&e20<e50?-1:0,rs>50&&rs<70&&rs>=rs1?1:rs<50&&rs>30&&rs<=rs1?-1:0,m0>0&&m0>=m1?1:m0<0&&m0<=m1?-1:0,px>mid&&px<bu?1:px<mid&&px>bl?-1:0,
+  st.k>st.d&&st.k<80?1:st.k<st.d&&st.k>20?-1:0,cc>0&&cc<200&&cc>=cc1?1:cc<0&&cc>-200&&cc<=cc1?-1:0,wr>-50&&wr<-10?1:wr<-50&&wr>-90?-1:0,ad.adx>=20?(ad.pdi>ad.mdi?1:-1):0,ps.up?1:-1,mo>0?1:mo<0?-1:0];
+ return{bull:V.filter(v=>v>0).length,bear:V.filter(v=>v<0).length,t5:itrend(iagg(cs,300))}}
+// verdict for one signal: m = votes for the signal's side minus votes against (−10…+10)
+function iverdict(cs,side,at){const C=cs.filter(k=>k.t+60<=at).slice(-300);if(C.length<130||at-(C[C.length-1].t+60)>300)return{nodata:1};const v=ivote(C);if(!v)return{nodata:1};
+ const m=side=='BUY'?v.bull-v.bear:v.bear-v.bull,tr=v.t5=='flat'?0:(v.t5=='up')==(side=='BUY')?1:-1;return{m,bull:v.bull,bear:v.bear,t5:v.t5,tr}}
+const vmin=()=>Math.max(1,Math.min(10,Math.round(num('vmin',3)))),vmode=()=>$('vmode').value,vpass=v=>!!v&&!v.nodata&&v.m>=vmin()&&!($('vtrend').checked&&v.tr<0);
+const vtxt=(v,side)=>v.nodata?'no real-market price right now (market closed?)':(side=='BUY'?'CALL':'PUT')+': '+(side=='BUY'?v.bull:v.bear)+' indicators agree, '+(side=='BUY'?v.bear:v.bull)+' disagree (score '+(v.m>0?'+':'')+v.m+') · 5-min trend '+v.t5;
+// live: check the signal now, before alerting / trading
+async function vcheck(s){const r=await dcandles(s.sym,'latest',301);if(r.err)return{nodata:1,err:r.err};return iverdict(r.c,s.side,nowS())}
+let VLOG=J('vlog',[]);
+// a result came in for a checked signal: keep it for the live comparison (no gale: only a direct win is a win)
+function vnote(s,r){if(!s||!s.v||s.vlogged)return;const k=lvl({res:r.res,how:r.text,pic:r.pic});if(k=='u'||k=='q')return;s.vlogged=1;
+ VLOG.unshift({t:s.t,ch:s.chT||'',pair:s.pair,otc:!!s.otc,m:s.v.nodata?null:s.v.m,tr:s.v.tr||0,pass:vpass(s.v)?1:0,w:k=='d'?1:0});VLOG=VLOG.slice(0,3000);try{PUT('vlog',VLOG)}catch(e){}try{edRender()}catch(e){}}
+
+
 /* ---------- edge test: the channel's own WIN / LOSS record from past posts ---------- */
 let EDGE=J('edge',null),EDGES=J('edges',[]),edBusy=false;
 function edge(msgs,opt){opt=opt||{};const E=[],RR=[];let ns=0,dupS=0,dupR=0;[...msgs].sort((a,b)=>a.t-b.t||a.id-b.id).forEach(m=>{const p=parseSig(m.text||'');if(p.type=='signal'){
-  const k=p.pair+'|'+p.hh+':'+p.mm+'|'+p.side;const pv=E[E.length-1];if(pv&&pv.k==k&&m.t-pv.t<=1800){dupS++;return}E.push({k,id:m.id,t:m.t,pair:p.pair,word:p.word,res:null,how:'',ns});ns=0;return}
+  const k=p.pair+'|'+p.hh+':'+p.mm+'|'+p.side;const pv=E[E.length-1];if(pv&&pv.k==k&&m.t-pv.t<=1800){dupS++;return}E.push({k,id:m.id,t:m.t,pair:p.pair,word:p.word,side:p.side,otc:p.otc?1:0,res:null,how:'',ns});ns=0;return}
   if(parseSession(m.text||'')){ns=1;return}
   const lastS=E[E.length-1],r=!(m.text||'').trim()&&m.pic?(lastS&&m.t-lastS.t>=150?{res:'win',text:'GAIN banner (picture)',pic:1}:null):resultPost(m.text||'');if(!r)return;   // a chart right after the signal is not a win banner
   // the channel sometimes posts a result twice: same outcome again with no new signal in between = a copy (a gale text after a banner still fills in the detail)
@@ -2662,7 +2718,8 @@ function edge(msgs,opt){opt=opt||{};const E=[],RR=[];let ns=0,dupS=0,dupR=0;[...
  const sess=sessions(E,(+opt.gapMin||90)*60);
  const ng=E.map(x=>({d:'W',g1:'G',g2:'G',g:'G',u:'U',L:'L',q:'?'})[lvl(x)]).join('');
  const ngh=Array(24).fill('');E.forEach((x,i)=>{ngh[new Date(x.t*1000).getHours()]+=ng[i]});   // no-gale outcomes by the hour the signal was posted (this device's time)
- return{ng,ngh,lvS,dupS,dupR,sess,n:E.length,direct,gale:E.filter(e=>e.res=='win'&&/^g/.test(lvl(e))).length,posted:one(false),strict:one(true),E:E.slice(-400),from:msgs.length?Math.min(...msgs.map(m=>m.t)):null,to:msgs.length?Math.max(...msgs.map(m=>m.t)):null,nMsgs:msgs.length,at:nowS()}}
+ const sg=E.map((x,i)=>[x.t,x.pair,x.side=='BUY'?1:-1,x.otc||0,ng[i]]);   // every signal, compact: time, pair, side, OTC, no-gale outcome — for the indicator test
+ return{ng,ngh,sg,lvS,dupS,dupR,sess,n:E.length,direct,gale:E.filter(e=>e.res=='win'&&/^g/.test(lvl(e))).length,posted:one(false),strict:one(true),E:E.slice(-400),from:msgs.length?Math.min(...msgs.map(m=>m.t)):null,to:msgs.length?Math.max(...msgs.map(m=>m.t)):null,nMsgs:msgs.length,at:nowS()}}
 // how a signal ended: d direct win · g1/g2 win on gale 1/2 · g gale win, level not said · u win shown only by the banner · L loss · q no result
 function lvl(x){if(x.res=='loss')return'L';if(x.res!='win')return'q';const h=x.how||'';if(x.pic&&!h.replace(/GAIN banner \(picture\)/,'').trim())return'u';
  {const sup=h.match(/✅\s*([1-3])\s*$/);if(sup)return+sup[1]==1?'g1':+sup[1]==2?'g2':'g'}
@@ -2747,8 +2804,57 @@ const ngSum=L=>{const o={n:0,W:0,G:0,U:0,L:0,q:0,run:0,runQ:0,lost:0,dec:0,pf:0,
 const beWr=()=>{const{P}=mcfg();return Math.round(1000/(1+P))/10};
 function ngText(){const L=EDGES.length?EDGES:EDGE?[EDGE]:[];if(!L.length)return'';const{s,P}=mcfg(),be=beWr(),S=L.map(A=>[A,ngStats(A)]),T=ngSum(S.map(x=>x[1]));
  const line=(k,o)=>k+': '+o.n+' signals · direct wins '+o.W+' · lost '+o.lost+(o.G?' (incl. '+o.G+' gale wins)':'')+(o.q?' · no result '+o.q:'')+' · win rate '+(o.wr??'—')+'% · profit '+f$(o.pf)+(o.q?' ('+f$(o.pfQ)+' if no result = loss)':'')+' · longest losing run '+o.run;
- return['EDGE — every signal, no gale ($'+s+' a trade, '+Math.round(P*100)+'% payout; break-even win rate '+be+'%)',...S.map(([A,o])=>line(A.title+(A.from?' ('+new Date(A.from*1000).toLocaleDateString()+' – '+new Date(A.to*1000).toLocaleDateString()+')':''),o)),...(S.length>1?[line('ALL CHANNELS',T)]:[]),...hrText()].join('\n')}
+ return['EDGE — every signal, no gale ($'+s+' a trade, '+Math.round(P*100)+'% payout; break-even win rate '+be+'%)',...S.map(([A,o])=>line(A.title+(A.from?' ('+new Date(A.from*1000).toLocaleDateString()+' – '+new Date(A.to*1000).toLocaleDateString()+')':''),o)),...(S.length>1?[line('ALL CHANNELS',T)]:[]),...hrText(),...vbText()].join('\n')}
 let edHr='all';
+// ---- indicator check vs results ----
+const VB=[['Score +5 or more',5,10],['Score +3 to +4',3,4],['Score +1 to +2',1,2],['Score 0 (mixed)',0,0],['Score −1 to −2',-2,-1],['Score −3 or less (against)',-10,-3]];
+const vbRow=()=>({n:0,W:0,L:0}),vbAdd=(o,w)=>{o.n++;w?o.W++:o.L++},vbSum=(rows)=>{const o=vbRow();rows.forEach(x=>{o.n+=x.n;o.W+=x.W;o.L+=x.L});return o};
+const vbWr=o=>o.n?Math.round(1000*o.W/o.n)/10:null,vbPf=o=>{const{s,P}=mcfg();return o.W*s*P-o.L*s};
+const vbRange=(g,lo,hi)=>vbSum(g.s.slice(lo+10,hi+11));   // g.s[m+10] = signals with score m
+// test past signals of one channel: real-market 1-min candles from Deriv, up to the minute before each signal was posted
+async function vbRun(A,say){const L=(A.sg||[]).filter(x=>x[4]!='?'&&x[4]!='U');if(!L.length)throw new Error('run the edge test again first (it needs the signal list)');
+ const byP={};L.forEach(x=>(byP[x[1]]=byP[x[1]]||[]).push(x));const C={},pairs=Object.keys(byP);let req=0,pi=0;
+ for(const p of pairs){pi++;const sig=byP[p].sort((a,b)=>a[0]-b[0]),sym='frx'+p.replace('/',''),cs=new Map();let cur=sig[sig.length-1][0],fails=0;
+  while(req<800){say('Getting real-market prices: '+p+' ('+pi+' of '+pairs.length+') · '+new Date(cur*1000).toLocaleDateString());req++;
+   const r=await dcandles(sym,cur,5000);
+   if(r.err){if(/not.*(offer|found|valid|avail)|invalid|unknown/i.test(r.err))break;if(++fails<3){try{dws&&dws.close()}catch(x){}dws=null;dwsU=(dwsU+1)%DURLS.length;continue}break}
+   if(r.c.length&&r.c[r.c.length-1].t>cur+120){if(++fails<3){try{dws&&dws.close()}catch(x){}dws=null;dwsU=(dwsU+1)%DURLS.length;continue}break}   // this server ignored the end time: use the next one
+   r.c.forEach(k=>cs.set(k.t,k));const first=r.c.length?r.c[0].t:null,bound=first==null?cur:first+301*60;
+   let rest=sig.filter(x=>x[0]<bound);if(!rest.length)break;let nx=rest[rest.length-1][0];
+   if(nx>=cur){rest=sig.filter(x=>x[0]<cur);if(!rest.length)break;nx=rest[rest.length-1][0]}cur=nx}   // next signal that doesn't have its 300 candles yet
+  C[p]=[...cs.values()].sort((a,b)=>a.t-b.t)}
+ const G=()=>({s:[...Array(21)].map(vbRow),tr:[...Array(21)].map(vbRow),nd:vbRow(),all:vbRow()}),R={real:G(),otc:G(),at:nowS(),req};
+ L.forEach(([t,p,sd,otc,o])=>{const g=R[otc?'otc':'real'],w=o=='W',cs=C[p]||[];let lo=0,hi=cs.length;while(lo<hi){const mid=(lo+hi)>>1;if(cs[mid].t+60<=t)lo=mid+1;else hi=mid}
+  const v=iverdict(cs.slice(Math.max(0,lo-300),lo),sd>0?'BUY':'SELL',t);vbAdd(g.all,w);if(v.nodata){vbAdd(g.nd,w);return}vbAdd(g.s[v.m+10],w);if(v.tr>=0)vbAdd(g.tr[v.m+10],w)});
+ return R}
+// signals your setting would take: score ≥ N (and, if ticked, 5-min trend not against)
+const vbPass=g=>vbSum((($('vtrend').checked?g.tr:g.s)||g.s).slice(vmin()+10));
+function vbTable(el,g,title){const box=el('div'),t=el('table','an'),h=el('tr'),be=beWr();box.appendChild(el('div',null,null)).appendChild(el('b',null,title));
+ ['Indicators','Signals','Won','Lost','Win rate','Profit (no gale)'].forEach(x=>h.appendChild(el('th',null,x)));t.appendChild(h);
+ const row=(k,o,bold)=>{if(!o.n)return;const r=el('tr');if(bold)r.style.fontWeight='bold';[k,o.n,o.W,o.L].forEach(x=>r.appendChild(el('td',null,String(x))));const p=vbWr(o),few=o.n<20;
+  r.appendChild(el('td',few?'':p>=be?'good':'bad',p+'%'+(few?' (few)':'')));const td=el('td',few?'':vbPf(o)>0?'good':'bad',f$(vbPf(o)));td.style.whiteSpace='nowrap';r.appendChild(td);t.appendChild(r)};
+ const withP=vbRange(g,-10,10),pass=vbPass(g);row('All with price data',withP,1);row('✅ Your setting: score '+vmin()+'+'+($('vtrend').checked?', trend not against':''),pass,1);
+ VB.forEach(b=>row(b[0],vbRange(g,b[1],b[2])));row('No real-market price (market closed)',g.nd);box.appendChild(t);
+ if(withP.n>=30){const d=vbWr(pass)-vbWr(withP);box.appendChild(el('div',pass.n>=20&&d>=3?'good':pass.n>=20&&d<=-3?'bad':'m','With your setting: '+pass.W+' of '+pass.n+' won ('+(vbWr(pass)??'—')+'%) vs '+vbWr(withP)+'% for all '+withP.n+' signals with price data'+(pass.n<20?' — too few to tell.':d>=3?' → the check helps.':d<=-3?' → the check makes it worse.':' → no real difference.')))}
+ return box}
+function vlive(){const o={p:vbRow(),f:vbRow(),nd:vbRow()};VLOG.forEach(x=>{const g=x.m==null?o.nd:(x.m>=vmin()&&!($('vtrend').checked&&x.tr<0))?o.p:o.f;vbAdd(g,x.w)});return o}
+function vbText(){const out=[];if(VLOG.length){const lv=vlive();out.push('','INDICATOR CHECK — LIVE (no gale, score '+vmin()+'+):','  agreed: '+lv.p.W+'/'+lv.p.n+' won ('+(vbWr(lv.p)??'—')+'%) · did not agree: '+lv.f.W+'/'+lv.f.n+' ('+(vbWr(lv.f)??'—')+'%) · no price: '+lv.nd.W+'/'+lv.nd.n)}
+ (EDGES.length?EDGES:EDGE?[EDGE]:[]).filter(A=>A.vbt).forEach(A=>{out.push('','INDICATOR CHECK ON PAST SIGNALS — '+A.title+' (no gale):');[['real market','real'],['OTC','otc']].forEach(([k,gk])=>{const g=A.vbt[gk];if(!g.all.n)return;
+  const w=vbRange(g,-10,10),p=vbPass(g);out.push('  '+k+' signals — all with price: '+w.W+'/'+w.n+' ('+(vbWr(w)??'—')+'%) · your setting (score '+vmin()+'+): '+p.W+'/'+p.n+' ('+(vbWr(p)??'—')+'%, '+f$(vbPf(p))+')');
+  VB.forEach(b=>{const o=vbRange(g,b[1],b[2]);if(o.n)out.push('    '+b[0]+': '+o.W+'/'+o.n+' won ('+vbWr(o)+'%) · '+f$(vbPf(o)))});if(g.nd.n)out.push('    no price data: '+g.nd.W+'/'+g.nd.n+' ('+vbWr(g.nd)+'%)')})});return out}
+function vbBlock(el){const box=el('div'),be=beWr();box.appendChild(el('div',null,null)).appendChild(el('b',null,'📈 Indicator check vs results'));
+ box.appendChild(el('div','m','Does the 10-indicator check (on the real pair, Deriv 1-min prices) pick the winners? No gale: a gale win is a loss. Score = indicators for the signal minus those against. Your setting (Setup tab): score '+vmin()+'+.'));
+ if(VLOG.length){const lv=vlive(),t=el('table','an'),h=el('tr');['Live signals','Signals','Won','Win rate','Profit'].forEach(x=>h.appendChild(el('th',null,x)));t.appendChild(h);
+  [['Indicators agreed (your setting)',lv.p],['Did not agree',lv.f],['No real-market price',lv.nd]].forEach(([k,o])=>{if(!o.n)return;const r=el('tr'),p=vbWr(o),few=o.n<20;[k,o.n,o.W].forEach(x=>r.appendChild(el('td',null,String(x))));r.appendChild(el('td',few?'':p>=be?'good':'bad',p+'%'+(few?' (few)':'')));r.appendChild(el('td',few?'':vbPf(o)>0?'good':'bad',f$(vbPf(o))));t.appendChild(r)});box.appendChild(t)}
+ else box.appendChild(el('div','m','Live record: none yet — it fills in as checked signals get their WIN / LOSS post.'));
+ const L0=EDGES.length?EDGES:[EDGE],sel=el('select'),go=el('button','s','Test on past signals'),st=el('div','m');L0.forEach(A=>{const o=el('option',null,short(A.title)||'?');o.value=A.chId;sel.appendChild(o)});sel.value=EDGE.chId;
+ sel.onchange=()=>{const A=L0.find(x=>x.chId===sel.value);if(A){EDGE=A;try{PUT('edge',EDGE)}catch(e){}edRender()}};const rw=el('div','row');rw.style.margin='6px 0';rw.append(sel,go);box.append(rw,st);
+ go.onclick=async()=>{if(edBusy)return;const A=L0.find(x=>x.chId===sel.value);if(!A)return;edBusy=true;go.disabled=true;
+  try{const R=await vbRun(A,t=>st.textContent=t);A.vbt=R;if(EDGE&&EDGE.chId===A.chId)EDGE.vbt=R;try{PUT('edges',EDGES)}catch(e){}try{PUT('edge',EDGE)}catch(e){}edRender()}
+  catch(e){st.textContent='Failed: '+String(e.message||e).slice(0,140)}finally{edBusy=false;go.disabled=false}};
+ const A=L0.find(x=>x.chId===sel.value)||EDGE;if(A&&A.vbt){[['Real-market signals','real'],['OTC signals','otc']].forEach(([k,gk])=>{const g=A.vbt[gk];if(g.all.n)box.appendChild(vbTable(el,g,k+' — '+(short(A.title)||'')))});
+  box.appendChild(el('div','m','Tested '+new Date(A.vbt.at*1000).toLocaleString()+' · '+A.vbt.req+' price requests. Picking the best score after the fact flatters it — check it holds in the live record before relying on it.'))}
+ return box}
 function hrStats(L){const{s,P}=mcfg(),H=[...Array(24)].map((_,h)=>({h,n:0,W:0,lost:0,q:0}));L.forEach(A=>(A.ngh||[]).forEach((str,h)=>{for(const x of str){const o=H[h];o.n++;if(x=='W')o.W++;else if(x=='?')o.q++;else o.lost++}}));
  H.forEach(o=>{o.dec=o.W+o.lost;o.wr=o.dec?Math.round(1000*o.W/o.dec)/10:null;o.pf=o.W*s*P-o.lost*s});return H}
 const hh=h=>String(h).padStart(2,'0')+':00–'+String((h+1)%24).padStart(2,'0')+':00';
@@ -2778,7 +2884,7 @@ function edRender(){const box=$('edres');box.textContent='';$('edcp').classList.
  S.forEach(({A,o})=>row(short(A.title)||'?',o,A));if(S.length>1)row('All channels',T,null);box.appendChild(t);
  if(S.some(x=>x.o.hidG&&x.o.wr>70))box.appendChild(el('div','m','⚠ This channel never marks a win as a gale win, yet wins over 70%. If it really uses gales and posts those as plain WINs, its no-gale win rate is lower than shown — check it on demo.'));
  if(T.U)box.appendChild(el('div','m',T.U+' wins were shown only by a picture, so it isn\'t known whether they were direct — counted as losses.'));
- box.appendChild(hrBlock(el));
+ box.appendChild(hrBlock(el));try{box.appendChild(vbBlock(el))}catch(x){box.appendChild(el('div','m','Indicator check: '+x.message))}
  const A=EDGE;box.appendChild(el('div','m brk',(A.title||'')+' · '+new Date(A.from*1000).toLocaleDateString()+' – '+new Date(A.to*1000).toLocaleDateString()+' · '+A.nMsgs+' posts read'+(A.dupS||A.dupR?' · repeated posts ignored: '+(A.dupS||0)+' signals, '+(A.dupR||0)+' results':'')+(A.ng?' · last 60 (W won · L lost · G won only on gale · ? no result): '+A.ng.slice(-60):'')));
  const ss=el('details');ss.appendChild(el('summary',null,'Signal by signal — '+(A.title||'')));const ok=x=>x.res=='win'&&lvl(x)=='d';[...A.E].reverse().slice(0,150).forEach(x=>ss.appendChild(el('div',ok(x)?'good':x.res?'bad':'m',new Date(x.t*1000).toLocaleString([],{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})+' · '+x.word+' '+x.pair+' → '+(x.res?x.how+(x.res=='win'&&!ok(x)?' (lost without gale)':''):'no result posted'))));box.appendChild(ss)}
 $('edgo').onclick=async()=>{if(edBusy)return;if(!client){$('edst').textContent='Log in to Telegram first (Setup tab).';return}if(!CHANS.length&&!(await findChannel())){$('edst').textContent='Channel not found — check the name on the Setup tab.';return}
