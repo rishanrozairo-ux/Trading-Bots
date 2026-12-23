@@ -2223,7 +2223,7 @@ buffer/index.js:
 (()=>{
 const {TelegramClient,Api,StringSession,NewMessage}=GramJS,$=i=>document.getElementById(i),LS=localStorage,K=k=>'chrelay_'+k;
 const J=(k,d)=>{try{const v=JSON.parse(LS[K(k)]);return v==null?d:v}catch(e){return d}},P=(k,v)=>LS[K(k)]=JSON.stringify(v);
-let client=null,CH=[],last=J('last',{}),sent=J('sent',0),pending={},polling=false,pi=0;
+let lastErr='',client=null,CH=[],last=J('last',{}),sent=J('sent',0),pending={},polling=false,pi=0;
 const st=t=>$('st').textContent=t,big=(t,c)=>{$('big').textContent=t;$('big').className=c},nrm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]/g,'');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms)),floodSecs=e=>{const m=String(e&&(e.seconds||e.message)||'').match(/(\d+)/);return /flood|wait/i.test(String(e&&e.message))&&m?+m[1]:null};
 ['aid','ahash','phone','ch','bot'].forEach(k=>{if(LS[K(k)])$(k).value=LS[K(k)]});
@@ -2259,13 +2259,16 @@ async function start(){
  let ss0=LS[K('sess')]||'';try{new StringSession(ss0)}catch(e){delete LS[K('sess')];ss0=''}
  if(!+$('aid').value||!$('ahash').value.trim())throw new Error('enter your API ID and hash');
  client=new TelegramClient(new StringSession(ss0),+$('aid').value,$('ahash').value.trim(),{useWSS:true,connectionRetries:10,deviceModel:'Web Browser',systemVersion:'1.0',appVersion:'1.0'});
- await client.start({phoneNumber:async()=>$('phone').value.trim(),phoneCode:()=>{st('Enter the code Telegram sent you, then press Log in');return ask('code')},password:()=>{st('Enter your 2-step password, then press Log in');return ask('pw')},onError:e=>st('Error: '+e.message)});
+ await client.start({phoneNumber:async()=>$('phone').value.trim(),phoneCode:()=>{st('Enter the code Telegram sent you, then press Log in');return ask('code')},password:()=>{st('Enter your 2-step password, then press Log in');return ask('pw')},onError:e=>{const m=String(e&&(e.errorMessage||e.message)||e);lastErr=m;
+   if(/PHONE_CODE_INVALID|PHONE_CODE_EMPTY|Code is empty|PASSWORD_HASH_INVALID|password/i.test(m)){st('❌ '+(/PASSWORD/i.test(m)?'Wrong 2-step password':'Wrong or empty code')+': type it again, then press Log in');return false}
+   st('❌ '+m);return true}});
  LS[K('sess')]=client.session.save();['aid','ahash','phone'].forEach(k=>LS[K(k)]=$(k).value);
  client.addEventHandler(onLive,new NewMessage({}));['codeBox','pwBox'].forEach(i=>$(i).classList.add('hide'));$('logout').classList.remove('hide');$('go').classList.add('hide');
  st('✅ Logged in');wake();if($('ch').value.trim())await findCh();paint();
  setInterval(poll,5000);document.addEventListener('visibilitychange',()=>{if(!document.hidden){wake();poll()}})}
 $('go').onclick=()=>{for(const k of ['code','pw'])if(pending[k]&&!$(k+'Box').classList.contains('hide')&&$(k).value){pending[k]($(k).value);delete pending[k];return}
- if(client&&client.connected)return;st('Connecting…');start().catch(e=>{st('❌ '+(e.message||e));big('Not logged in','bad')})};
+ if(client&&client.connected)return;st('Connecting…');start().catch(e=>{const m=String(e.message||e);st('❌ '+(m==='AUTH_USER_CANCEL'&&lastErr?lastErr:m)+help(lastErr||m));big('Not logged in','bad');try{client&&client.disconnect()}catch(x){}client=null})};
+function help(m){return /PHONE_CODE_EXPIRED/.test(m)?' · the code expired: press Log in for a new one and enter it within a minute':/PHONE_NUMBER_INVALID/.test(m)?' · check the phone number (+960…)':/API_ID|HASH/.test(m)?' · check the API ID and hash':/FLOOD/.test(m)?' · Telegram asks you to wait before trying again':/PHONE_NUMBER_UNOCCUPIED/.test(m)?' · this number has no Telegram account':''}
 $('logout').onclick=async()=>{if(!confirm('Log this relay out of Telegram?'))return;try{await client.invoke(new Api.auth.LogOut())}catch(e){}delete LS[K('sess')];location.reload()};
 $('save').onclick=()=>{['ch','bot'].forEach(k=>LS[K(k)]=$(k).value.trim());if(client&&client.connected)findCh();else $('chst').textContent='Saved. Log in to find the channels.'};
 $('test').onclick=async()=>{const bot=$('bot').value.trim();if(!client||!client.connected||!bot)return alert('Log in and enter your bot username first.');
