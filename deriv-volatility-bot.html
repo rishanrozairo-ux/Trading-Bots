@@ -450,7 +450,12 @@ function anStats(K){
   for(let i=0;i<K.length;i++){const c=col(K[i]);
     if(i&&pc&&r){tot[r]=(tot[r]||0)+1;if(c===pc)cont[r]=(cont[r]||0)+1}      // what came after a streak of r
     r=c&&c===pc?r+1:c?1:0;pc=c;if(r>max){max=r;maxT=K[i].t;maxC=c}}
-  return{n:K.length,max,maxT,maxC,cont,tot};
+  // engulfing: candle i-1 one colour, candle i the other colour with a bigger body that covers it; did candle i+1 keep candle i's colour?
+  const bu=[0,0],be=[0,0];
+  for(let i=1;i+1<K.length;i++){const a=K[i-1],b=K[i],n=col(K[i+1]);
+    if(a.c<a.o&&b.c>b.o&&b.o<=a.c&&b.c>=a.o&&b.c-b.o>a.o-a.c){bu[1]++;if(n>0)bu[0]++}
+    else if(a.c>a.o&&b.c<b.o&&b.o>=a.c&&b.c<=a.o&&b.o-b.c>a.c-a.o){be[1]++;if(n<0)be[0]++}}
+  return{n:K.length,max,maxT,maxC,cont,tot,eng:{bu,be}};
 }
 function anCandles(P,T,G){const K=[];let F=null;for(let i=0;i<P.length;i++){const b=Math.floor(T[i]/G)*G;
   if(!F||b!==F.t){if(F)K.push(F);F={t:b,o:P[i],c:P[i]}}else F.c=P[i]}
@@ -507,11 +512,26 @@ function anHTML(){
       ${tbl('All indices together',AN_TF.map(G=>line(durTxt(G,'s'),sum(G))).join(''))}
       ${Object.keys(AN.rows).map(sy=>tbl(esc(symName(sy)),AN_TF.map(G=>AN.rows[sy][G]?line(durTxt(G,'s')+(AN.rows[sy][G].src?'*':''),AN.rows[sy][G]):'').join(''))).join('')}
       <p class="mut" style="font-size:12px;margin:10px 0 0">* built from ticks, so a shorter period. 1m, 2m and 5m use Deriv's own past candles. The Longest column depends on how many candles were checked: more candles, longer record streaks.</p>
+      ${engHTML()}
       <button class="btn ghost" id="anCsv">Download analysis (CSV)</button>`:''}
   </div>`;
 }
+function engHTML(){
+  const be=edge().be,sumE=G=>{const o={bu:[0,0],be:[0,0]};for(const sy in AN.rows){const x=AN.rows[sy][G];if(!x||!x.eng)continue;for(const k of['bu','be'])for(const j of[0,1])o[k][j]+=x.eng[k][j]}return o};
+  if(!Object.values(AN.rows).some(r=>Object.values(r).some(x=>x&&x.eng)))return'<p class="mut" style="font-size:12px;margin:12px 0 0">Engulfing test: run the analysis again to include it.</p>';
+  const cell=([c,t],full)=>{if(!t)return'<span class="mut">–</span>';const p=c/t*100,[lo,hi]=wilson(c,t);return`<span class="${lo>be?'up-t':hi<be?'dn-t':''}">${p.toFixed(1)}%</span><small class="mut"> /${t}${full?` · ${lo.toFixed(0)}–${hi.toFixed(0)}%`:''}</small>`};
+  const both=e=>[e.bu[0]+e.be[0],e.bu[1]+e.be[1]];
+  return`<div style="margin-top:16px"><b>Engulfing continuation</b>
+    <p class="mut" style="font-size:12px;margin:4px 0 0">Bullish: a red candle, then a green one whose body is bigger and covers the red body. Continuation = the next candle is green too (Rise wins). Bearish is the mirror. % / cases · 95% range. Break-even ${be.toFixed(1)}%: green would mean clearly above it, red clearly below.</p>
+    <div style="overflow-x:auto"><table class="an"><tr><th style="text-align:left">All indices</th><th>Bullish → green</th><th>Bearish → red</th><th>Both</th></tr>
+    ${AN_TF.map(G=>{const e=sumE(G);return`<tr><td style="text-align:left">${durTxt(G,'s')}</td><td>${cell(e.bu)}</td><td>${cell(e.be)}</td><td>${cell(both(e),1)}</td></tr>`}).join('')}
+    ${(()=>{const t={bu:[0,0],be:[0,0]};AN_TF.forEach(G=>{const e=sumE(G);for(const k of['bu','be'])for(const j of[0,1])t[k][j]+=e[k][j]});return`<tr><td style="text-align:left"><b>All sizes</b></td><td>${cell(t.bu)}</td><td>${cell(t.be)}</td><td><b>${cell(both(t),1)}</b></td></tr>`})()}</table></div>
+    <div style="overflow-x:auto;margin-top:8px"><table class="an"><tr><th style="text-align:left">Both, by index</th>${AN_TF.map(G=>`<th>${durTxt(G,'s')}</th>`).join('')}</tr>
+    ${Object.keys(AN.rows).map(sy=>`<tr><td style="text-align:left">${esc(shortName(sy))}</td>${AN_TF.map(G=>{const x=AN.rows[sy][G];return`<td>${x&&x.eng?cell(both(x.eng)):'–'}</td>`}).join('')}</tr>`).join('')}</table></div></div>`;
+}
 function anCsv(){const rows=[['index','candles','candle_count','longest_streak','after_k_same','next_same','times']];
-  for(const sy in AN.rows)for(const G of AN_TF){const x=AN.rows[sy][G];if(!x)continue;for(let k=1;k<x.tot.length;k++)if(x.tot[k])rows.push([symName(sy),G+'s',x.n,x.max,k,x.cont[k]||0,x.tot[k]])}
+  for(const sy in AN.rows)for(const G of AN_TF){const x=AN.rows[sy][G];if(!x)continue;for(let k=1;k<x.tot.length;k++)if(x.tot[k])rows.push([symName(sy),G+'s',x.n,x.max,k,x.cont[k]||0,x.tot[k]]);
+    if(x.eng){rows.push([symName(sy),G+'s',x.n,x.max,'engulf_bull',x.eng.bu[0],x.eng.bu[1]]);rows.push([symName(sy),G+'s',x.n,x.max,'engulf_bear',x.eng.be[0],x.eng.be[1]])}}
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([rows.map(r=>r.join(',')).join('\n')],{type:'text/csv'}));a.download=`streak-analysis-${new Date().toISOString().slice(0,10)}.csv`;a.click()}
 
 /* ================= rendering ================= */
