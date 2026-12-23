@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.8.0
+// @version      2.8.1
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend-bounce or round-number rejection signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -912,7 +912,7 @@
   async function chRead1(name) {
     let html;
     try { html = await chFetch('https://t.me/s/' + name); }
-    catch (e) { chStat[name] = e.message === 'helper' ? 'needs the Telegram helper script 1.1 or newer: install or update it, then reload this tab' : 'could not read the page: ' + e.message; return; }
+    catch (e) { chStat[name] = e.message === 'helper' ? 'the Telegram helper script 1.1 is not running here: open github.com/rishanrozairo-ux/Trading-Bots, install otc-signal-desk-telegram.user.js again (it replaces the old one), allow t.me if Tampermonkey asks, then reload this tab' : 'could not read the page: ' + e.message; return; }
     const doc = new DOMParser().parseFromString(html, 'text/html'), posts = [...doc.querySelectorAll('.tgme_widget_message[data-post]')];
     if (!posts.length) { chStat[name] = 'no posts found: check the name (the channel must be public)'; return; }
     const items = posts.map(el => { const tx = el.querySelector('.tgme_widget_message_text'), tm = el.querySelector('time[datetime]');
@@ -1067,8 +1067,8 @@
       <label class="chk"><input id="tg1" type="checkbox">Send signals</label>
       <label class="chk"><input id="tg2" type="checkbox">Send get-ready alerts</label>
       <label class="chk"><input id="tg3" type="checkbox">Send results (win/loss)</label>
-      <div class="m" style="margin-top:10px"><b style="color:#e6f4f8">Channel signals</b>: read another channel's signals (pair, M1, time, call/put), check trend, momentum and your strategy, and get CONFIRMED or NOT CONFIRMED here in your Telegram. Works for a public channel (its link is t.me/NAME), with the Telegram helper script 1.1. Any channel: forward its signal messages to your bot.</div>
-      <label>Channel names<input id="chn" autocomplete="off" placeholder="NAME from t.me/NAME, several separated by commas"></label>
+      <div class="m" style="margin-top:10px"><b style="color:#e6f4f8">Channel signals</b>: read another channel's signals (pair, M1, time, call/put), check trend, momentum and your strategy, and get a PROCEED or SKIP screen here and in your Telegram. Works for a public channel, with the Telegram helper script 1.1. Enter its username, not its title: in Telegram open the channel → its name at the top → the @name or t.me/NAME line (for example QUOTEXSIGNALSBOT_M1). Any channel: forward its signal messages to your bot.</div>
+      <label>Channel names<input id="chn" autocomplete="off" placeholder="usernames like QUOTEXSIGNALSBOT_M1, separated by commas"></label>
       <label class="chk"><input id="chon" type="checkbox">Read these channels and check their signals</label>
       <div class="m" id="chs" style="margin-top:4px;white-space:pre-line"></div>
     </details>
