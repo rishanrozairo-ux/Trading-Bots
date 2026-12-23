@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.10.0
+// @version      2.10.1
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend-bounce or round-number rejection signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -801,7 +801,7 @@
     const t = String(text || ''), lines = t.split(/\n/).map(x => x.trim()).filter(Boolean);
     let key = null, otc = false;
     for (const L of lines) {
-      const m = L.match(/\b([A-Z]{3})\s*\/?\s*([A-Z]{3})(?:[\s_-]*\(?\s*(OTC)\s*\)?)?(?![A-Z])/i);
+      const m = L.match(/\b([A-Z]{3})\s*\/?\s*([A-Z]{3})(?:[\s_-]*\(?\s*(OTC)[a-z]?\s*\)?)?(?![A-Z])/i);
       if (m && CUR.has(m[1].toUpperCase()) && CUR.has(m[2].toUpperCase())) { key = (m[1] + m[2]).toUpperCase(); otc = !!m[3]; break; }
     }
     const tm = t.match(/\b(\d{1,2}):(\d{2})(?::(\d{2}))?\b/), cp = t.match(/\b(call|put)\b/i) || t.match(/\b(buy|sell|up|down|higher|lower)\b/i);
@@ -925,7 +925,7 @@
   function chIngest(text, post, src, mid, chn) {
     const p = chParse(text); chn = chn || '';
     if (!p) {    // "WIN ✅" / "Loss": what the channel claims for its last signal
-      const cm = String(text || '').match(/\b(win|loss|lose|lost)\b/i); if (!cm || !post) return false;
+      const cm = String(text || '').replace(/\b(win|success|loss|lose)\s*(rate|ratio|%)[^\n]*/gi, '').match(/\b(win|loss|lose|lost)\b/i); if (!cm || !post) return false;
       const x = chl.find(y => (y.ch || '') === chn && !y.claim && y.T + y.exp <= post + 30 && y.T + y.exp > post - 900);
       if (x) { x.claim = /win/i.test(cm[1]) ? 'win' : 'loss'; chSave(); }
       return !!x;
