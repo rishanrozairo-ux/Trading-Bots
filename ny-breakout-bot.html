@@ -164,9 +164,10 @@ async function connectAccount(){
   const ap=(($('#appId')||{}).value||'').replace(/\s+/g,''),pt=(($('#pat')||{}).value||'').replace(/\s+/g,'');   // pasted text often carries a space or line break
   if(ap)LOGIN.appId=ap;if(pt)LOGIN.pat=pt;
   if(!LOGIN.pat||!LOGIN.appId){acctErr='Enter your App ID and API token';renderAcct();return}
+  if(!/^pat_/.test(LOGIN.pat)){acctErr='This is not a Deriv API token: Deriv tokens start with "pat_". Create one in Deriv (API token / Personal Access Token, with Trade access) and copy it straight from there.';renderAcct();return}
   connecting=true;acctErr='';renderAcct();
-  try{const r=await fetch(API,{headers:HD()});let j={};try{j=await r.json()}catch(e){}
-    if(!r.ok)throw new Error((r.status===401||r.status===403?'Deriv refused the login (HTTP '+r.status+'). Check that the App ID is the one your Volatility bot uses, and that the token is a Personal Access Token with Trade access, copied whole. ':'')+(errText(j)||(r.status===401||r.status===403?'':'HTTP '+r.status)));
+  try{const r=await fetch(API,{headers:HD()});let j={};const tx=await r.text();try{j=JSON.parse(tx)}catch(e){j={error:{message:tx.trim().slice(0,200)}}}   // Deriv answers some errors in plain text
+    if(!r.ok)throw new Error((r.status===401||r.status===403?'Deriv refused the login (HTTP '+r.status+'). Check that the App ID is the one from your Deriv developer dashboard, and that the token (starts with pat_) has Trade access and is copied whole. Deriv says: ':'')+(errText(j)||(r.status===401||r.status===403?'':'HTTP '+r.status)));
     const l=Array.isArray(j.data)?j.data:j.data?[j.data]:[];
     ACCTS=l.map(a=>({id:String(a.account_id),type:String(a.account_type||'').toLowerCase(),bal:+a.balance,cur:a.currency||'USD'}));
     if(!ACCTS.length)throw new Error('No options accounts found for this token');
