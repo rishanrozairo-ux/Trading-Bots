@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.14.4
+// @version      2.14.5
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -69,6 +69,7 @@
    last 3 closed 1m candles of the selected pair, and whether each points the same way as your UP / DOWN.
    2.14.4: the glance is also saved with every channel signal and manual press, and results are counted by it
    (same way / opposite / no pattern) in Telegram, the panel and 'Export TG + manual CSV'.
+   2.14.5: the 5m candles are also built from the 1m history, so opening the 1m chart is enough for the 5m trend.
    FOURTH STRATEGY: PIN BAR ACROSS TWO ROUND LINES (same signal candles and trade length as round number).
    SELL: a pin bar (red or green) whose UPPER wick crosses at least 2 round lines (every 5/10/20/50/100 points as
    chosen, per pair if set; Auto = the smallest of those at least half the ATR): upper wick at least 2x the body and at least 60% of the candle, lower wick
@@ -265,6 +266,7 @@
       a.k[q] = [...m.values()].filter(c => c.t < nowB).sort((x, y) => x.t - y.t).slice(-800);
       saveCache(name, q); recalc(name, q);
     }
+    if (maps[60] && maps[60].size) fill5m(name);   // 1m history also gives the 5m candles: no need to open the 5m chart
     for (const g of ACT()) { const k = a.k[SPg(g)]; if (k.length) a.J[g] = judge(a, k.length - 1, g); }   // checklist ready before the next close
     a.last = Date.now(); chartOpened(name);
   }
@@ -279,6 +281,17 @@
     if (sel !== n) { setSel(n); if (root) { syncControls(); render(); } }
   }
 
+  // build 5-minute candles from complete groups of five 1-minute candles; real 5m candles (history or live) are kept as they are
+  function fill5m(name) {
+    const a = A[name], m = new Map(), nowB = Math.floor(Date.now() / 1000 / 300) * 300;
+    for (const c of a.k[60]) { const b = Math.floor(c.t / 300) * 300; if (b >= nowB) continue; const g = m.get(b);
+      if (!g) m.set(b, { t: b, o: c.o, h: c.h, l: c.l, c: c.c, n: 1, last: c.t }); else { g.h = Math.max(g.h, c.h); g.l = Math.min(g.l, c.l); if (c.t > g.last) { g.c = c.c; g.last = c.t; } g.n++; } }
+    const have = new Map(a.k[300].map(c => [c.t, c])); let add = 0;
+    for (const [b, g] of m) if (g.n === 5 && !have.has(b) && !(a.f[300] && a.f[300].t === b)) { have.set(b, { t: b, o: g.o, h: g.h, l: g.l, c: g.c }); add++; }
+    if (!add) return;
+    a.k[300] = [...have.values()].sort((x, y) => x.t - y.t).slice(-800);
+    saveCache(name, 300); recalc(name, 300);
+  }
   function closeCandle(name, P) {
     const a = A[name], f = a.f[P]; if (!f) return;
     a.k[P].push(f); if (a.k[P].length > 800) a.k[P].shift();
