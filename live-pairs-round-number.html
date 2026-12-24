@@ -463,18 +463,19 @@ async function btLoad(k,sym,days,tf){const key=sym+'|'+tf+'|'+days;if(btData[key
     await new Promise(r=>setTimeout(r,200))}
   out=out.filter(x=>x.t>=start);return btData[key]=out}
 const btWil=(w,n)=>{if(!n)return[0,1];const z=1.96,p=w/n,d=1+z*z/n,c=(p+z*z/(2*n))/d,h=z*Math.sqrt(p*(1-p)/n+z*z/(4*n*n))/d;return[c-h,c+h]};
-async function btEval(sym,info,cs,tf,out){const E=XEf(),c=cs.map(x=>x.c),o=cs.map(x=>x.o),e9=ema(c,9),e13=ema(c,13),e50=ema(c,50);
+async function btEval(sym,info,cs,tf,out){const E=XEf(),c=cs.map(x=>x.c),o=cs.map(x=>x.o),h=cs.map(x=>x.h),l=cs.map(x=>x.l),e9=ema(c,9),e13=ema(c,13),e50=ema(c,50),atr=atrA(h,l,c),pp={pt:info.pt};
   for(let i=200;i<cs.length-1;i++){if(i%3000===0){await new Promise(r=>setTimeout(r,0));if(btState.stop)return}
     const up=e9[i]>e13[i]&&e9[i-1]<=e13[i-1],dn=e9[i]<e13[i]&&e9[i-1]>=e13[i-1];if(!up&&!dn)continue;
     const closeT=cs[i].t+tf;if(cs[i+1].t!==closeT||!inSess(sym,closeT))continue;
     const d=up?1:-1,tr=c[i]>e50[i]&&e50[i]>e50[i-10]?1:c[i]<e50[i]&&e50[i]<e50[i-10]?-1:0,en=o[i+1],res={};
     for(const e of E){const j=i+e*60/tf;if(j<cs.length&&cs[j].t===closeT+e*60-tf){const x=c[j]-en;res[e]=x===0?'D':(x>0)===(d>0)?'W':'L'}}
-    out.push({g:'x',sym,d,T:closeT,res});if(tr===d)out.push({g:'xt',sym,d,T:closeT,res})}}
+    out.push({g:'x',sym,d,T:closeT,res});if(tr===d){out.push({g:'xt',sym,d,T:closeT,res});
+      const st=rStep(pp,atr[i]||1e-9).st,line=Math.floor(h[i]/st+1e-9)*st;if(line>=l[i]-1e-12)out.push({g:'xr',sym,d,T:closeT,res})}}}   // a round line inside the cross candle
 function btReport(R,o){const E=XEf(),p=S.payout/100,be=1/(1+p);
   const t0=Math.min(...R.map(x=>x.T)),t1=Math.max(...R.map(x=>x.T)),mid=(t0+t1)/2;
   const st=(a,e,rv)=>{const W=rv?'L':'W',Lx=rv?'W':'L',w=a.filter(x=>x.res[e]===W).length,n=w+a.filter(x=>x.res[e]===Lx).length;return{w,n,r:n?w/n:0,ci:btWil(w,n)}};
   const cell=(a,e,rv)=>{const x=st(a,e,rv);if(!x.n)return'<td class="mut">–</td>';const v=x.ci[0]>be?'up-t':x.ci[1]<be?'dn-t':'';return`<td style="text-align:center;padding:6px 2px"><b class="${v}" style="${v?'':'color:var(--gold)'}">${(x.r*100).toFixed(1)}%</b><br><small class="mut">${(x.ci[0]*100).toFixed(0)}–${(x.ci[1]*100).toFixed(0)}% · ${x.n}</small></td>`};
-  const ROWS=[['xt',false,'EMA 9/13 cross + trend'],['xt',true,'EMA 9/13 cross + trend, REVERSED'],['x',false,'EMA 9/13 cross, no trend filter'],['x',true,'EMA 9/13 cross, no trend filter, REVERSED']];
+  const ROWS=[['xt',false,'EMA 9/13 cross + trend'],['xt',true,'EMA 9/13 cross + trend, REVERSED'],['xr',false,'Cross + trend + round number'],['xr',true,'Cross + trend + round number, REVERSED'],['x',false,'EMA 9/13 cross, no trend filter'],['x',true,'EMA 9/13 cross, no trend filter, REVERSED']];
   let rows='',notes=[];
   for(const [g,rv,nm] of ROWS){const a=R.filter(x=>x.g===g);if(!a.length){rows+=`<tr><td style="padding:6px 0">${nm}</td><td colspan="${E.length}" class="mut">no signals</td></tr>`;continue}
     rows+=`<tr><td style="padding:6px 0">${nm}<br><small class="mut">${a.length} signals</small></td>${E.map(e=>cell(a,e,rv)).join('')}</tr>`;
@@ -486,7 +487,7 @@ function btReport(R,o){const E=XEf(),p=S.payout/100,be=1/(1+p);
   return`${short}<table style="width:100%;border-collapse:collapse;font-size:14px;margin-top:8px"><tr class="mut" style="font-size:12px"><td>Strategy</td>${E.map(e=>`<td style="text-align:center">${e}m</td>`).join('')}</tr>${rows}</table>
   <p class="mut" style="font-size:13px;margin:8px 0 0">${o.pairs} pairs · ${o.candles.toLocaleString()} ${TFM()}m candles · ${new Date(t0*1000).toLocaleDateString()}–${new Date(t1*1000).toLocaleDateString()} · session hours only. Small grey numbers: the range the true win rate is likely in (95%), and the number of signals. Green = whole range above break-even ${(be*100).toFixed(1)}% (at ${S.payout}% payout), red = whole range below, gold = not proven. REVERSED = the opposite trade on the same signal, so its win rate is 100% minus the normal one (draws left out).</p>
   <p style="font-size:13px;margin:8px 0 0">${notes.join('<br>')}</p>
-  <p class="mut" style="font-size:12px;margin:8px 0 0">Up-trend = price above EMA 50 and EMA 50 higher than 10 candles ago (down-trend the mirror). Deriv's prices, not Quotex's. Past results do not promise future ones; if you change settings until this looks good, the result flatters itself.</p>`}
+  <p class="mut" style="font-size:12px;margin:8px 0 0">Up-trend = price above EMA 50 and EMA 50 higher than 10 candles ago (down-trend the mirror). Round number = a round line (the live bot's line spacing) lies inside the cross candle. Deriv's prices, not Quotex's. Past results do not promise future ones; if you change settings until this looks good, the result flatters itself.</p>`}
 async function btRun(){if(btState.run)return;btState={run:true,prog:'Connecting to Deriv…',html:'',stop:false};render();
   const tf=TF(),days=+S.btDays||30,R=[];let k=null,np=0,nc=0;BT=true;
   try{k=await btSock();const as=await k.ask({active_symbols:'brief'});
@@ -498,7 +499,7 @@ async function btRun(){if(btState.run)return;btState={run:true,prog:'Connecting 
     btState.html=R.length?btReport(R,{pairs:np,candles:nc,days}):'<p class="mut">No signals found in that period.</p>';btState.prog=btState.stop?'Stopped: results so far.':'Done.';
   }catch(e){btState.prog='Stopped: '+e.message;if(R.length)btState.html=btReport(R,{pairs:np,candles:nc,days})}
   finally{BT=false;btState.run=false;if(k)k.close();render()}}
-function btHTML(){return`<div class="lbl">BACKTEST ON PAST CANDLES (DERIV)</div><div class="card"><div class="mut" style="font-size:13px">Tests one idea: EMA 9 crossing EMA 13 on the closed candle, in the direction of the trend (EMA 50), on past ${TFM()}m candles of every pair in each pair's session hours. Every signal is scored at ${XEf().join(', ')} minutes, normal and reversed.</div>
+function btHTML(){return`<div class="lbl">BACKTEST ON PAST CANDLES (DERIV)</div><div class="card"><div class="mut" style="font-size:13px">Tests EMA 9 crossing EMA 13 on the closed candle, in the direction of the trend (EMA 50), also only at a round number, on past ${TFM()}m candles of every pair in each pair's session hours. Every signal is scored at ${XEf().join(', ')} minutes, normal and reversed.</div>
   <div class="chips">${[7,14,30,60].map(d=>`<button data-btd="${d}" class="${+S.btDays===d?'on':''}">${d} days</button>`).join('')}</div>
   <button class="btn" data-bt="${btState.run?'stop':'run'}">${btState.run?'Stop':'Run backtest'}</button>${btState.prog?`<p class="mut" style="font-size:13px;margin:8px 0 0">${esc(btState.prog)}</p>`:''}${btState.html}</div>`}
 function connect(){
