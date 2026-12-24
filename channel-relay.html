@@ -2248,8 +2248,11 @@ function sParse(t){let key=null,otc=false;for(const L of t.split(/\n/)){const m=
  const em=t.match(/\bM\s?(\d{1,2})\b/)||t.match(/\b(\d{1,2})\s*min/i);return{key,otc,exp:em?+em[1]:1,hh:tm?+tm[1]:null,mm:tm?+tm[2]:null,ss:tm?+(tm[3]||0):0,dir:/call|buy|up|higher/i.test(cp[1])?1:-1}}
 function sTime(p,post){if(p.hh==null)return null;let best=null;for(let o=-12;o<=14;o+=.5){const day=Math.floor((post+o*3600)/86400)*86400;for(const dd of[-86400,0,86400]){const T=day+dd+p.hh*3600+p.mm*60+p.ss-o*3600,g=T-post;if(g>=-120&&g<=3600&&(!best||Math.abs(g-120)<Math.abs(best-post-120)))best=T}}return best}
 let S=null;const hms=t=>new Date(t*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'});
-function sigShow(c,m,text,ok){const p=sParse(text);
- if(!p){if(S&&S.ch===c.title&&/\b(win|loss|lose|lost)\b/i.test(text)&&!/rate|ratio/i.test(text)){S.res=text.split('\n')[0].slice(0,60);sigPaint()}return}
+// a result post (WIN / LOSS / DRAW / RESULT, also when it repeats the pair and call or put) is never a new signal
+const isRes=t=>/\b(win|wins|won|winner|loss|lose|lost|loose|draw|doji|refund|result|results|itm|otm)\b/i.test(String(t).replace(/\b(win|success|loss)\s*(rate|ratio)[^\n]*/gi,'').replace(/\b(win|success|loss)\s*%/gi,''));
+function sigShow(c,m,text,ok){const res=isRes(text),p=res?null:sParse(text);
+ if(!p||p.hh==null){if(res&&S&&S.ch===c.title){const q=sParse(text+' call'),L=text.split('\n').map(x=>x.trim()).filter(Boolean);   // same pair, or no pair named
+   if(!q||q.key===S.p.key){S.res=(L.find(x=>isRes(x))||L[0]||'').slice(0,80);sigPaint()}}return}
  S={ch:c.title,p,T:sTime(p,m.date),post:m.date,ok,lag:Math.round(Date.now()/1000-m.date)};sigPaint();try{navigator.vibrate&&navigator.vibrate([150,80,150])}catch(e){}}
 function sigPaint(){const el=$('sig');if(!S){el.className='hide';return}const p=S.p,now=Date.now()/1000,left=S.T?Math.ceil(S.T-now):null,done=S.T&&now>S.T+p.exp*60;
  el.className=(p.dir>0?'up':'dn')+(done||(left!=null&&left<0&&!S.res)?' old':'');
