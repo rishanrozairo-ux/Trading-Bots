@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.14.2
+// @version      2.14.3
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -65,6 +65,8 @@
    before the next 1-minute candle opens (for channel signals that reach you late). The bot runs the same checks as
    for channel signals (1m and 5m trend, RSI, MACD, your strategy not opposite) and shows GO or NO GO, re-checked
    every second until the candle opens. Under 3 s left = LATE. Each press is scored from the prices, GO and NO GO apart.
+   Chart glance (2.14.3, information only): pin bar across 2 lines, double rejection and round-number rejection on the
+   last 3 closed 1m candles of the selected pair, and whether each points the same way as your UP / DOWN.
    FOURTH STRATEGY: PIN BAR ACROSS TWO ROUND LINES (same signal candles and trade length as round number).
    SELL: a pin bar (red or green) whose UPPER wick crosses at least 2 round lines (every 5/10/20/50/100 points as
    chosen, per pair if set; Auto = the smallest of those at least half the ATR): upper wick at least 2x the body and at least 60% of the candle, lower wick
@@ -1150,6 +1152,28 @@
     if (man && man.id === m.id) { man.res = m.res; man.en = m.en; man.ex = m.ex; }
     drawMan();
   }
+  // a glance at the chart for the selected pair: pin bar across 2 lines, double rejection, round-number rejection
+  // on the last 3 closed 1m candles, both directions. Information only: it is not part of GO / NO GO.
+  const GL = [['pw', 'Pin bar across 2 lines', judgePW], ['dr', 'Double rejection', judgeDR], ['rn', 'Round-number rejection', judgeRN]];
+  let glC = { k: '', v: null };
+  function glance(n) {
+    const a = A[n], I = a && a.I[60], k = a && a.k[60]; if (!I || !k || k.length < 58) return { wait: k ? k.length : 0 };
+    const key = n + ':' + k.length + ':' + k[k.length - 1].c; if (glC.k === key) return glC.v;
+    const out = [];
+    for (const [g, nm, fn] of GL) {
+      let hit = null;
+      for (let ago = 0; ago < 3 && !hit; ago++) { const i = k.length - 1 - ago;
+        for (const d of [1, -1]) { let J = null; FD = d; try { J = fn(a, i, I); } catch (e) {} finally { FD = 0; } if (J && J.ok) { hit = { d, ago, strong: J.sc >= 5 }; break; } } }
+      out.push({ g, nm, hit });
+    }
+    glC = { k: key, v: { out } }; return glC.v;
+  }
+  function glanceHTML(n, dir) {
+    const G = glance(n);
+    if (G.wait != null) return `<div class="m">Chart glance: collecting 1m candles ${G.wait}/58</div>`;
+    return `<div class="m" style="margin-top:4px"><b style="color:#e6f4f8">Chart glance</b> · last 3 closed 1m candles · information only, not part of ${dir ? 'GO / NO GO' : 'the check'}</div>` + G.out.map(x => !x.hit ? `<div class="m">· ${x.nm}: none</div>` :
+      `<div style="font-size:13px"><b class="${x.hit.d > 0 ? 'up' : 'dn'}">${x.hit.d > 0 ? '▲' : '▼'} ${x.nm}</b> ${x.hit.d > 0 ? 'CALL' : 'PUT'}${x.hit.strong ? ' · strong' : ''} · ${x.hit.ago ? x.hit.ago + ' candle' + (x.hit.ago > 1 ? 's' : '') + ' ago' : 'last candle'}${dir ? (x.hit.d === dir ? ' · <span class="up">same as your signal</span>' : ' · <span class="dn">opposite to your signal</span>') : ''}</div>`).join('');
+  }
   function manStatsTxt() {
     const L = manl.filter(x => x.res === 'win' || x.res === 'loss'), f = d => { const w = d.filter(x => x.res === 'win').length; return d.length ? `${w}/${d.length} (${pct(w / d.length)})` : '–'; };
     const pays = manl.filter(x => x.pay).map(x => x.pay), avg = pays.length ? pays.reduce((a, b) => a + b, 0) / pays.length : null;
@@ -1162,14 +1186,14 @@
     $('manp').innerHTML = sel ? `<b style="font-size:16px">${nice(sel)}</b>${payOf(sel) ? ` <span class="m">${payOf(sel)}%</span>` : ''}${isLive(sel) ? '' : ' <span class="dn">no prices in this tab</span>'} <span class="m">· next candle in ${left}s</span>` : '<span class="m">Pick the pair in the list below</span>';
     const el = $('mano'), side = d => d > 0 ? '▲ CALL' : '▼ PUT';
     if (manNote) el.innerHTML = `<div class="mo wt">${esc(manNote)}</div>`;
-    else if (!man) el.innerHTML = `<div class="m">Read the channel signal, pick its pair in the list, then press UP or DOWN before the next 1m candle opens. GO = your checks agree, NO GO = skip it.</div>`;
+    else if (!man || man.a !== sel) el.innerHTML = `<div class="m">Read the channel signal, pick its pair in the list, then press UP or DOWN before the next 1m candle opens. GO = your checks agree, NO GO = skip it.</div>` + (isLive(sel) ? glanceHTML(sel, 0) : '');
     else if (man.late) el.innerHTML = `<div class="mo no"><div class="big">LATE</div><div>${side(man.dir)} ${nice(man.a)}: under 3 s left before ${hms(man.T)}. Skip this candle.</div></div>`;
     else {
       const r = man.r || { wait: true }, k = man.kind || 'wait', inT = Math.ceil(man.T - now), end = man.T + man.exp;
       const head = k === 'ok' ? '✅ GO' : k === 'no' ? '✖ NO GO' : '… CHECKING';
       const when = !man.frozen ? `enter at ${hms(man.T)} · in ${Math.max(0, inT)}s · ${tfn(man.exp)} trade` : man.res ? `${man.res === 'win' ? '✅ WIN' : man.res === 'loss' ? '❌ LOSS' : '➖ DRAW'} · ${px(A[man.a], man.en)} → ${px(A[man.a], man.ex)}` : `in the trade · ends ${hms(end)} · in ${Math.max(0, Math.ceil(end - now))}s${man.frozen ? ' · answer fixed at entry' : ''}`;
       el.innerHTML = `<div class="mo ${k === 'ok' ? 'go' : k === 'no' ? 'no' : 'wt'}"><div class="big">${head} <span style="font-size:18px">${side(man.dir)} ${nice(man.a)}</span></div><div>${when}</div>` +
-        (r.wait ? `<div class="m">Collecting 1m candles: ${r.n1 || 0}/52. Switch this pair's chart to 1m once so Quotex sends the history.</div>` : `<div class="m" style="white-space:pre-line;color:#e6f4f8">${esc(r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k).join('\n'))}</div>`) + `</div>`;
+        (r.wait ? `<div class="m">Collecting 1m candles: ${r.n1 || 0}/52. Switch this pair's chart to 1m once so Quotex sends the history.</div>` : `<div class="m" style="white-space:pre-line;color:#e6f4f8">${esc(r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k).join('\n'))}</div>`) + `</div>` + (A[man.a] ? glanceHTML(man.a, man.dir) : '');
     }
     $('mans').innerHTML = manStatsTxt();
   }
