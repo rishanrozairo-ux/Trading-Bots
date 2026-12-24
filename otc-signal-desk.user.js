@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.14.6
+// @version      2.14.7
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -72,6 +72,9 @@
    2.14.5: the 5m candles are also built from the 1m history, so opening the 1m chart is enough for the 5m trend.
    2.14.6: a pattern AGAINST your signal gets a clear amber warning (manual box, TG banner and alert, Telegram); the
    round-number glance now looks at the rejection itself (wick on the line), without the round-number trend / RSI filters.
+   2.14.7: Big candle in the glance (body at least 1.5 ATR on the last 2 candles; against your signal = warning). Manual
+   mode keeps checking after you press and gives the FINAL GO / NO GO 10 s before the candle opens, with a beep; that
+   final answer is the one recorded. Channel signals are re-checked 10 s before entry (was 8 s).
    FOURTH STRATEGY: PIN BAR ACROSS TWO ROUND LINES (same signal candles and trade length as round number).
    SELL: a pin bar (red or green) whose UPPER wick crosses at least 2 round lines (every 5/10/20/50/100 points as
    chosen, per pair if set; Auto = the smallest of those at least half the ATR): upper wick at least 2x the body and at least 60% of the candle, lower wick
@@ -957,7 +960,7 @@
     const r = chJudge(A[n], x.dir); if (r.wait) { chMiss[x.id] = r.n1; return false; }
     const m = { type: 'cr', id: x.id, a: n, r, pay: payOf(n), stage: 1, gl: glTag(n, x.dir) };
     delete chPend[x.id]; chDone[x.id] = m; bc(m); chGot(m); chShow(x, m);
-    const wait = (x.T - 8) * 1000 - Date.now();
+    const wait = (x.T - 10) * 1000 - Date.now();
     if (wait > 0) setTimeout(() => { if (!A[n]) return; const r2 = chJudge(A[n], x.dir); if (r2.wait) return; const m2 = { type: 'cr', id: x.id, a: n, r: r2, pay: payOf(n), stage: 2, gl: glTag(n, x.dir) }; bc(m2); chGot(m2); if (r2.ok !== r.ok) chShow(x, m2); }, wait);
     return true;
   }
@@ -1151,15 +1154,16 @@
     manNote = '';
     if (T - now < 3) { man = { id: 'man:' + n + ':' + T + ':' + dir, a: n, dir, T, exp: +cfg.manExp || 60, late: true }; chBeep(man.id + ':late', 'no'); return drawMan(); }
     man = { id: 'man:' + n + ':' + T + ':' + dir, a: n, dir, T, exp: +cfg.manExp || 60, pay: payOf(n), at: now };
-    manCheck(); drawMan();
+    manCheck(); if (!man.frozen && man.kind !== 'wait') chBeep(man.id + ':first', man.kind); drawMan();
   }
-  function manCheck() {   // checked again every second until the candle opens: the answer can change
+  const FINAL_S = 10;   // the final answer comes 10 s before the candle opens
+  function manCheck() {   // checked again every second until 10 s before the candle opens: the answer can change, the final one beeps
     if (!man || man.late || man.frozen) return;
     const a = A[man.a]; if (!a) return;
     const r = chJudge(a, man.dir), kind = r.wait ? 'wait' : r.ok ? 'ok' : 'no';
-    man.r = r; if (kind !== man.kind) { man.kind = kind; if (kind !== 'wait') chBeep(man.id + ':' + kind + ':' + Math.round(qNow()), kind); }
-    if (qNow() >= man.T - 1) {   // entry: freeze the answer, record it and measure the result from the prices
-      man.frozen = true;
+    man.r = r; man.kind = kind;
+    if (qNow() >= man.T - FINAL_S) {   // final: freeze the answer, record it and measure the result from the prices
+      man.frozen = true; if (kind !== 'wait') chBeep(man.id + ':final', kind);
       const rec = { id: man.id, a: man.a, dir: man.dir, T: man.T, exp: man.exp, pay: man.pay, gl: glTag(man.a, man.dir), ok: r.wait ? null : r.ok, chk: r.wait ? [] : r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k) };
       manl.unshift(rec); manSave();
       chTrack[man.id] = { x: { id: man.id, T: man.T, exp: man.exp, dir: man.dir }, n: man.a, lastQ: a.px, man: true };
@@ -1172,7 +1176,10 @@
   }
   // a glance at the chart for the selected pair: pin bar across 2 lines, double rejection, round-number rejection
   // on the last 3 closed 1m candles, both directions. Information only: it is not part of GO / NO GO.
-  const GL = [['pw', 'Pin bar across 2 lines', judgePW], ['dr', 'Double rejection', judgeDR], ['rn', 'Round-number rejection', judgeRN]];
+  // big candle: body at least 1.5x the normal candle range (ATR 14 before it) and most of the candle; its colour is its direction
+  function judgeBC(a, i, I) { const body = Math.abs(I.c[i] - I.o[i]), rg = I.h[i] - I.l[i], at = I.at[i - 1] || I.at[i], d = Math.sign(I.c[i] - I.o[i]);
+    return { ok: !!at && body >= 1.5 * at && body >= 0.6 * rg && (!FD || d === FD), sc: body >= 2.5 * at ? 5 : 4 }; }
+  const GL = [['pw', 'Pin bar across 2 lines', judgePW], ['dr', 'Double rejection', judgeDR], ['rn', 'Round-number rejection', judgeRN], ['bc', 'Big candle', judgeBC]];
   let glC = { k: '', v: null };
   function glance(n) {
     const a = A[n], I = a && a.I[60], k = a && a.k[60]; if (!I || !k || k.length < 58) return { wait: k ? k.length : 0 };
@@ -1180,7 +1187,7 @@
     const out = [];
     for (const [g, nm, fn] of GL) {
       let hit = null;
-      for (let ago = 0; ago < 3 && !hit; ago++) { const i = k.length - 1 - ago;
+      for (let ago = 0; ago < (g === 'bc' ? 2 : 3) && !hit; ago++) { const i = k.length - 1 - ago;   // big candle: last 2 candles only
         for (const d of [1, -1]) { let J = null; FD = d; try { J = fn(a, i, I); } catch (e) {} finally { FD = 0; } if (J && (g === 'rn' ? J.C[0].ok && J.C[1].ok : J.ok)) { hit = { d, ago, strong: J.sc >= 5 }; break; } } }
       out.push({ g, nm, hit });
     }
@@ -1189,7 +1196,7 @@
   // one clear line: chart patterns AGAINST your signal (or with it)
   function glWarn(gl, dir) {
     if (!gl) return '';
-    const nm = g => ({ pw: 'Pin bar across 2 lines', dr: 'Double rejection', rn: 'Round-number rejection' })[g], arrow = d => d > 0 ? '▲ CALL' : '▼ PUT';
+    const nm = g => ({ pw: 'Pin bar across 2 lines', dr: 'Double rejection', rn: 'Round-number rejection', bc: 'Big candle' })[g], arrow = d => d > 0 ? '▲ CALL' : '▼ PUT';
     if (gl.o.length) return `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#3a2a00;border:2px solid #ffb74a;color:#ffd84a;font-weight:800">⚠ Chart says the opposite: ${gl.o.map(nm).join(', ')} → ${arrow(-dir)}. Think twice before you take it.</div>`;
     if (gl.s.length) return `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#0d3b2c;border:2px solid #2fd3a0;color:#bff5df;font-weight:700">👍 Chart agrees: ${gl.s.map(nm).join(', ')} → ${arrow(dir)}</div>`;
     return '';
@@ -1203,7 +1210,7 @@
   // what the glance says about one signal: patterns pointing the same way, and the opposite way (null = not enough candles)
   function glTag(n, dir) { const G = glance(n); if (!G || G.wait != null) return null; const s = [], o = [];
     for (const x of G.out) if (x.hit) (x.hit.d === dir ? s : o).push(x.g); return { s, o }; }
-  const GLN = { pw: 'Pin bar', dr: 'Double rejection', rn: 'Round number' };
+  const GLN = { pw: 'Pin bar', dr: 'Double rejection', rn: 'Round number', bc: 'Big candle' };
   const glGrp = gl => !gl ? 'un' : gl.s.length && !gl.o.length ? 'same' : gl.o.length && !gl.s.length ? 'opp' : gl.s.length ? 'mixed' : 'none';
   const glTxt = gl => !gl ? 'not enough 1m candles' : glGrp(gl) === 'none' ? 'no pattern' : [gl.s.length ? 'same way: ' + gl.s.map(g => GLN[g]).join(', ') : '', gl.o.length ? 'opposite: ' + gl.o.map(g => GLN[g]).join(', ') : ''].filter(Boolean).join(' · ');
   // results by what the glance said: same way / opposite / no pattern
@@ -1223,12 +1230,12 @@
     $('manp').innerHTML = sel ? `<b style="font-size:16px">${nice(sel)}</b>${payOf(sel) ? ` <span class="m">${payOf(sel)}%</span>` : ''}${isLive(sel) ? '' : ' <span class="dn">no prices in this tab</span>'} <span class="m">· next candle in ${left}s</span>` : '<span class="m">Pick the pair in the list below</span>';
     const el = $('mano'), side = d => d > 0 ? '▲ CALL' : '▼ PUT';
     if (manNote) el.innerHTML = `<div class="mo wt">${esc(manNote)}</div>`;
-    else if (!man || man.a !== sel) el.innerHTML = `<div class="m">Read the channel signal, pick its pair in the list, then press UP or DOWN before the next 1m candle opens. GO = your checks agree, NO GO = skip it.</div>` + (isLive(sel) ? glanceHTML(sel, 0) : '');
+    else if (!man || man.a !== sel) el.innerHTML = `<div class="m">Read the channel signal, pick its pair in the list, then press UP or DOWN before the next 1m candle opens. It keeps checking and gives the FINAL GO / NO GO 10 s before the candle (with a beep). GO = your checks agree, NO GO = skip it.</div>` + (isLive(sel) ? glanceHTML(sel, 0) : '');
     else if (man.late) el.innerHTML = `<div class="mo no"><div class="big">LATE</div><div>${side(man.dir)} ${nice(man.a)}: under 3 s left before ${hms(man.T)}. Skip this candle.</div>${A[man.a] ? glWarn(glTag(man.a, man.dir), man.dir) : ''}</div>` + (A[man.a] ? glanceHTML(man.a, man.dir) : '');
     else {
       const r = man.r || { wait: true }, k = man.kind || 'wait', inT = Math.ceil(man.T - now), end = man.T + man.exp;
-      const head = k === 'ok' ? '✅ GO' : k === 'no' ? '✖ NO GO' : '… CHECKING';
-      const when = !man.frozen ? `enter at ${hms(man.T)} · in ${Math.max(0, inT)}s · ${tfn(man.exp)} trade` : man.res ? `${man.res === 'win' ? '✅ WIN' : man.res === 'loss' ? '❌ LOSS' : '➖ DRAW'} · ${px(A[man.a], man.en)} → ${px(A[man.a], man.ex)}` : `in the trade · ends ${hms(end)} · in ${Math.max(0, Math.ceil(end - now))}s${man.frozen ? ' · answer fixed at entry' : ''}`;
+      const head = (man.frozen && k !== 'wait' ? 'FINAL: ' : '') + (k === 'ok' ? '✅ GO' : k === 'no' ? '✖ NO GO' : '… CHECKING') + (!man.frozen && k !== 'wait' ? ` <span style="font-size:14px;font-weight:600">so far · final in ${Math.max(0, Math.ceil(man.T - FINAL_S - now))}s</span>` : '');
+      const when = !man.frozen || now < man.T ? `enter at ${hms(man.T)} · in ${Math.max(0, inT)}s · ${tfn(man.exp)} trade` : man.res ? `${man.res === 'win' ? '✅ WIN' : man.res === 'loss' ? '❌ LOSS' : '➖ DRAW'} · ${px(A[man.a], man.en)} → ${px(A[man.a], man.ex)}` : `in the trade · ends ${hms(end)} · in ${Math.max(0, Math.ceil(end - now))}s · final answer was given 10 s before entry`;
       el.innerHTML = `<div class="mo ${k === 'ok' ? 'go' : k === 'no' ? 'no' : 'wt'}"><div class="big">${head} <span style="font-size:18px">${side(man.dir)} ${nice(man.a)}</span></div><div>${when}</div>` +
         (r.wait ? `<div class="m">Collecting 1m candles: ${r.n1 || 0}/52. Switch this pair's chart to 1m once so Quotex sends the history.</div>` : `<div class="m" style="white-space:pre-line;color:#e6f4f8">${esc(r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k).join('\n'))}</div>`) + (A[man.a] ? glWarn(man.frozen ? (manl.find(y => y.id === man.id) || {}).gl : glTag(man.a, man.dir), man.dir) : '') + `</div>` + (A[man.a] ? glanceHTML(man.a, man.dir) : '');
     }
