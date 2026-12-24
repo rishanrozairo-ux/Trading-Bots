@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.14.5
+// @version      2.14.6
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -70,6 +70,8 @@
    2.14.4: the glance is also saved with every channel signal and manual press, and results are counted by it
    (same way / opposite / no pattern) in Telegram, the panel and 'Export TG + manual CSV'.
    2.14.5: the 5m candles are also built from the 1m history, so opening the 1m chart is enough for the 5m trend.
+   2.14.6: a pattern AGAINST your signal gets a clear amber warning (manual box, TG banner and alert, Telegram); the
+   round-number glance now looks at the rejection itself (wick on the line), without the round-number trend / RSI filters.
    FOURTH STRATEGY: PIN BAR ACROSS TWO ROUND LINES (same signal candles and trade length as round number).
    SELL: a pin bar (red or green) whose UPPER wick crosses at least 2 round lines (every 5/10/20/50/100 points as
    chosen, per pair if set; Auto = the smallest of those at least half the ATR): upper wick at least 2x the body and at least 60% of the candle, lower wick
@@ -956,7 +958,7 @@
     const m = { type: 'cr', id: x.id, a: n, r, pay: payOf(n), stage: 1, gl: glTag(n, x.dir) };
     delete chPend[x.id]; chDone[x.id] = m; bc(m); chGot(m); chShow(x, m);
     const wait = (x.T - 8) * 1000 - Date.now();
-    if (wait > 0) setTimeout(() => { if (!A[n]) return; const r2 = chJudge(A[n], x.dir); if (r2.wait) return; const m2 = { type: 'cr', id: x.id, a: n, r: r2, pay: payOf(n), stage: 2 }; bc(m2); chGot(m2); if (r2.ok !== r.ok) chShow(x, m2); }, wait);
+    if (wait > 0) setTimeout(() => { if (!A[n]) return; const r2 = chJudge(A[n], x.dir); if (r2.wait) return; const m2 = { type: 'cr', id: x.id, a: n, r: r2, pay: payOf(n), stage: 2, gl: glTag(n, x.dir) }; bc(m2); chGot(m2); if (r2.ok !== r.ok) chShow(x, m2); }, wait);
     return true;
   }
   setInterval(() => {
@@ -1000,7 +1002,7 @@
     const side = x.dir > 0 ? '▲ CALL' : '▼ PUT', from = esc(x.ch || 'channel');
     if (kind === 'late') { el.innerHTML = `<div class="box"><div class="ad">LATE</div><div class="ap">${side} ${esc(chLabel(x))}</div><div>${from}: entry ${hms(x.T)} already passed. Skip it.</div>${m.who ? `<div class="m" style="color:#e6f4f8">${esc(m.who)}</div>` : ''}<div class="m">Tap to close</div></div>`; return; }
     if (kind === 'open') el.innerHTML = `<div class="box"><div class="ad">OPEN</div><div class="ap">${esc(chLabel(x))}</div><div>${from} says ${side}</div><div class="aw">Open this pair on the 1m chart: I'll check it at once</div><div class="m" style="color:#e6f4f8">${cnt}</div><div class="m">Tap to close</div></div>`;
-    else el.innerHTML = `<div class="box"><div class="ad">${kind === 'ok' ? 'PROCEED' : 'SKIP'}</div><div class="ap">${side} ${esc(chLabel(x))}</div><div>${kind === 'ok' ? '✅ Your checks agree with' : '✖ Your checks do not agree with'} ${from}</div><div class="m" style="text-align:left;white-space:pre-line;color:#e6f4f8">${esc(m.r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k).join('\n'))}</div><div class="aw">${cnt}</div><div class="m">Tap to close</div></div>`;
+    else el.innerHTML = `<div class="box"><div class="ad">${kind === 'ok' ? 'PROCEED' : 'SKIP'}</div><div class="ap">${side} ${esc(chLabel(x))}</div><div>${kind === 'ok' ? '✅ Your checks agree with' : '✖ Your checks do not agree with'} ${from}</div><div class="m" style="text-align:left;white-space:pre-line;color:#e6f4f8">${esc(m.r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k).join('\n'))}</div>${glWarn(m.gl, x.dir)}<div class="aw">${cnt}</div><div class="m">Tap to close</div></div>`;
   }
   // a steady strip at the top of the page: no overlay, no animation, the chart stays usable
   function drawChBanner() {
@@ -1011,7 +1013,7 @@
     const fail = m ? m.r.C.filter(c => !c.ok && !c.opt).map(c => c.k) : [];
     el.innerHTML = kind === 'open'
       ? `<b>OPEN ${esc(chLabel(x))}</b> · ${from}: ${side} · ${when} · open it on the 1m chart <span class="x">✕</span>`
-      : `<b>${kind === 'ok' ? '✅ PROCEED' : '✖ SKIP'} ${side} ${esc(chLabel(x))}</b> · ${when} · ${kind === 'ok' ? 'your checks agree' : 'failed: ' + esc(fail.join(', ').slice(0, 140))} <span class="x">✕</span>`;
+      : `<b>${kind === 'ok' ? '✅ PROCEED' : '✖ SKIP'} ${side} ${esc(chLabel(x))}</b> · ${when} · ${kind === 'ok' ? 'your checks agree' : 'failed: ' + esc(fail.join(', ').slice(0, 140))}${m && m.gl && m.gl.o.length ? ` <span style="color:#ffd84a;font-weight:800">· ⚠ chart says the opposite: ${m.gl.o.map(g => GLN[g]).join(', ')}</span>` : m && m.gl && m.gl.s.length ? ` · 👍 chart agrees: ${m.gl.s.map(g => GLN[g]).join(', ')}` : ''} <span class="x">✕</span>`;
   }
   function chTick(name, t, q) {
     for (const id in chTrack) {
@@ -1034,7 +1036,7 @@
       if (x.chkd) return; x.chkd = x.sent1 = true; x.ok = m.r.ok; x.gl = m.gl || null; x.chk = m.r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k); chSave();
       const left = x.T - Date.now() / 1000;
       chTg(`📥 <b>${esc(x.ch || 'Channel')}: ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${esc(chLabel(x))}</b> · ${tfn(x.exp)} · enter at <b>${hms(x.T)}</b>${left > 0 ? ` (in ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')})` : ' (time already passed)'}${x.pay ? ' · ' + x.pay + '%' : ''}\n` +
-        (m.r.ok ? '✅ <b>PROCEED</b>: your checks agree' : '✖ <b>SKIP</b>: your checks do not agree') + '\n' + esc(x.chk.join('\n')) + `\n👁 Glance (info only): ${esc(glTxt(x.gl))}` + (x.pay ? `\nBreak-even at ${x.pay}%: ${pct(be(x.pay))}` : '') + '\n' + chStatsTxt(x.ch));
+        (m.r.ok ? '✅ <b>PROCEED</b>: your checks agree' : '✖ <b>SKIP</b>: your checks do not agree') + '\n' + esc(x.chk.join('\n')) + (x.gl && x.gl.o.length ? `\n⚠ <b>Chart says the opposite</b>: ${esc(x.gl.o.map(g => GLN[g]).join(', '))}${x.gl.s.length ? ' (same way: ' + esc(x.gl.s.map(g => GLN[g]).join(', ')) + ')' : ''}` : `\n👁 Glance (info only): ${esc(glTxt(x.gl))}`) + (x.pay ? `\nBreak-even at ${x.pay}%: ${pct(be(x.pay))}` : '') + '\n' + chStatsTxt(x.ch));
     } else if (m.stage === 2 && x.chkd && !x.sent2 && m.r.ok !== x.ok) {
       x.sent2 = true; x.ok = m.r.ok; x.chk = m.r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k); chSave();
       chTg(`⚠ <b>Changed before entry (${esc(x.ch || 'channel')}): ${esc(chLabel(x))} ${x.dir > 0 ? 'CALL' : 'PUT'} is now ${m.r.ok ? '✅ PROCEED' : '✖ SKIP'}</b>\n` + esc(x.chk.join('\n')));
@@ -1179,10 +1181,18 @@
     for (const [g, nm, fn] of GL) {
       let hit = null;
       for (let ago = 0; ago < 3 && !hit; ago++) { const i = k.length - 1 - ago;
-        for (const d of [1, -1]) { let J = null; FD = d; try { J = fn(a, i, I); } catch (e) {} finally { FD = 0; } if (J && J.ok) { hit = { d, ago, strong: J.sc >= 5 }; break; } } }
+        for (const d of [1, -1]) { let J = null; FD = d; try { J = fn(a, i, I); } catch (e) {} finally { FD = 0; } if (J && (g === 'rn' ? J.C[0].ok && J.C[1].ok : J.ok)) { hit = { d, ago, strong: J.sc >= 5 }; break; } } }
       out.push({ g, nm, hit });
     }
     glC = { k: key, v: { out } }; return glC.v;
+  }
+  // one clear line: chart patterns AGAINST your signal (or with it)
+  function glWarn(gl, dir) {
+    if (!gl) return '';
+    const nm = g => ({ pw: 'Pin bar across 2 lines', dr: 'Double rejection', rn: 'Round-number rejection' })[g], arrow = d => d > 0 ? '▲ CALL' : '▼ PUT';
+    if (gl.o.length) return `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#3a2a00;border:2px solid #ffb74a;color:#ffd84a;font-weight:800">⚠ Chart says the opposite: ${gl.o.map(nm).join(', ')} → ${arrow(-dir)}. Think twice before you take it.</div>`;
+    if (gl.s.length) return `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#0d3b2c;border:2px solid #2fd3a0;color:#bff5df;font-weight:700">👍 Chart agrees: ${gl.s.map(nm).join(', ')} → ${arrow(dir)}</div>`;
+    return '';
   }
   function glanceHTML(n, dir) {
     const G = glance(n);
@@ -1214,13 +1224,13 @@
     const el = $('mano'), side = d => d > 0 ? '▲ CALL' : '▼ PUT';
     if (manNote) el.innerHTML = `<div class="mo wt">${esc(manNote)}</div>`;
     else if (!man || man.a !== sel) el.innerHTML = `<div class="m">Read the channel signal, pick its pair in the list, then press UP or DOWN before the next 1m candle opens. GO = your checks agree, NO GO = skip it.</div>` + (isLive(sel) ? glanceHTML(sel, 0) : '');
-    else if (man.late) el.innerHTML = `<div class="mo no"><div class="big">LATE</div><div>${side(man.dir)} ${nice(man.a)}: under 3 s left before ${hms(man.T)}. Skip this candle.</div></div>`;
+    else if (man.late) el.innerHTML = `<div class="mo no"><div class="big">LATE</div><div>${side(man.dir)} ${nice(man.a)}: under 3 s left before ${hms(man.T)}. Skip this candle.</div>${A[man.a] ? glWarn(glTag(man.a, man.dir), man.dir) : ''}</div>` + (A[man.a] ? glanceHTML(man.a, man.dir) : '');
     else {
       const r = man.r || { wait: true }, k = man.kind || 'wait', inT = Math.ceil(man.T - now), end = man.T + man.exp;
       const head = k === 'ok' ? '✅ GO' : k === 'no' ? '✖ NO GO' : '… CHECKING';
       const when = !man.frozen ? `enter at ${hms(man.T)} · in ${Math.max(0, inT)}s · ${tfn(man.exp)} trade` : man.res ? `${man.res === 'win' ? '✅ WIN' : man.res === 'loss' ? '❌ LOSS' : '➖ DRAW'} · ${px(A[man.a], man.en)} → ${px(A[man.a], man.ex)}` : `in the trade · ends ${hms(end)} · in ${Math.max(0, Math.ceil(end - now))}s${man.frozen ? ' · answer fixed at entry' : ''}`;
       el.innerHTML = `<div class="mo ${k === 'ok' ? 'go' : k === 'no' ? 'no' : 'wt'}"><div class="big">${head} <span style="font-size:18px">${side(man.dir)} ${nice(man.a)}</span></div><div>${when}</div>` +
-        (r.wait ? `<div class="m">Collecting 1m candles: ${r.n1 || 0}/52. Switch this pair's chart to 1m once so Quotex sends the history.</div>` : `<div class="m" style="white-space:pre-line;color:#e6f4f8">${esc(r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k).join('\n'))}</div>`) + `</div>` + (A[man.a] ? glanceHTML(man.a, man.dir) : '');
+        (r.wait ? `<div class="m">Collecting 1m candles: ${r.n1 || 0}/52. Switch this pair's chart to 1m once so Quotex sends the history.</div>` : `<div class="m" style="white-space:pre-line;color:#e6f4f8">${esc(r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k).join('\n'))}</div>`) + (A[man.a] ? glWarn(man.frozen ? (manl.find(y => y.id === man.id) || {}).gl : glTag(man.a, man.dir), man.dir) : '') + `</div>` + (A[man.a] ? glanceHTML(man.a, man.dir) : '');
     }
     $('mans').innerHTML = manStatsTxt();
   }
