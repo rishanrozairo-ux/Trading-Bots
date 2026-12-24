@@ -15,7 +15,7 @@ button{background:var(--ac);color:#04211b;border:0;border-radius:10px;padding:10
 </style></head><body>
 <h1>📡 Channel relay</h1>
 <div id="sig" class="hide"></div>
-<div class="card"><div style="display:flex;align-items:center;gap:10px"><div id="big" class="wait" style="flex:1">Not logged in</div><button id="pause" class="s" style="margin:0;white-space:nowrap">⏸ Pause</button></div><div class="m" id="sub">Reads the Telegram channels you joined (also ones that block forwarding or their web page) and passes each new post to your own bot, where the OTC Signal Desk checks it. Keep this tab open next to Quotex.</div></div>
+<div class="card"><div style="display:flex;align-items:center;gap:10px"><div id="big" class="wait" style="flex:1">Not logged in</div><button id="snd" class="s" style="margin:0;white-space:nowrap" title="Beep when a new signal appears">🔔 Sound on</button><button id="pause" class="s" style="margin:0;white-space:nowrap">⏸ Pause</button></div><div class="m" id="sub">Reads the Telegram channels you joined (also ones that block forwarding or their web page) and passes each new post to your own bot, where the OTC Signal Desk checks it. Keep this tab open next to Quotex.</div></div>
 <div class="card" id="login">
 <div class="m">API ID and hash: my.telegram.org → API development tools (the same ones as your Magic Trader page). They, your login and your session stay on this device only.</div>
 <label>API ID</label><input id="aid" inputmode="numeric" autocomplete="off">
@@ -2253,7 +2253,7 @@ const isRes=t=>/\b(win|wins|won|winner|loss|lose|lost|loose|draw|doji|refund|res
 function sigShow(c,m,text,ok){const res=isRes(text),p=res?null:sParse(text);
  if(!p||p.hh==null){if(res&&S&&S.ch===c.title){const q=sParse(text+' call'),L=text.split('\n').map(x=>x.trim()).filter(Boolean);   // same pair, or no pair named
    if(!q||q.key===S.p.key){S.res=(L.find(x=>isRes(x))||L[0]||'').slice(0,80);sigPaint()}}return}
- S={ch:c.title,p,T:sTime(p,m.date),post:m.date,ok,lag:Math.round(Date.now()/1000-m.date)};sigPaint();try{navigator.vibrate&&navigator.vibrate([150,80,150])}catch(e){}}
+ S={ch:c.title,p,T:sTime(p,m.date),post:m.date,ok,lag:Math.round(Date.now()/1000-m.date)};sigPaint();beep(p.dir);try{navigator.vibrate&&navigator.vibrate([150,80,150])}catch(e){}}
 function sigPaint(){const el=$('sig');if(!S){el.className='hide';return}const p=S.p,now=Date.now()/1000,left=S.T?Math.ceil(S.T-now):null,done=S.T&&now>S.T+p.exp*60;
  el.className=(p.dir>0?'up':'dn')+(done||(left!=null&&left<0&&!S.res)?' old':'');
  el.innerHTML=`<span class="x" id="sigx">✕</span><div class="ch">${esc(S.ch)} · posted ${hms(S.post)}${S.lag>=10?` · reached here ${S.lag} s later`:''}${S.ok?'':' · <span class="bad">not passed to your bot</span>'}</div>
@@ -2262,6 +2262,14 @@ function sigPaint(){const el=$('sig');if(!S){el.className='hide';return}const p=
  ${left!=null?`<div class="cd">${left>0?'in '+Math.floor(left/60)+':'+String(left%60).padStart(2,'0'):done?'trade ended':left>-p.exp*60?'in the trade':'entry passed'}</div>`:''}${S.res?`<div class="rs">Channel posted: ${esc(S.res)}</div>`:''}`;
  $('sigx').onclick=()=>{S=null;sigPaint()}}
 setInterval(()=>{if(S)sigPaint()},500);
+// beep on a new signal: CALL rises, PUT falls. The browser allows sound after your first tap or key on this page.
+let snd=J('snd',true),AC=null;
+const acOn=()=>{try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();if(AC.state==='suspended')AC.resume()}catch(e){}};
+['pointerdown','keydown'].forEach(ev=>addEventListener(ev,acOn,{capture:true}));
+function beep(dir){if(!snd)return;acOn();if(!AC)return;try{const f=dir>0?[660,880,1100]:[1100,880,660];
+ f.forEach((fq,i)=>{const o=AC.createOscillator(),g=AC.createGain(),t0=AC.currentTime+i*.22;o.frequency.value=fq;g.gain.setValueAtTime(.25,t0);g.gain.exponentialRampToValueAtTime(.001,t0+.2);o.connect(g).connect(AC.destination);o.start(t0);o.stop(t0+.21)})}catch(e){}}
+const paintSnd=()=>{$('snd').textContent=snd?'🔔 Sound on':'🔕 Sound off'};paintSnd();
+$('snd').onclick=()=>{snd=!snd;P('snd',snd);paintSnd();if(snd)beep(1)};
 function paintPause(){$('pause').textContent=paused?'▶ Resume':'⏸ Pause';$('pause').className=paused?'':'s'}
 function paint(){paintPause();if(!client||!client.connected)return;if(paused){big('⏸ Paused: channel posts are not passed to your bot'+(skipped?' · '+skipped+' skipped':''),'wait');return}big(CH.length&&$('bot').value.trim()?'✅ Relaying '+CH.length+' channel'+(CH.length>1?'s':'')+' · '+sent+' posts passed':'Logged in: enter channel names and your bot',CH.length?'ok':'wait')}
 async function findCh(){
