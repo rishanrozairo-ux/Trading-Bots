@@ -134,13 +134,14 @@ const SESSIONS=[
   {name:'Quiet hours',mvt:'02:00–05:00',from:21,to:24,pairs:[]}];
 const $=s=>document.querySelector(s);
 const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let S={reOn:true,reMode:'highlight',reWin:3,reSame:true,strategy:'score',exp:1,minConf:7,payout:82,sound:true,fav:[],gales:0,mult:0,skipHour:true,skipHalf:false,news:'',newsWin:10,pre:true,fsPre:true,fsSig:true,notif:false,newsImp:'high',newsDay:'',newsSrc:'',newsEv:[],body:1.2,wick:0.3,vmin:0.7,vmax:2,rStep:0,rTol:2,rRsi:'room',rTrend:false,rStrong:false,dTol:0,dMin:5,dStrong:false,fTrend:'sig',f3:true};
+let S={reOn:true,reMode:'highlight',reWin:3,reSame:true,strategy:'score',exp:1,minConf:7,payout:82,sound:true,fav:[],gales:0,mult:0,skipHour:true,skipHalf:false,news:'',newsWin:10,pre:true,fsPre:true,fsSig:true,notif:false,newsImp:'high',newsDay:'',newsSrc:'',newsEv:[],body:1.2,wick:0.3,vmin:0.7,vmax:2,rStep:0,rTol:2,rRsi:'room',rTrend:false,rStrong:false,dTol:0,dMin:5,dStrong:false,tf:60,btDays:30,fTrend:'sig',f3:true};
 const KS='lprn_set',KL='lprn_log';
 try{const own=localStorage.getItem(KS);Object.assign(S,JSON.parse(own||localStorage.getItem('lpo_set')||'{}'));if(!own){S.strategy='round';S.exp=3}}catch(e){}
 let LOG=[];try{LOG=JSON.parse(localStorage.getItem(KL)||localStorage.getItem('lpo_log')||'[]')}catch(e){}
 const save=()=>{try{localStorage.setItem(KS,JSON.stringify(S));localStorage.setItem(KL,JSON.stringify(LOG.slice(0,500)))}catch(e){}};
 let WATCH={},PRE={},alShown=null,reShown=null,ws=null,pairs={},order=[],active=[],view='scan',detSym=null,q='',offset=0,actx=null,pingT=null,closedMsg='',ui=0,gotMsg=false,openT=null;
 const now=()=>Date.now()/1000+offset;
+const TF=()=>+S.tf===300?300:60,TFM=()=>TF()/60,EXPS=()=>TF()===300?[5,10,15,30]:[1,2,3,5];   // candle size in seconds / minutes, expiries offered
 const CHK=()=>S.strategy!=='score',CK=p=>({round:p.rn,dr:p.dr,fs:p.fs})[S.strategy]||p.eg;
 const SNAME=()=>({round:'Round-number rejection',engulf:'Engulfing setup (backtested)',dr:'Double rejection at one line',fs:'Fib pullback + SAR flip'})[S.strategy]||'10-indicator score';
 const galeMult=()=>S.mult||+((1+S.payout/100)/(S.payout/100)).toFixed(2);
@@ -171,6 +172,7 @@ function pauseAt(ts,sym){
   const m=new Date(ts*1000).getUTCMinutes();
   if(S.skipHour&&(m>=58||m<=2))return'Hour change (:58–:02)';
   if(S.skipHalf&&m>=28&&m<=32)return'Half-hour (:28–:32)';
+  if(BT)return'';   // backtest: today's news times say nothing about past days
   const mm=mvtMinutes(ts);for(const n of newsList()){if(sym&&n.cur&&!sym.includes(n.cur))continue;   // USD news pauses only pairs with USD
     let d=mm-n.m;if(d>720)d-=1440;if(d<-720)d+=1440;if(d>=-S.newsWin&&d<=S.newsWin)return`News at ${hhmm(n.m)}${n.cur?' ('+n.cur+')':''}`}
   return'';
@@ -223,7 +225,7 @@ function engulfCheck(p){
   const cs=p.c.slice(0,-1),n=cs.length;if(n<160){p.eg=null;return}
   const o=cs.map(x=>x.o),h=cs.map(x=>x.h),l=cs.map(x=>x.l),c=cs.map(x=>x.c),t=cs.map(x=>x.t);
   const e20=ema(c,20),e50=ema(c,50),atr=atrA(h,l,c),atrAvg=smaA(atr,100),body=c.map((v,i)=>Math.abs(v-o[i])),bAvg=smaA(body,10);
-  const i=n-1,closeT=t[i]+60,a=atr[i]||1e-9;
+  const i=n-1,closeT=t[i]+TF(),a=atr[i]||1e-9;
   const b5=[];for(const k of cs){const s=Math.floor(k.t/300)*300,x=b5.at(-1);if(x&&x.t===s)x.c=k.c;else b5.push({t:s,c:k.c})}
   while(b5.length&&b5.at(-1).t+300>closeT)b5.pop();
   let tr5=0;if(b5.length>=56){const e5=ema(b5.map(x=>x.c),50),j=b5.length-1;tr5=b5[j].c>e5[j]&&e5[j]>e5[j-3]?1:b5[j].c<e5[j]&&e5[j]<e5[j-3]?-1:0}
@@ -252,7 +254,7 @@ function rStep(p,a){const pt=p.pt||1e-5;if(+S.rStep)return{st:+S.rStep*pt,pt};fo
 function rnCheck(p){
   const cs=p.c.slice(0,-1),n=cs.length;if(n<60){p.rn=null;return}
   const o=cs.map(x=>x.o),h=cs.map(x=>x.h),l=cs.map(x=>x.l),c=cs.map(x=>x.c),t=cs.map(x=>x.t),f=v=>v.toFixed(p.dp);
-  const e20=ema(c,20),e50=ema(c,50),rs=rsiA(c).at(-1),atr=atrA(h,l,c),i=n-1,closeT=t[i]+60;
+  const e20=ema(c,20),e50=ema(c,50),rs=rsiA(c).at(-1),atr=atrA(h,l,c),i=n-1,closeT=t[i]+TF();
   const {st,pt}=rStep(p,atr[i]),tol=Math.max(pt,st*0.05);
   const rg=h[i]-l[i],body=Math.abs(c[i]-o[i]),top=Math.max(o[i],c[i]),bot=Math.min(o[i],c[i]),uw=h[i]-top,lw=bot-l[i];
   const pz=pauseAt(closeT,p.sym),time=inSess(p.sym,closeT)&&!pz;
@@ -287,16 +289,16 @@ function beep(dir,times=1){if(!S.sound||!actx)return;try{for(let k=0;k<times;k++
 function toast(t){const el=$('#toast');el.textContent=t;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),4500)}
 function finish(s){let stake=1,pnl=0;for(const st of s.steps){st.stake=stake;if(st.r==='W')pnl+=stake*S.payout/100;else if(st.r==='L'){pnl-=stake;stake*=s.mult}}s.pnl=pnl;s.base=s.steps[0]?s.steps[0].r:'X';LOG.unshift(s);save()}
 /* every signal is also scored at 1, 3 and 5 minutes from the same entry (open of the signal candle), whatever expiry is set */
-const XE=[1,3,5];
+const XEf=()=>TF()===300?[5,15,30]:[1,3,5];
 function xCheck(p,t){let ch=false;
-  for(const s of active.concat(LOG.slice(0,150))){if(s.sym!==p.sym||!s.t0||t-s.t0>900)continue;s.X=s.X||{};
-    for(const E of XE){if(s.X[E]||t<s.t0+E*60)continue;const a=p.c.find(x=>x.t===s.t0),b=p.c.find(x=>x.t===s.t0+(E-1)*60);
+  for(const s of active.concat(LOG.slice(0,150))){if(s.sym!==p.sym||!s.t0||t-s.t0>XEf().at(-1)*60+600)continue;s.X=s.X||{};
+    if((s.tf||60)!==TF())continue;for(const E of XEf()){if(s.X[E]||t<s.t0+E*60)continue;const a=p.c.find(x=>x.t===s.t0),b=p.c.find(x=>x.t===s.t0+E*60-TF());
       if(!a||!b){s.X[E]='X';ch=true;continue}const d=b.c-a.o;s.X[E]=d===0?'D':((d>0)===(s.dir==='up')?'W':'L');ch=true}}
   if(ch)save()}
 function settle(p,t){
   for(const s of active.filter(s=>s.sym===p.sym)){
     for(;;){const st=s.t0+s.k*s.E*60,en=st+s.E*60;if(t<en)break;
-      const a=p.c.find(x=>x.t===st),b=p.c.find(x=>x.t===en-60);
+      const a=p.c.find(x=>x.t===st),b=p.c.find(x=>x.t===en-TF());
       if(!a||!b){s.out='X';break}
       const d=b.c-a.o,r=d===0?'D':((d>0)===(s.dir==='up')?'W':'L');s.steps.push({r,entry:a.o,exit:b.c});
       if(r==='W'){s.out='W';break}
@@ -334,11 +336,11 @@ function showAlert(kind,a){
 function alTick(){if(!alShown)return;const left=alShown.kind==='pre'?alShown.end-now():20-(now()-alShown.t0);if(left<=0){$('#alOv').className='';alShown=null}else $('#alC').textContent=mmss(left)}
 function preCheck(p){
   if(!S.pre||closedMsg)return;const last=p.c.at(-1);if(!last||p.c.length<62)return;
-  const nowS=now(),age=nowS-last.t;if(age<18||age>=60)return;          // from 30% of the candle until it closes
+  const nowS=now(),age=nowS-last.t;if(age<0.3*TF()||age>=TF())return;          // from 30% of the candle until it closes
   if(p.preT&&nowS-p.preT<1)return;p.preT=nowS;
   if(PRE[p.sym]&&PRE[p.sym].t===last.t)return;                          // once per candle
   if(active.some(x=>x.sym===p.sym))return;
-  const closeT=last.t+60;if(pauseAt(closeT,p.sym)||!inSess(p.sym,closeT))return;
+  const closeT=last.t+TF();if(pauseAt(closeT,p.sym)||!inSess(p.sym,closeT))return;
   /* judge the forming candle as if it closed now */
   const tmp={sym:p.sym,name:p.name,dp:p.dp,pt:p.pt,c:p.c.concat([{t:closeT,o:last.c,h:last.c,l:last.c,c:last.c}])};let dir=null;
   if(S.strategy==='round'){rnCheck(tmp);const r=tmp.rn;if(r&&r.all&&(!S.rStrong||r.strong))dir=r.dir}
@@ -364,7 +366,7 @@ function reAlert(s){
 /* DOUBLE REJECTION: a short trend, then two rejection candles (pin toward the line, or a hammer with its body on it; any colour; at least one pin) on one line */
 function drCheck(p){
   const cs=p.c.slice(0,-1),n=cs.length;if(n<60){p.dr=null;return}
-  const o=cs.map(x=>x.o),h=cs.map(x=>x.h),l=cs.map(x=>x.l),c=cs.map(x=>x.c),t=cs.map(x=>x.t),f=v=>v.toFixed(p.dp),i=n-1,closeT=t[i]+60;
+  const o=cs.map(x=>x.o),h=cs.map(x=>x.h),l=cs.map(x=>x.l),c=cs.map(x=>x.c),t=cs.map(x=>x.t),f=v=>v.toFixed(p.dp),i=n-1,closeT=t[i]+TF();
   const at=atrA(h,l,c)[i]||0,pt=p.pt||Math.pow(10,-p.dp),tol=S.dTol?S.dTol*pt:Math.max(2*pt,0.12*at),N=Math.max(3,+S.dMin||5);
   const pz=pauseAt(closeT,p.sym),time=inSess(p.sym,closeT)&&!pz;
   const rej=(j,d)=>{const rg=h[j]-l[j],body=Math.abs(c[j]-o[j]),top=Math.max(o[j],c[j]),bot=Math.min(o[j],c[j]),wick=d<0?h[j]-top:bot-l[j],tail=d<0?bot-l[j]:h[j]-top;
@@ -397,7 +399,7 @@ function psarA(h,l,c){const n=c.length,up=new Array(n).fill(true);if(n<2)return 
     up[i]=u}return up}
 function fsCheck(p){
   const cs=p.c.slice(0,-1),n=cs.length;if(n<70){p.fs=null;return}
-  const o=cs.map(x=>x.o),h=cs.map(x=>x.h),l=cs.map(x=>x.l),c=cs.map(x=>x.c),t=cs.map(x=>x.t),f=v=>v.toFixed(p.dp),i=n-1,closeT=t[i]+60;
+  const o=cs.map(x=>x.o),h=cs.map(x=>x.h),l=cs.map(x=>x.l),c=cs.map(x=>x.c),t=cs.map(x=>x.t),f=v=>v.toFixed(p.dp),i=n-1,closeT=t[i]+TF();
   const at=atrA(h,l,c)[i]||0,e50=ema(c,50),rs=[50].concat(rsiA(c)),sup=psarA(h,l,c),FIB=[0.382,0.5,0.618,0.786];
   const pz=pauseAt(closeT,p.sym),time=inSess(p.sym,closeT)&&!pz;
   let J=null;
@@ -418,7 +420,7 @@ function fsCheck(p){
       {k:'RSI',ok:rsOk,txt:`RSI ${r.toFixed(0)}, ${d>0?'low':'high'} ${rEx.toFixed(0)} in 8 candles (${d>0?'needs a dip to 45, rising, below 65':'needs a rise to 55, falling, above 35'}).`},
       {k:'Clean entry',ok:calm&&threeOk,txt:`${calm?'No spike':'Spike candle'} (body ${at?(body/at).toFixed(1):'--'}× the candle size, max 1.5)${three?`, 3rd ${d>0?'green':'red'} candle in a row${S.f3?' (skipped)':' (allowed)'}`:''}.`},
       {k:'Session',ok:time,txt:time?'Pair is active in this session and no pause is on.':pz?`Paused: ${pz}.`:'Pair is not part of the current session.'}];
-    const score=C.filter(x=>x.ok).length,X={dir:d>0?'up':'down',C,score,all:score===C.length,strong:true,L:lv&&lv.L};
+    const score=C.filter(x=>x.ok).length,X={dir:d>0?'up':'down',C,score,all:score===C.length,strong:!!lv&&ret>=0.5&&ret<=0.66&&fl(i),L:lv&&lv.L};
     if(!J||X.all>J.all||(X.all===J.all&&score>J.score))J=X;
   }
   if(!J.C[0].ok&&!J.C[1].ok)J.dir=null;
@@ -426,7 +428,7 @@ function fsCheck(p){
 }
 function onNewCandle(p,t){
   settle(p,t);xCheck(p,t);if(WATCH[p.sym]&&t>=WATCH[p.sym].until)delete WATCH[p.sym];analyze(p);engulfCheck(p);rnCheck(p);drCheck(p);fsCheck(p);
-  const pre=PRE[p.sym]&&PRE[p.sym].t===t-60?PRE[p.sym].dir:null;   // a get ready was shown for the candle that just closed
+  const pre=PRE[p.sym]&&PRE[p.sym].t===t-TF()?PRE[p.sym].dir:null;   // a get ready was shown for the candle that just closed
   if(active.some(s=>s.sym===p.sym)||pauseAt(t,p.sym)||!inSess(p.sym,t)){if(pre)notConfirmed(p,pauseAt(t,p.sym)?'Paused: '+pauseAt(t,p.sym)+'.':'');return}
   let dir=null,conf=0,why='';
   if(S.strategy==='engulf'){if(p.eg&&p.eg.all){dir=p.eg.dir;conf=10;why=p.eg.C.slice(0,4).map(x=>x.txt).join(' ')}}
@@ -434,7 +436,7 @@ function onNewCandle(p,t){
   else if(S.strategy==='dr'||S.strategy==='fs'){const r=S.strategy==='dr'?p.dr:p.fs;if(r&&r.all&&(S.strategy!=='dr'||!S.dStrong||r.strong)){dir=r.dir;conf=r.strong?10:8;why=r.C.slice(0,-1).map(x=>x.txt).join(' ')}}
   else if(p.an&&p.an.dir&&p.an.conf>=S.minConf){dir=p.an.dir;conf=p.an.conf;why=p.an.why.join(' ')}
   if(!dir){if(pre){const ck=CHK()?CK(p):null;notConfirmed(p,ck?'Failed: '+ck.C.filter(x=>!x.ok).map(x=>x.k).join(', ')+'.':'')}return}
-  const s={id:t+p.sym,sym:p.sym,name:p.name,dir,conf,t0:t,E:S.exp,k:0,maxG:S.gales,mult:galeMult(),steps:[],dp:p.dp,why,strat:S.strategy,entry:p.c.at(-1).o};
+  const s={id:t+p.sym,sym:p.sym,name:p.name,dir,conf,t0:t,E:S.exp,k:0,maxG:S.gales,mult:galeMult(),steps:[],dp:p.dp,why,strat:S.strategy,tf:TF(),entry:p.c.at(-1).o};
   const w=WATCH[p.sym];
   if(S.reOn&&w&&t>=w.from&&t<w.until&&(!S.reSame||w.dir===dir)){s.re=true;delete WATCH[p.sym]}
   else if(S.reOn&&S.reMode==='only')s.shadow=true;
@@ -443,6 +445,61 @@ function onNewCandle(p,t){
 }
 
 /* ---------- websocket ---------- */
+/* ---------- backtest: past Deriv candles (official API), the live bot's own checks on every closed candle ---------- */
+let BT=false,btState={run:false,prog:'',html:'',stop:false};const btData={};
+function btSock(){return new Promise((res,rej)=>{let w;try{w=new WebSocket(ws&&ws.url||URLS[ui])}catch(e){return rej(e)}let cur=null,busy=Promise.resolve();
+  const to=setTimeout(()=>rej(new Error('Deriv did not answer')),10000);
+  w.onopen=()=>{clearTimeout(to);res({ask:o=>busy=busy.then(()=>new Promise((r,j)=>{cur={r,j};w.send(JSON.stringify(o));setTimeout(()=>{if(cur&&cur.r===r){cur=null;j(new Error('no answer from Deriv'))}},20000)})),close:()=>{try{w.close()}catch(e){}}})};
+  w.onerror=()=>{clearTimeout(to);rej(new Error('could not connect to Deriv'))};
+  w.onmessage=e=>{const m=JSON.parse(e.data);if(m.msg_type==='ping'||!cur)return;const h=cur;cur=null;m.error?h.j(new Error(m.error.message)):h.r(m)}})}
+async function btLoad(k,sym,days,tf){const key=sym+'|'+tf+'|'+days;if(btData[key])return btData[key];
+  const start=Math.floor(now())-days*86400;let end='latest',out=[];
+  for(let n=0;n<60&&!btState.stop;n++){const m=await k.ask({ticks_history:sym,style:'candles',granularity:tf,count:5000,start,end});
+    const cs=(m.candles||[]).map(x=>({t:+x.epoch,o:+x.open,h:+x.high,l:+x.low,c:+x.close}));if(!cs.length)break;
+    out=cs.filter(x=>!out.length||x.t<out[0].t).concat(out);if(cs[0].t<=start+tf||cs.length<5000)break;end=cs[0].t-1;await new Promise(r=>setTimeout(r,250))}
+  return btData[key]=out}
+const btWil=(w,n)=>{if(!n)return[0,1];const z=1.96,p=w/n,d=1+z*z/n,c=(p+z*z/(2*n))/d,h=z*Math.sqrt(p*(1-p)/n+z*z/(4*n*n))/d;return[c-h,c+h]};
+async function btEval(sym,info,cs,tf,out){const W=300,E=XEf(),h=cs.map(x=>x.h),l=cs.map(x=>x.l),c=cs.map(x=>x.c),o=cs.map(x=>x.o),sup=psarA(h,l,c);
+  const shape=i=>{const rg=h[i]-l[i],b=Math.abs(c[i]-o[i]),uw=h[i]-Math.max(o[i],c[i]),lw=Math.min(o[i],c[i])-l[i];return rg>0&&Math.max(uw,lw)>=b&&Math.max(uw,lw)>=0.35*rg};
+  for(let i=W;i<cs.length-1;i++){if(i%1500===0){await new Promise(r=>setTimeout(r,0));if(btState.stop)return}
+    const closeT=cs[i].t+tf;if(cs[i+1].t!==closeT||!inSess(sym,closeT))continue;
+    const fsC=sup[i]!==sup[i-1]||sup[i-1]!==sup[i-2],shC=shape(i);if(!fsC&&!shC)continue;
+    const p={sym,name:info.name,dp:info.dp,pt:info.pt,c:cs.slice(i-W+1,i+2)};
+    for(const g of ['round','dr','fs']){let J=null;
+      if(g==='fs'){if(!fsC)continue;fsCheck(p);J=p.fs}else if(g==='dr'){if(!shC)continue;drCheck(p);J=p.dr}else{if(!shC)continue;rnCheck(p);J=p.rn}
+      if(!J||!J.all||!J.dir)continue;const d=J.dir==='up'?1:-1,en=o[i+1],res={};
+      for(const e of E){const j=i+e*60/tf;if(j<cs.length&&cs[j].t===closeT+e*60-tf){const x=c[j]-en;res[e]=x===0?'D':(x>0)===(d>0)?'W':'L'}}
+      out.push({g,sym,d,strong:!!J.strong,T:closeT,res})}}}
+function btReport(R,o){const E=XEf(),p=S.payout/100,be=1/(1+p),NM={fs:'Fib + SAR',dr:'Double rejection',round:'Round number (check)'};
+  const t0=Math.min(...R.map(x=>x.T)),t1=Math.max(...R.map(x=>x.T)),mid=(t0+t1)/2;
+  const st=(a,e)=>{const w=a.filter(x=>x.res[e]==='W').length,n=w+a.filter(x=>x.res[e]==='L').length;return{w,n,r:n?w/n:0,ci:btWil(w,n)}};
+  const cell=(a,e)=>{const x=st(a,e);if(!x.n)return'<td class="mut">–</td>';const v=x.ci[0]>be?'up-t':x.ci[1]<be?'dn-t':'';return`<td style="text-align:center;padding:6px 2px"><b class="${v}" style="${v?'':'color:var(--gold)'}">${(x.r*100).toFixed(1)}%</b><br><small class="mut">${(x.ci[0]*100).toFixed(0)}–${(x.ci[1]*100).toFixed(0)}% · ${x.n}</small></td>`};
+  let rows='',notes=[];
+  for(const g of ['fs','dr','round']){const a=R.filter(x=>x.g===g),sa=a.filter(x=>x.strong);if(!a.length){rows+=`<tr><td style="padding:6px 0">${NM[g]}</td><td colspan="${E.length}" class="mut">no signals</td></tr>`;continue}
+    rows+=`<tr><td style="padding:6px 0">${NM[g]}<br><small class="mut">all · ${a.length}</small></td>${E.map(e=>cell(a,e)).join('')}</tr>`;
+    if(sa.length)rows+=`<tr><td style="padding:6px 0">${NM[g]}<br><small class="mut">strong only · ${sa.length}</small></td>${E.map(e=>cell(sa,e)).join('')}</tr>`;
+    const best=E.map(e=>({e,x:st(a,e)})).filter(z=>z.x.n).sort((q,r)=>r.x.r-q.x.r)[0];
+    if(best){const h1=st(a.filter(x=>x.T<mid),best.e),h2=st(a.filter(x=>x.T>=mid),best.e),x=best.x;
+      const verdict=x.ci[0]>be?`<b class="up-t">edge likely</b> at ${best.e}m`:x.ci[1]<be?`<b class="dn-t">no edge</b> (even its best expiry, ${best.e}m, is below break-even)`:`<b style="color:var(--gold)">not proven</b>: best ${best.e}m at ${(x.r*100).toFixed(1)}%, the range still reaches below break-even`;
+      notes.push(`${NM[g]}: ${verdict}. First half ${h1.n?(h1.r*100).toFixed(1)+'%':'–'} · second half ${h2.n?(h2.r*100).toFixed(1)+'%':'–'}${h1.n&&h2.n&&((h1.r>be)!==(h2.r>be))?' (the halves disagree: treat it as luck)':''}.`)}}
+  return`<table style="width:100%;border-collapse:collapse;font-size:14px;margin-top:8px"><tr class="mut" style="font-size:12px"><td>Strategy</td>${E.map(e=>`<td style="text-align:center">${e}m</td>`).join('')}</tr>${rows}</table>
+  <p class="mut" style="font-size:13px;margin:8px 0 0">${o.pairs} pairs · ${o.candles.toLocaleString()} ${TFM()}m candles · ${new Date(t0*1000).toLocaleDateString()}–${new Date(t1*1000).toLocaleDateString()} · session hours only. Small grey numbers: the range the true win rate is likely in (95%), and the number of signals. Green = whole range above break-even ${(be*100).toFixed(1)}% (at ${S.payout}% payout), red = whole range below, gold = not proven.</p>
+  <p style="font-size:13px;margin:8px 0 0">${notes.join('<br>')}</p>
+  <p class="mut" style="font-size:12px;margin:8px 0 0">Uses your current settings for each strategy. Deriv's prices, not Quotex's (close, but not identical). Past results do not promise future ones; if you change settings until this looks good, the result flatters itself.</p>`}
+async function btRun(){if(btState.run)return;btState={run:true,prog:'Connecting to Deriv…',html:'',stop:false};render();
+  const tf=TF(),days=+S.btDays||30,R=[];let k=null,np=0,nc=0;BT=true;
+  try{k=await btSock();const as=await k.ask({active_symbols:'brief'});
+    const all=(as.active_symbols||[]).map(a=>({sym:a.underlying_symbol||a.symbol,name:a.underlying_symbol_name||a.display_name,pip:Number(a.pip_size||a.pip||0.0001)}));
+    for(const sym of ALL){if(btState.stop)break;const a=all.find(x=>x.sym===sym);if(!a)continue;const dp=a.pip>=1?0:Math.min(6,Math.max(0,Math.round(-Math.log10(a.pip))));
+      btState.prog=`${a.name}: downloading ${days} days of ${TFM()}m candles… (${np}/${ALL.length} pairs done)`;render();
+      const cs=await btLoad(k,sym,days,tf);if(cs.length<400)continue;btState.prog=`${a.name}: checking ${cs.length.toLocaleString()} candles… (${R.length} signals so far)`;render();
+      await btEval(sym,{name:a.name,dp,pt:Math.pow(10,-dp)},cs,tf,R);np++;nc+=cs.length}
+    btState.html=R.length?btReport(R,{pairs:np,candles:nc}):'<p class="mut">No signals found in that period.</p>';btState.prog=btState.stop?'Stopped: results so far.':'Done.';
+  }catch(e){btState.prog='Stopped: '+e.message;if(R.length)btState.html=btReport(R,{pairs:np,candles:nc})}
+  finally{BT=false;btState.run=false;if(k)k.close();render()}}
+function btHTML(){return`<div class="lbl">BACKTEST ON PAST CANDLES (DERIV)</div><div class="card"><div class="mut" style="font-size:13px">Runs Fib + SAR, Double rejection and Round number (as a check: it failed live) with this bot's own rules on past ${TFM()}m candles of every pair, in each pair's session hours, and scores every signal at ${XEf().join(', ')} minutes.</div>
+  <div class="chips">${[7,14,30,60].map(d=>`<button data-btd="${d}" class="${+S.btDays===d?'on':''}">${d} days</button>`).join('')}</div>
+  <button class="btn" data-bt="${btState.run?'stop':'run'}">${btState.run?'Stop':'Run backtest'}</button>${btState.prog?`<p class="mut" style="font-size:13px;margin:8px 0 0">${esc(btState.prog)}</p>`:''}${btState.html}</div>`}
 function connect(){
   if(ws){ws.onclose=null;try{ws.close()}catch(e){}}
   pairs={};order=[];closedMsg='';setConn(false,'Connecting…');render();
@@ -457,12 +514,12 @@ function connect(){
       const list=ALL.map(s=>all.find(a=>a.symbol===s)).filter(a=>a&&a.open);
       if(!list.length){closedMsg='The Forex market is closed right now (weekend or holiday). It reopens Monday morning, about 03:00 Maldives time.';render();return}
       list.forEach((a,i)=>{const pv=Number(a.pip),dp=pv>=1?0:Math.min(6,Math.max(0,Math.round(-Math.log10(pv))));pairs[a.symbol]={sym:a.symbol,name:a.name,dp,pt:Math.pow(10,-dp),c:[],an:null,eg:null,rn:null};order.push(a.symbol);
-        setTimeout(()=>ws.readyState===1&&ws.send(JSON.stringify({ticks_history:a.symbol,style:'candles',granularity:60,count:300,end:'latest',subscribe:1})),i*120)});
+        setTimeout(()=>ws.readyState===1&&ws.send(JSON.stringify({ticks_history:a.symbol,style:'candles',granularity:TF(),count:300,end:'latest',subscribe:1})),i*120)});
       render();
     }
     if(m.msg_type==='candles'){const p=pairs[m.echo_req.ticks_history];if(!p)return;p.c=m.candles.map(x=>({t:+x.epoch,o:+x.open,h:+x.high,l:+x.low,c:+x.close}));analyze(p);engulfCheck(p);rnCheck(p);drCheck(p);fsCheck(p)}
     if(m.msg_type==='ohlc'){const o=m.ohlc,p=pairs[o.symbol||o.underlying_symbol||(m.echo_req&&m.echo_req.ticks_history)];if(!p)return;offset=o.epoch-Date.now()/1000;
-      const t=+o.open_time||Math.floor(+o.epoch/60)*60,k={t,o:+o.open,h:+o.high,l:+o.low,c:+o.close},last=p.c.at(-1);
+      const t=+o.open_time||Math.floor(+o.epoch/TF())*TF(),k={t,o:+o.open,h:+o.high,l:+o.low,c:+o.close},last=p.c.at(-1);
       if(last&&last.t===t){Object.assign(last,k);preCheck(p)}else if(!last||t>last.t){p.c.push(k);if(p.c.length>400)p.c.shift();onNewCandle(p,t)}}
   };
 }
@@ -500,7 +557,7 @@ function render(){
 }
 function scanHTML(){
   const t=now(),ss=sessAt(t);
-  let h=`<h1>Scanner</h1><div class="sub"><span>${SNAME()} · gale ${S.gales?'up to '+S.gales:'off'}</span><span>Next candle ${mmss(60-t%60)}</span></div><div class="chips">${[1,2,3,5].map(m=>`<button data-e="${m}" class="${S.exp===m?'on':''}">${m}m expiry</button>`).join('')}</div>`;
+  let h=`<h1>Scanner</h1><div class="sub"><span>${SNAME()} · gale ${S.gales?'up to '+S.gales:'off'}</span><span>Next candle ${mmss(TF()-t%TF())}</span></div><div class="chips">${[60,300].map(v=>`<button data-tf="${v}" class="${TF()===v?'on':''}">${v/60}m candles</button>`).join('')}<span style="width:8px"></span>${EXPS().map(m=>`<button data-e="${m}" class="${S.exp===m?'on':''}">${m}m expiry</button>`).join('')}</div>`;
   if(closedMsg)return h+`<div class="card empty">${esc(closedMsg)}</div>`;
   if(!ss.pairs.length)return h+`<div class="card empty">Quiet hours. Markets are thin, so the scanner rests until the Asia session at 05:00 Maldives time.</div>`+(active.length?active.map(s=>sigCard(pairs[s.sym])).join(''):'');
   const ps=order.filter(s=>ss.pairs.includes(s)||sigOf(s)).map(s=>pairs[s]).filter(p=>p.c.length);
@@ -536,18 +593,18 @@ function sessionHTML(){
   let streak=0,worst=0;for(const s of L.slice().reverse()){if(s.base==='L'){streak++;worst=Math.max(worst,streak)}else if(s.base==='W')streak=0}
   const m=galeMult(),fullCost=[...Array(S.gales+1)].reduce((a,_,k)=>a+m**k,0);
   const verdict=bw+bl<50?['Collecting data','mut',`Wait for at least 50 finished signals (${bw+bl} so far) before judging.`]:bwr>be?['Base edge looks real','up-t','The win rate without gale is above break-even. Gale is optional on top.']:['No base edge','dn-t','Without gale, the win rate is below break-even. Gale only changes when you lose, not whether you lose.'];
-  return`<h1>Session</h1><div class="sub"><span>Every signal is checked automatically, with and without gale</span></div>
+  return`<h1>Session</h1>${btHTML()}<div class="sub"><span>Every signal is checked automatically, with and without gale</span></div>
   <div class="card"><div class="verdict ${verdict[1]}" style="font-size:20px;font-weight:800">${verdict[0]}</div><p class="mut" style="font-size:13px;margin:4px 0 0">${verdict[2]}</p></div>
   ${S.reOn||L.some(s=>s.re)?(()=>{const sb=a=>{const w=a.filter(s=>s.base==='W').length,l=a.filter(s=>s.base==='L').length,d=a.filter(s=>s.base==='D').length;return{w,l,d,wr:w+l?w/(w+l)*100:0,p:w*p-l}};const R=sb(L.filter(s=>s.re)),N=sb(L.filter(s=>!s.re));
     return`<div class="lbl">RE-ENTRY AFTER LOSS VS NORMAL SIGNALS (NO GALE)</div><div class="card re"><div class="stats"><div><b class="up-t">${R.w}</b><small class="mut">Wins</small></div><div><b class="dn-t">${R.l}</b><small class="mut">Losses</small></div><div><b>${R.wr.toFixed(1)}%</b><small class="mut">Win rate</small></div><div><b class="${R.p>=0?'up-t':'dn-t'}">${R.p>=0?'+':''}${R.p.toFixed(1)}</b><small class="mut">P/L $1</small></div></div>
     <p class="mut" style="font-size:13px;margin:10px 0 0">Re-entry signals: ${R.w+R.l+R.d} (${R.d} draws). Normal signals: ${N.w}W ${N.l}L = ${N.wr.toFixed(1)}%. Break-even ${be.toFixed(1)}%. Judge it after 30+ re-entries.</p></div>`})():''}
-  ${(()=>{const SN=[['fs','Fib + SAR'],['dr','Double rejection'],['round','Round number'],['engulf','Engulfing'],['score','10-indicator']],A=LOG.filter(s=>s.X&&XE.some(E=>s.X[E]==='W'||s.X[E]==='L'));if(!A.length)return'';
+  ${(()=>{const SN=[['fs','Fib + SAR'],['dr','Double rejection'],['round','Round number'],['engulf','Engulfing'],['score','10-indicator']],XE=XEf(),A=LOG.filter(s=>(s.tf||60)===TF()&&s.X&&XE.some(E=>s.X[E]==='W'||s.X[E]==='L'));if(!A.length)return'';
     const cell=a=>XE.map(E=>{const w=a.filter(s=>s.X[E]==='W').length,l=a.filter(s=>s.X[E]==='L').length,n=w+l,wr=n?w/n*100:0;
       return`<td style="text-align:center;padding:6px 2px">${n?`<b class="${n>=30?(wr>be?'up-t':'dn-t'):''}" style="${n>=30?'':'color:var(--ink)'}">${wr.toFixed(0)}%</b><br><small class="mut">${w}/${n}</small>`:'<small class="mut">–</small>'}</td>`}).join(''),
       best=a=>{let b=null;for(const E of XE){const w=a.filter(s=>s.X[E]==='W').length,l=a.filter(s=>s.X[E]==='L').length;if(w+l>=30&&(!b||w/(w+l)>b.r))b={E,r:w/(w+l)}}return b};
     const rows=SN.map(([k,n])=>{const a=A.filter(s=>s.strat===k);return a.length?`<tr><td style="padding:6px 0">${n}</td>${cell(a)}</tr>`:''}).join('');
     const tips=SN.map(([k,n])=>{const b=best(A.filter(s=>s.strat===k));return b?`${n}: best so far ${b.E}m (${(b.r*100).toFixed(1)}%${b.r*100>be?', above':', below'} break-even)`:''}).filter(Boolean);
-    return`<div class="lbl">WHICH EXPIRY WORKS? EVERY SIGNAL SCORED AT 1m, 3m AND 5m (NO GALE)</div><div class="card"><table style="width:100%;border-collapse:collapse;font-size:14px"><tr class="mut" style="font-size:12px"><td>Strategy</td>${XE.map(E=>`<td style="text-align:center">${E}m</td>`).join('')}</tr>${rows}${new Set(A.map(s=>s.strat)).size>1?`<tr style="border-top:1px solid var(--line)"><td style="padding:6px 0"><b>All</b></td>${cell(A)}</tr>`:''}</table>
+    return`<div class="lbl">WHICH EXPIRY WORKS? ${TFM()}m CANDLES · EVERY SIGNAL SCORED AT ${XEf().join('m, ')}m (NO GALE)</div><div class="card"><table style="width:100%;border-collapse:collapse;font-size:14px"><tr class="mut" style="font-size:12px"><td>Strategy</td>${XE.map(E=>`<td style="text-align:center">${E}m</td>`).join('')}</tr>${rows}${new Set(A.map(s=>s.strat)).size>1?`<tr style="border-top:1px solid var(--line)"><td style="padding:6px 0"><b>All</b></td>${cell(A)}</tr>`:''}</table>
     <p class="mut" style="font-size:13px;margin:10px 0 0">Same entry for all three: the open of the signal candle. Break-even ${be.toFixed(1)}%. Colours start at 30 signals (green above break-even, red below). ${tips.length?tips.join('. ')+'.':'Wait for 30+ signals per strategy before choosing.'}</p></div>`})()}
   ${new Set(L.map(s=>s.strat)).size>1?`<div class="lbl">BY STRATEGY (NO GALE)</div><div class="card mut" style="font-size:13px">${[['fs','Fib + SAR'],['dr','Double rejection'],['round','Round number'],['engulf','Engulfing'],['score','10-indicator']].map(([k,n])=>{const a=L.filter(s=>s.strat===k),w=a.filter(s=>s.base==='W').length,l=a.filter(s=>s.base==='L').length;return a.length?`<div class="set"><span>${n}</span><b style="color:var(--ink)">${w}W ${l}L · ${w+l?(w/(w+l)*100).toFixed(1):0}%</b></div>`:''}).join('')}</div>`:''}
   <div class="lbl">WITHOUT GALE (THE TRUE EDGE TEST)</div>
@@ -598,12 +655,12 @@ function settingsHTML(){
 function renderDet(){
   const p=pairs[detSym];if(!p){closeDet();return}const a=p.an,eg=CK(p),s=sigOf(p.sym),last=p.c.at(-1);
   const d=s?s.dir:CHK()?(eg&&eg.dir):(a&&a.dir);
-  if(!$('#chart')){$('#det').innerHTML=`<div class="card row" style="margin-top:4px"><button id="back" style="font-size:22px;min-width:44px;min-height:44px">‹</button><div style="flex:1"><div class="pair" style="font-size:20px">${esc(p.name)}</div><div class="mut" style="font-size:12px">1m candles · EMA 20 (gold) / EMA 50 (blue)${S.strategy==='round'?' · round lines dashed':''}</div></div><div style="text-align:right"><div class="price" id="dPx" style="font-size:22px;color:var(--gold)"></div><div id="dCh" style="font-size:12px"></div></div></div>
+  if(!$('#chart')){$('#det').innerHTML=`<div class="card row" style="margin-top:4px"><button id="back" style="font-size:22px;min-width:44px;min-height:44px">‹</button><div style="flex:1"><div class="pair" style="font-size:20px">${esc(p.name)}</div><div class="mut" style="font-size:12px">${TFM()}m candles · EMA 20 (gold) / EMA 50 (blue)${S.strategy==='round'?' · round lines dashed':''}</div></div><div style="text-align:right"><div class="price" id="dPx" style="font-size:22px;color:var(--gold)"></div><div id="dCh" style="font-size:12px"></div></div></div>
   <div class="fig"><canvas id="chart"></canvas></div><div id="dBody"></div>`;$('#back').onclick=closeDet;new ResizeObserver(()=>drawChart()).observe($('#chart'))}
   $('#dPx').textContent=last?last.c.toFixed(p.dp):'–';$('#dCh').innerHTML=chg(p);drawChart();
   if(!a||!eg){$('#dBody').innerHTML='<div class="card empty">Loading…</div>';return}
   const tfc=t=>t==='up'?'up-t':t==='down'?'dn-t':'mut',tfl=t=>t==='up'?'Up':t==='down'?'Down':'Flat',i=s&&stepInfo(s);
-  $('#dBody').innerHTML=`<div class="card"><div class="row">${arrow(d)}<div style="flex:1"><small class="mut">${s?(s.k?'Gale '+s.k:'Signal'):'Direction'}</small><div class="big ${d==='up'?'up-t':d==='down'?'dn-t':'mut'}">${d==='up'?'Up':d==='down'?'Down':'No trade'}</div></div><div style="text-align:right"><small class="mut">${s?(i.age<20?'Enter within':'Time left'):'Next candle'}</small><div class="cd">${s?mmss(i.age<20?20-i.age:i.left):mmss(60-now()%60)}</div></div></div>
+  $('#dBody').innerHTML=`<div class="card"><div class="row">${arrow(d)}<div style="flex:1"><small class="mut">${s?(s.k?'Gale '+s.k:'Signal'):'Direction'}</small><div class="big ${d==='up'?'up-t':d==='down'?'dn-t':'mut'}">${d==='up'?'Up':d==='down'?'Down':'No trade'}</div></div><div style="text-align:right"><small class="mut">${s?(i.age<20?'Enter within':'Time left'):'Next candle'}</small><div class="cd">${s?mmss(i.age<20?20-i.age:i.left):mmss(TF()-now()%TF())}</div></div></div>
   <div class="row" style="margin-top:12px"><span class="mut" style="font-size:13px">${CHK()?'Checks':'Confidence'}</span><div style="flex:1">${bars(CHK()?Math.round(eg.score/eg.C.length*5):Math.ceil(a.conf/2),d)}</div><b>${CHK()?eg.score+'/'+eg.C.length:a.conf+'/10'}</b></div>
   ${s?`<p class="mut" style="font-size:13px;margin:10px 0 0">Signal at ${new Date(s.t0*1000).toLocaleTimeString()} · ${s.E}m expiry · gale up to ${s.maxG}${s.steps.length?' · so far: '+s.steps.map(x=>x.r).join(' → '):''}</p><button class="btn" id="copy">Copy signal</button>`:''}</div>
   <div class="lbl">${({round:'ROUND-NUMBER REJECTION',dr:'DOUBLE REJECTION',fs:'FIB PULLBACK + SAR FLIP'})[S.strategy]||'ENGULFING SETUP'} CHECKS</div><div class="card">${eg.C.map(x=>`<div class="set"><span><b class="${x.ok?'up-t':'dn-t'}">${x.ok?'✓':'✗'}</b> ${esc(x.k)}<br><small class="mut">${esc(x.txt)}</small></span></div>`).join('')}</div>
@@ -633,9 +690,12 @@ function summary(){const L=LOG.filter(s=>s.steps&&s.steps.length),p=S.payout/100
 /* ---------- events ---------- */
 document.addEventListener('click',e=>{
   const f=e.target.closest('[data-f]');if(f){const s=f.dataset.f;S.fav=S.fav.includes(s)?S.fav.filter(x=>x!==s):[...S.fav,s];save();render();e.stopPropagation();return}
+  const tfb=e.target.closest('[data-tf]');if(tfb){const v=+tfb.dataset.tf;if(v!==TF()){if(active.length&&!confirm('A signal is still running. Switch candles anyway? It will stop being tracked.'))return;S.tf=v;if(!EXPS().includes(S.exp))S.exp=EXPS()[0];save();location.reload()}return}
   const ex=e.target.closest('[data-e]');if(ex){S.exp=+ex.dataset.e;save();render();return}
   const dd=e.target.closest('[data-d]');if(dd){openDet(dd.dataset.d);return}
   const nv=e.target.closest('#nav button');if(nv){view=nv.dataset.v;$('#view').innerHTML='';render();return}
+  const btb=e.target.closest('[data-bt]');if(btb){if(btb.dataset.bt==='stop')btState.stop=true;else btRun();render();return}
+  const btd=e.target.closest('[data-btd]');if(btd){S.btDays=+btd.dataset.btd;save();render();return}
   const st=e.target.closest('[data-s]');if(st){S.strategy=st.dataset.s;save();$('#view').innerHTML='';render();return}
   const gg=e.target.closest('[data-g]');if(gg){S.gales=+gg.dataset.g;save();$('#view').innerHTML='';render();return}
   const mu=e.target.closest('[data-mu]');if(mu){S.mult=+mu.dataset.mu;save();$('#view').innerHTML='';render();return}
