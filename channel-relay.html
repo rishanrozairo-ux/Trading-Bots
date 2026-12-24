@@ -12,7 +12,7 @@ button{background:var(--ac);color:#04211b;border:0;border-radius:10px;padding:10
 #log div{border-bottom:1px solid var(--bd);padding:5px 0;font-size:13px;white-space:pre-wrap}
 </style></head><body>
 <h1>📡 Channel relay</h1>
-<div class="card"><div id="big" class="wait">Not logged in</div><div class="m" id="sub">Reads the Telegram channels you joined (also ones that block forwarding or their web page) and passes each new post to your own bot, where the OTC Signal Desk checks it. Keep this tab open next to Quotex.</div></div>
+<div class="card"><div style="display:flex;align-items:center;gap:10px"><div id="big" class="wait" style="flex:1">Not logged in</div><button id="pause" class="s" style="margin:0;white-space:nowrap">⏸ Pause</button></div><div class="m" id="sub">Reads the Telegram channels you joined (also ones that block forwarding or their web page) and passes each new post to your own bot, where the OTC Signal Desk checks it. Keep this tab open next to Quotex.</div></div>
 <div class="card" id="login">
 <div class="m">API ID and hash: my.telegram.org → API development tools (the same ones as your Magic Trader page). They, your login and your session stay on this device only.</div>
 <label>API ID</label><input id="aid" inputmode="numeric" autocomplete="off">
@@ -2232,13 +2232,14 @@ buffer/index.js:
 (()=>{
 const {TelegramClient,Api,StringSession,NewMessage}=GramJS,$=i=>document.getElementById(i),LS=localStorage,K=k=>'chrelay_'+k;
 const J=(k,d)=>{try{const v=JSON.parse(LS[K(k)]);return v==null?d:v}catch(e){return d}},P=(k,v)=>LS[K(k)]=JSON.stringify(v);
-let lastErr='',client=null,CH=[],last=J('last',{}),sent=J('sent',0),pending={},polling=false,pi=0;
+let paused=J('paused',false),skipped=0,lastErr='',client=null,CH=[],last=J('last',{}),sent=J('sent',0),pending={},polling=false,pi=0;
 const st=t=>$('st').textContent=t,big=(t,c)=>{$('big').textContent=t;$('big').className=c},nrm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]/g,'');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms)),floodSecs=e=>{const m=String(e&&(e.seconds||e.message)||'').match(/(\d+)/);return /flood|wait/i.test(String(e&&e.message))&&m?+m[1]:null};
 ['aid','ahash','phone','ch','bot'].forEach(k=>{if(LS[K(k)])$(k).value=LS[K(k)]});
 function ask(k){$(k+'Box').classList.remove('hide');$(k).value='';$(k).focus();return new Promise(r=>pending[k]=r)}
 function log(t,c){const L=$('log');if(L.firstChild&&L.firstChild.textContent==='Nothing yet.')L.innerHTML='';const d=document.createElement('div');d.textContent=new Date().toLocaleTimeString()+'  '+t;if(c)d.className=c;L.prepend(d);while(L.children.length>60)L.lastChild.remove()}
-function paint(){if(!client||!client.connected)return;big(CH.length&&$('bot').value.trim()?'✅ Relaying '+CH.length+' channel'+(CH.length>1?'s':'')+' · '+sent+' posts passed':'Logged in: enter channel names and your bot',CH.length?'ok':'wait')}
+function paintPause(){$('pause').textContent=paused?'▶ Resume':'⏸ Pause';$('pause').className=paused?'':'s'}
+function paint(){paintPause();if(!client||!client.connected)return;if(paused){big('⏸ Paused: channel posts are not passed to your bot'+(skipped?' · '+skipped+' skipped':''),'wait');return}big(CH.length&&$('bot').value.trim()?'✅ Relaying '+CH.length+' channel'+(CH.length>1?'s':'')+' · '+sent+' posts passed':'Logged in: enter channel names and your bot',CH.length?'ok':'wait')}
 async function findCh(){
  const names=$('ch').value.split(',').map(s=>s.trim()).filter(Boolean);if(!names.length){$('chst').textContent='Type the channel names.';return}
  $('chst').textContent='Searching your chats…';let ds=[];try{ds=await client.getDialogs({limit:300});try{ds=ds.concat(await client.getDialogs({limit:150,folder:1}))}catch(e){}}catch(e){$('chst').textContent='Could not read your chats: '+e.message;return}
@@ -2256,6 +2257,7 @@ async function relay(c,m){
  const text=(m.message||'').trim();if(!text)return;
  const bot=$('bot').value.trim();if(!bot){log('No bot username set: not passed','bad');return}
  if(Date.now()/1000-m.date>600)return;      // too old to matter
+ if(paused){skipped++;paint();return}       // paused while you trade your own strategy: skip, don't save it up
  try{await client.sendMessage(bot,{message:text.slice(0,3500)+'\n\n⟦relay|'+c.name+'|'+m.date+'⟧'});sent++;P('sent',sent);const lag=Math.round(Date.now()/1000-m.date);log(c.title+(lag>=10?` (posted ${new Date(m.date*1000).toLocaleTimeString()}, ${lag} s ago)`:'')+': '+text.split('\n').slice(0,4).join(' · ').slice(0,140),lag>=30?'wait':'ok')}
  catch(e){const s=floodSecs(e);log('Could not pass it to '+bot+': '+(s!=null?'Telegram asked to wait '+s+'s':e.message),'bad')}
  paint()}
@@ -2279,6 +2281,8 @@ $('go').onclick=()=>{for(const k of ['code','pw'])if(pending[k]&&!$(k+'Box').cla
  if(client&&client.connected)return;st('Connecting…');start().catch(e=>{const m=String(e.message||e);st('❌ '+(m==='AUTH_USER_CANCEL'&&lastErr?lastErr:m)+help(lastErr||m));big('Not logged in','bad');try{client&&client.disconnect()}catch(x){}client=null})};
 function help(m){return /PHONE_CODE_EXPIRED/.test(m)?' · the code expired: press Log in for a new one and enter it within a minute':/PHONE_NUMBER_INVALID/.test(m)?' · check the phone number (+960…)':/API_ID|HASH/.test(m)?' · check the API ID and hash':/FLOOD/.test(m)?' · Telegram asks you to wait before trying again':/PHONE_NUMBER_UNOCCUPIED/.test(m)?' · this number has no Telegram account':''}
 $('logout').onclick=async()=>{if(!confirm('Log this relay out of Telegram?'))return;try{await client.invoke(new Api.auth.LogOut())}catch(e){}delete LS[K('sess')];location.reload()};
+$('pause').onclick=()=>{paused=!paused;P('paused',paused);if(!paused)skipped=0;log(paused?'Paused: channel posts are no longer passed to your bot':'Resumed: new channel posts are passed to your bot again',paused?'wait':'ok');paint()};
+paintPause();
 $('save').onclick=()=>{['ch','bot'].forEach(k=>LS[K(k)]=$(k).value.trim());if(client&&client.connected)findCh();else $('chst').textContent='Saved. Log in to find the channels.'};
 $('test').onclick=async()=>{const bot=$('bot').value.trim();if(!client||!client.connected||!bot)return alert('Log in and enter your bot username first.');
  const d=new Date(Date.now()+150000),hh=String(d.getHours()).padStart(2,'0'),mm=String(d.getMinutes()).padStart(2,'0');
