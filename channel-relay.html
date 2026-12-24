@@ -9,9 +9,12 @@ select{width:100%;padding:10px;border-radius:10px;border:1px solid var(--bd);bac
 label{display:block;margin:8px 0 3px;color:var(--mut);font-size:13px}input{width:100%;padding:10px;border-radius:10px;border:1px solid var(--bd);background:#06161a;color:var(--tx);font-size:15px}
 button{background:var(--ac);color:#04211b;border:0;border-radius:10px;padding:10px 14px;font-weight:700;font-size:15px;margin:10px 6px 0 0;cursor:pointer}button.s{background:#1b3a40;color:var(--tx)}
 .m{color:var(--mut);font-size:13px}.hide{display:none}.ok{color:var(--ok);font-weight:700}.bad{color:var(--bad);font-weight:700}.wait{color:var(--wait);font-weight:700}
+#sig{position:sticky;top:0;z-index:5;border-radius:14px;padding:14px 16px;margin-bottom:12px;border:3px solid var(--wait);background:#221a06}#sig.up{border-color:var(--ok);background:#062417}#sig.dn{border-color:var(--bad);background:#2a0910}#sig.old{opacity:.55}
+#sig .ch{font-size:13px;color:var(--mut)}#sig .dir{font-size:34px;font-weight:800;line-height:1.1}#sig.up .dir{color:var(--ok)}#sig.dn .dir{color:var(--bad)}#sig .pr{font-size:26px;font-weight:800}#sig .tm{font-size:20px;font-weight:700;margin-top:2px}#sig .cd{font-size:15px;color:var(--wait);font-weight:700}#sig .rs{margin-top:6px;font-size:16px;font-weight:700}#sig .x{float:right;cursor:pointer;color:var(--mut);font-size:18px;padding:0 4px}
 #log div{border-bottom:1px solid var(--bd);padding:5px 0;font-size:13px;white-space:pre-wrap}
 </style></head><body>
 <h1>📡 Channel relay</h1>
+<div id="sig" class="hide"></div>
 <div class="card"><div style="display:flex;align-items:center;gap:10px"><div id="big" class="wait" style="flex:1">Not logged in</div><button id="pause" class="s" style="margin:0;white-space:nowrap">⏸ Pause</button></div><div class="m" id="sub">Reads the Telegram channels you joined (also ones that block forwarding or their web page) and passes each new post to your own bot, where the OTC Signal Desk checks it. Keep this tab open next to Quotex.</div></div>
 <div class="card" id="login">
 <div class="m">API ID and hash: my.telegram.org → API development tools (the same ones as your Magic Trader page). They, your login and your session stay on this device only.</div>
@@ -2238,6 +2241,24 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms)),floodSecs=e=>{const m=String(e&
 ['aid','ahash','phone','ch','bot'].forEach(k=>{if(LS[K(k)])$(k).value=LS[K(k)]});
 function ask(k){$(k+'Box').classList.remove('hide');$(k).value='';$(k).focus();return new Promise(r=>pending[k]=r)}
 function log(t,c){const L=$('log');if(L.firstChild&&L.firstChild.textContent==='Nothing yet.')L.innerHTML='';const d=document.createElement('div');d.textContent=new Date().toLocaleTimeString()+'  '+t;if(c)d.className=c;L.prepend(d);while(L.children.length>60)L.lastChild.remove()}
+// the newest signal as a big banner: pair, CALL / PUT, entry time and a countdown
+const CUR=new Set('USD EUR GBP JPY AUD CAD CHF NZD BRL ARS INR MXN PKR IDR BDT EGP NGN TRY COP DZD PHP ZAR SGD CNY HKD SEK NOK DKK PLN HUF CZK THB MYR KRW CLP PEN UAH KZT RUB SAR AED QAR MAD TND VND LKR'.split(' '));
+function sParse(t){let key=null,otc=false;for(const L of t.split(/\n/)){const m=L.match(/\b([A-Z]{3})\s*\/?\s*([A-Z]{3})(?:[\s_-]*\(?\s*(OTC)[a-z]?\s*\)?)?(?![A-Z])/i);if(m&&CUR.has(m[1].toUpperCase())&&CUR.has(m[2].toUpperCase())){key=m[1].toUpperCase()+'/'+m[2].toUpperCase();otc=!!m[3];break}}
+ const tm=t.match(/\b(\d{1,2}):(\d{2})(?::(\d{2}))?\b/),cp=t.match(/\b(call|put)\b/i)||t.match(/\b(buy|sell|up|down|higher|lower)\b/i);if(!key||!cp)return null;
+ const em=t.match(/\bM\s?(\d{1,2})\b/)||t.match(/\b(\d{1,2})\s*min/i);return{key,otc,exp:em?+em[1]:1,hh:tm?+tm[1]:null,mm:tm?+tm[2]:null,ss:tm?+(tm[3]||0):0,dir:/call|buy|up|higher/i.test(cp[1])?1:-1}}
+function sTime(p,post){if(p.hh==null)return null;let best=null;for(let o=-12;o<=14;o+=.5){const day=Math.floor((post+o*3600)/86400)*86400;for(const dd of[-86400,0,86400]){const T=day+dd+p.hh*3600+p.mm*60+p.ss-o*3600,g=T-post;if(g>=-120&&g<=3600&&(!best||Math.abs(g-120)<Math.abs(best-post-120)))best=T}}return best}
+let S=null;const hms=t=>new Date(t*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+function sigShow(c,m,text,ok){const p=sParse(text);
+ if(!p){if(S&&S.ch===c.title&&/\b(win|loss|lose|lost)\b/i.test(text)&&!/rate|ratio/i.test(text)){S.res=text.split('\n')[0].slice(0,60);sigPaint()}return}
+ S={ch:c.title,p,T:sTime(p,m.date),post:m.date,ok,lag:Math.round(Date.now()/1000-m.date)};sigPaint();try{navigator.vibrate&&navigator.vibrate([150,80,150])}catch(e){}}
+function sigPaint(){const el=$('sig');if(!S){el.className='hide';return}const p=S.p,now=Date.now()/1000,left=S.T?Math.ceil(S.T-now):null,done=S.T&&now>S.T+p.exp*60;
+ el.className=(p.dir>0?'up':'dn')+(done||(left!=null&&left<0&&!S.res)?' old':'');
+ el.innerHTML=`<span class="x" id="sigx">✕</span><div class="ch">${esc(S.ch)} · posted ${hms(S.post)}${S.lag>=10?` · reached here ${S.lag} s later`:''}${S.ok?'':' · <span class="bad">not passed to your bot</span>'}</div>
+ <div class="dir">${p.dir>0?'▲ CALL':'▼ PUT'}</div><div class="pr">${esc(p.key)}${p.otc?' OTC':''} <span style="font-size:16px;color:var(--mut)">M${p.exp}</span></div>
+ <div class="tm">${S.T?'Enter at '+hms(S.T):p.hh!=null?'Entry '+String(p.hh).padStart(2,'0')+':'+String(p.mm).padStart(2,'0')+' (channel time)':'Entry time not given'}</div>
+ ${left!=null?`<div class="cd">${left>0?'in '+Math.floor(left/60)+':'+String(left%60).padStart(2,'0'):done?'trade ended':left>-p.exp*60?'in the trade':'entry passed'}</div>`:''}${S.res?`<div class="rs">Channel posted: ${esc(S.res)}</div>`:''}`;
+ $('sigx').onclick=()=>{S=null;sigPaint()}}
+setInterval(()=>{if(S)sigPaint()},500);
 function paintPause(){$('pause').textContent=paused?'▶ Resume':'⏸ Pause';$('pause').className=paused?'':'s'}
 function paint(){paintPause();if(!client||!client.connected)return;if(paused){big('⏸ Paused: channel posts are not passed to your bot'+(skipped?' · '+skipped+' skipped':''),'wait');return}big(CH.length&&$('bot').value.trim()?'✅ Relaying '+CH.length+' channel'+(CH.length>1?'s':'')+' · '+sent+' posts passed':'Logged in: enter channel names and your bot',CH.length?'ok':'wait')}
 async function findCh(){
@@ -2258,8 +2279,8 @@ async function relay(c,m){
  const bot=$('bot').value.trim();if(!bot){log('No bot username set: not passed','bad');return}
  if(Date.now()/1000-m.date>600)return;      // too old to matter
  if(paused){skipped++;paint();return}       // paused while you trade your own strategy: skip, don't save it up
- try{await client.sendMessage(bot,{message:text.slice(0,3500)+'\n\n⟦relay|'+c.name+'|'+m.date+'⟧'});sent++;P('sent',sent);const lag=Math.round(Date.now()/1000-m.date);log(c.title+(lag>=10?` (posted ${new Date(m.date*1000).toLocaleTimeString()}, ${lag} s ago)`:'')+': '+text.split('\n').slice(0,4).join(' · ').slice(0,140),lag>=30?'wait':'ok')}
- catch(e){const s=floodSecs(e);log('Could not pass it to '+bot+': '+(s!=null?'Telegram asked to wait '+s+'s':e.message),'bad')}
+ try{await client.sendMessage(bot,{message:text.slice(0,3500)+'\n\n⟦relay|'+c.name+'|'+m.date+'⟧'});sigShow(c,m,text,true);sent++;P('sent',sent);const lag=Math.round(Date.now()/1000-m.date);log(c.title+(lag>=10?` (posted ${new Date(m.date*1000).toLocaleTimeString()}, ${lag} s ago)`:'')+': '+text.split('\n').slice(0,4).join(' · ').slice(0,140),lag>=30?'wait':'ok')}
+ catch(e){sigShow(c,m,text,false);const s=floodSecs(e);log('Could not pass it to '+bot+': '+(s!=null?'Telegram asked to wait '+s+'s':e.message),'bad')}
  paint()}
 async function onLive(ev){try{const m=ev.message,c=m&&CH.find(x=>x.id===String(ev.chatId));if(c)await relay(c,m)}catch(e){console.error(e)}}
 async function poll(){if(!CH.length||polling||!client||!client.connected)return;polling=true;const c=CH[pi++%CH.length];
