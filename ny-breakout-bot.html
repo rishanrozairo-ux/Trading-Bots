@@ -104,7 +104,7 @@ let wakeLock=null;async function keepAwake(on){try{if(on&&'wakeLock'in navigator
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&S.auto)keepAwake(true)});
 
 /* ================= price feed (public) ================= */
-let pub=null,pubOk=false,K=[],q=null,qT=0,prevQ=null,PQ={},PQerr='',feedErr='';
+let lastTick=0,pub=null,pubOk=false,K=[],q=null,qT=0,prevQ=null,PQ={},PQerr='',feedErr='';
 const sendP=o=>{if(pub&&pub.readyState===1){pub.send(JSON.stringify(o));return true}return false};
 function connectPub(){
   if(pub){pub.onclose=null;try{pub.close()}catch(e){}}
@@ -125,6 +125,7 @@ function onFeed(m){
     const ep=+o.epoch;offset=ep-Date.now()/1000;prevQ=q;q=+o.close;qT=ep;
     const ct=+o.open_time||Math.floor(ep/300)*300,k={t:ct,o:+o.open,h:+o.high,l:+o.low,c:+o.close},last=K.at(-1);
     if(last&&last.t===ct)Object.assign(last,k);else if(!last||ct>last.t){K.push(k);if(K.length>600)K.shift();if(last)onClosed(last)}
+    lastTick=Date.now()
     paperTick();return}
   if(t==='proposal'&&!m.req_id){PQ={payout:+m.proposal.payout,ask:+m.proposal.ask_price};PQerr='';return}
 }
@@ -141,6 +142,7 @@ function scanToday(){const T0=T0of(now()),day=dayOf(T0),key=dkey(day);if(DAYS[ke
     const dir=c.c>R.H?1:c.c<R.L?-1:0;if(dir){DAYS[key]={dir,t:c.t+300,H:R.H,L:R.L,missed:true};save();return}}
   if(now()>=T0+WIN_M*60){DAYS[key]={none:true,H:R.H,L:R.L};save()}}
 function onClosed(c){
+  if(c.done)return;c.done=true;
   const T0=T0of(c.t),day=dayOf(T0),key=dkey(day);
   render();if(c.t<T0+RANGE_M*60||c.t>=T0+WIN_M*60||DAYS[key])return;
   const R=rangeOf(T0);if(!R)return;
@@ -159,11 +161,12 @@ const HD=()=>({Authorization:'Bearer '+LOGIN.pat,'Deriv-App-ID':LOGIN.appId});
 const errText=j=>{const e=j&&(j.errors||j.error);if(!e)return'';if(Array.isArray(e))return e.map(x=>x.message||x.detail||x.code||JSON.stringify(x)).join('; ');return e.message||e.detail||JSON.stringify(e).slice(0,160)};
 const friendly=m=>/failed to fetch|networkerror|load failed/i.test(m)?'Could not reach Deriv (check internet)':m;
 async function connectAccount(){
-  LOGIN.appId=($('#appId')||{}).value||LOGIN.appId;LOGIN.pat=($('#pat')||{}).value||LOGIN.pat;
+  const ap=(($('#appId')||{}).value||'').replace(/\s+/g,''),pt=(($('#pat')||{}).value||'').replace(/\s+/g,'');   // pasted text often carries a space or line break
+  if(ap)LOGIN.appId=ap;if(pt)LOGIN.pat=pt;
   if(!LOGIN.pat||!LOGIN.appId){acctErr='Enter your App ID and API token';renderAcct();return}
   connecting=true;acctErr='';renderAcct();
   try{const r=await fetch(API,{headers:HD()});let j={};try{j=await r.json()}catch(e){}
-    if(!r.ok)throw new Error(errText(j)||('HTTP '+r.status));
+    if(!r.ok)throw new Error((r.status===401||r.status===403?'Deriv refused the login (HTTP '+r.status+'). Check that the App ID is the one your Volatility bot uses, and that the token is a Personal Access Token with Trade access, copied whole. ':'')+(errText(j)||(r.status===401||r.status===403?'':'HTTP '+r.status)));
     const l=Array.isArray(j.data)?j.data:j.data?[j.data]:[];
     ACCTS=l.map(a=>({id:String(a.account_id),type:String(a.account_type||'').toLowerCase(),bal:+a.balance,cur:a.currency||'USD'}));
     if(!ACCTS.length)throw new Error('No options accounts found for this token');
@@ -258,7 +261,7 @@ function render(){
     const live=open.entry!=null&&q!=null?(open.dir>0?q>open.entry:q<open.entry):null;
     body=`<div class="kv"><div><small>Stake${open.step?' · gale '+open.step:''}</small><b>${money(open.stake)}</b></div><div><small>Entry</small><b>${f(open.entry)}</b></div><div><small>Now</small><b class="${live==null?'':live?'up-t':'dn-t'}">${f(q)}</b></div></div>
       <div class="note">${open.kind==='live'?(open.cid?`Deriv contract #${esc(open.cid)}`:'Buying…'):'Paper trade (no money)'} · ends ${open.xT?hms(open.xT):'–'}</div>`}
-  else if(n<T0){head=`Range starts in ${mmss(T0-n)}`;body=`<div class="note">At ${hm(T0)} the bot records the high and low of the next 15 minutes (${hm(T0)}–${hm(rEnd)}), then waits until ${hm(wEnd)} for a 5m candle to close beyond them.</div>`}
+  else if(n<T0){head=S.auto?`<span class="up-t">Armed</span> · range starts in ${mmss(T0-n)}`:`Range starts in ${mmss(T0-n)}`;body=`<div class="note">${S.auto?'Auto-trade is on: you can leave it now, the bot trades by itself at the breakout. Keep this tab open, the screen on and the phone charging. ':'Press Start auto-trade any time before; it waits for the time by itself. '}At ${hm(T0)} the bot records the high and low of the next 15 minutes (${hm(T0)}–${hm(rEnd)}), then waits until ${hm(wEnd)} for a 5m candle to close beyond them.</div>`}
   else if(n<rEnd||!R){head=`Building the range · ${mmss(rEnd-n)}`;const rg=K.filter(x=>x.t>=T0&&x.t<rEnd);
     body=`<div class="kv"><div><small>High so far</small><b>${rg.length?f(Math.max(...rg.map(x=>x.h))):'–'}</b></div><div><small>Low so far</small><b>${rg.length?f(Math.min(...rg.map(x=>x.l))):'–'}</b></div><div><small>Now</small><b>${f(q)}</b></div></div>`}
   else if(d&&d.dir){const tr=HIST.filter(h=>h.day===day&&h.sym===S.sym),pl=r2(tr.reduce((s,h)=>s+h.profit,0));
@@ -323,6 +326,23 @@ async function btRun(){if(btBusy)return;btBusy=true;btOut=`<p class="mut">Downlo
     cs=cs.filter(x=>x.t>=start);const got=cs.length?Math.round((cs.at(-1).t-cs[0].t)/86400):0;
     btOut=(got<btDaysN*0.8?`<div class="warnbox">You asked for ${btDaysN} days; Deriv gave about ${got}.</div>`:'')+btReport(cs)}catch(e){btOut=`<div class="warnbox">${esc(e.message)}</div>`}
   finally{if(k)k.close();btBusy=false;renderBt()}}
+/* history from files: HistData.com (1-minute, New York standard time, no daylight saving) or Dukascopy (GMT) CSV; bars are combined into 5m candles */
+function parseHist(text){const B=new Map();let n=0,fmt='';
+  const add=(t,o,h,l,c)=>{if(!isFinite(t)||!(o>0))return;const k=Math.floor(t/300)*300;let b=B.get(k);if(!b){b={t:k,o,h,l,c,f:t,z:t};B.set(k,b)}else{if(t<b.f){b.f=t;b.o=o}if(t>=b.z){b.z=t;b.c=c}b.h=Math.max(b.h,h);b.l=Math.min(b.l,l)}n++};
+  for(const ln of text.split(/\r?\n/)){let m;
+    if(m=ln.match(/^(\d{4})(\d{2})(\d{2})\s+(\d{2})(\d{2})(\d{2});([\d.]+);([\d.]+);([\d.]+);([\d.]+)/)){fmt='HistData (New York standard time)';add(Date.UTC(+m[1],m[2]-1,+m[3],+m[4],+m[5],+m[6])/1000+5*3600,+m[7],+m[8],+m[9],+m[10])}
+    else if(m=ln.match(/^(\d{4})\.(\d{2})\.(\d{2}),(\d{2}):(\d{2}),([\d.]+),([\d.]+),([\d.]+),([\d.]+)/)){fmt='HistData MT4 (New York standard time)';add(Date.UTC(+m[1],m[2]-1,+m[3],+m[4],+m[5])/1000+5*3600,+m[6],+m[7],+m[8],+m[9])}
+    else if(m=ln.match(/^(\d{2})\.(\d{2})\.(\d{4})\s+(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:\s*GMT([+-])(\d{2})(\d{2}))?,([\d.]+),([\d.]+),([\d.]+),([\d.]+)/)){fmt='Dukascopy (GMT)';const off=m[7]?(m[7]==='+'?1:-1)*(+m[8]*3600+ +m[9]*60):0;add(Date.UTC(+m[3],m[2]-1,+m[1],+m[4],+m[5],+m[6])/1000-off,+m[10],+m[11],+m[12],+m[13])}
+    else if(m=ln.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?Z?,([\d.]+),([\d.]+),([\d.]+),([\d.]+)/)){fmt='date,open,high,low,close (GMT)';add(Date.UTC(+m[1],m[2]-1,+m[3],+m[4],+m[5],+(m[6]||0))/1000,+m[7],+m[8],+m[9],+m[10])}}
+  return{B,n,fmt}}
+let fileBars=new Map(),fileInfo='';
+async function btFiles(files){if(btBusy)return;btBusy=true;btOut='<p class="mut">Reading files…</p>';renderBt();
+  try{const fm=new Set();for(const f of files){if(/\.zip$/i.test(f.name))throw new Error(f.name+' is a zip: unzip it first (Files app → tap the zip → Extract), then pick the .csv inside');
+      const r=parseHist(await f.text());if(r.fmt)fm.add(r.fmt);for(const [k,b] of r.B)fileBars.set(k,b)}
+    if(!fileBars.size)throw new Error('No price rows recognised. Use HistData.com "Generic ASCII" 1-minute files or a Dukascopy CSV export.');
+    const cs=[...fileBars.values()].sort((a,b)=>a.t-b.t);fileInfo=`${[...fm].join(', ')} · ${cs.length.toLocaleString()} five-minute candles`;
+    btOut=`<div class="note">From your files: ${esc(fileInfo)}. Make sure the files are ${esc(pName(S.sym))}: the bot cannot tell the pair from the numbers.</div>`+btReport(cs)}
+  catch(e){btOut=`<div class="warnbox">${esc(e.message)}</div>`}finally{btBusy=false;renderBt()}}
 function btDays(cs){const C=new Map(cs.map(x=>[x.t,x])),span=(t,m)=>{const a=[];for(let i=0;i<m/5;i++){const x=C.get(t+i*300);if(!x)return null;a.push(x)}return a},out=[];
   const d0=Math.floor((cs[0].t+MVT)/86400)*86400-MVT,d1=cs.at(-1).t;
   for(let d=d0;d<=d1;d+=86400){const T0=d+S.startM*60,rg=span(T0,RANGE_M);if(!rg)continue;const H=Math.max(...rg.map(x=>x.h)),L=Math.min(...rg.map(x=>x.l));
@@ -341,24 +361,27 @@ function btReport(cs){if(cs.length<500)return'<div class="warnbox">Not enough ca
     <div class="note">${D.length} breakout days, ${new Date(cs[0].t*1000).toLocaleDateString()}–${new Date(cs.at(-1).t*1000).toLocaleDateString()}, at ${Math.round(p*100)}% payout (break-even ${(be()*100).toFixed(1)}% without gale). First trade: first half ${half(D.slice(0,mid))}, second half ${half(D.slice(mid))}. Worst drop with your gale setting: −${money(worst)} per $1 stake.</div>
     <div class="note">${D.slice(-30).map(x=>{const k=x.res.indexOf('W');return`<span class="pill ${k>=0&&k<=+S.gales?'pW':'pL'}" title="${x.day}">${x.dir>0?'▲':'▼'}${x.res.slice(0,+S.gales+1).join('')}</span>`}).join(' ')}</div>
     <div class="note">A gale turns many small losses into fewer, bigger ones; it does not create an edge. About 21 trading days a month: 60 days is too few to prove anything, a year (about 250 trades) says much more.</div>`}
-function renderBt(){$('#bt').innerHTML=`<div class="mut" style="font-size:13px">Runs this exact setup (your pair, start time, payout and gale multiplier) on Deriv's past 5m candles, with no gale, 1 gale and 2 gales.</div><div class="seg" style="margin-top:10px">${[60,180,365].map(d=>`<button data-btd="${d}" class="${btDaysN===d?'on':''}">${d===365?'1 year':d===180?'6 months':'60 days'}</button>`).join('')}</div><button class="btn sec" data-a="bt" ${btBusy?'disabled':''}>${btBusy?'Checking…':`Check last ${btDaysN===365?'year':btDaysN===180?'6 months':'60 days'}`}</button>${btOut}`}
+function renderBt(){$('#bt').innerHTML=`<div class="mut" style="font-size:13px">Runs this exact setup (your pair, start time, payout and gale multiplier) on Deriv's past 5m candles, with no gale, 1 gale and 2 gales.</div><div class="seg" style="margin-top:10px">${[60,180,365].map(d=>`<button data-btd="${d}" class="${btDaysN===d?'on':''}">${d===365?'1 year':d===180?'6 months':'60 days'}</button>`).join('')}</div><button class="btn sec" data-a="bt" ${btBusy?'disabled':''}>${btBusy?'Checking…':`Check last ${btDaysN===365?'year':btDaysN===180?'6 months':'60 days'}`}</button>
+  <div class="note" style="margin-top:12px"><b>More than Deriv keeps?</b> Download free 1-minute history from <b>histdata.com</b> (Download free data → Generic ASCII → M1 → ${esc(pName(S.sym))} → one zip per year), unzip it in the Files app, then pick the .csv here. You can pick several years at once. Dukascopy CSV exports work too.</div>
+  <label class="btn sec" style="display:block;text-align:center">Pick history file(s)<input type="file" accept=".csv,.txt,text/csv,text/plain" multiple hidden id="histFile"></label>${fileBars.size?`<button class="btn sec" data-a="fclear">Forget loaded files</button>`:''}${btOut}`}
 
 /* ================= events ================= */
 document.addEventListener('click',e=>{
   const a=e.target.closest('[data-a]');if(a){const k=a.dataset.a;
-    if(k==='auto')toggleAuto();else if(k==='connect')connectAccount();else if(k==='logout')logout();else if(k==='bt')btRun();
+    if(k==='auto')toggleAuto();else if(k==='connect')connectAccount();else if(k==='logout')logout();else if(k==='bt')btRun();else if(k==='fclear'){fileBars=new Map();fileInfo='';btOut='';renderBt()}
     else if(k==='clear'&&confirm('Clear all results for '+pName(S.sym)+'?')){HIST=HIST.filter(h=>h.sym!==S.sym);save();render();renderAcct()}return}
   const bd=e.target.closest('[data-btd]');if(bd){if(btBusy)return;btDaysN=+bd.dataset.btd;try{localStorage.setItem('nyb_btd',btDaysN)}catch(x){}renderBt();return}
   const g=e.target.closest('[data-gale]');if(g){S.gales=+g.dataset.gale;save();renderSet();render();return}
   const md=e.target.closest('[data-mode]');if(md){if(S.auto){toast('Stop auto-trade first');return}S.mode=md.dataset.mode;save();quote();renderSet();render();if(S.mode==='live'&&!acct)toast('Connect your Deriv account below');return}
 });
 document.addEventListener('change',e=>{const id=e.target.id;
-  if(id==='sym'){if(S.auto||open){toast('Stop auto-trade first');e.target.value=S.sym;return}S.sym=e.target.value;save();connectPub();btOut='';renderBt()}
+  if(id==='sym'){if(S.auto||open){toast('Stop auto-trade first');e.target.value=S.sym;return}S.sym=e.target.value;save();connectPub();btOut='';fileBars=new Map();renderBt()}
   else if(id==='start'){const[h,m]=e.target.value.split(':').map(Number);if(isFinite(h)&&isFinite(m)){S.startM=h*60+m;save();btOut='';renderBt()}}
   else if(id==='stake'){S.stake=Math.max(0.35,+e.target.value||1);save();quote();renderSet()}
   else if(id==='gm'){S.gMult=Math.max(1,+e.target.value||2);save();renderSet()}
+  else if(id==='histFile'){const fs=[...e.target.files];e.target.value='';if(fs.length)btFiles(fs);return}
   else if(id==='sound')S.sound=e.target.checked;
-  else if(id==='saveT'){S.save=e.target.checked;LOGIN.appId=$('#appId').value;LOGIN.pat=$('#pat').value}
+  else if(id==='saveT'){S.save=e.target.checked;const ap=$('#appId').value.replace(/\s+/g,''),pt=$('#pat').value.replace(/\s+/g,'');if(ap)LOGIN.appId=ap;if(pt)LOGIN.pat=pt}
   else if(id==='allowReal')S.allowReal=e.target.checked;
   else if(id==='gateT')S.gate=e.target.checked;
   else if(id==='acctSel'){if(S.auto){toast('Stop auto-trade first');renderAcct();return}acct=ACCTS.find(a=>a.id===e.target.value)||acct;S.acct=acct.id;openTrading()}
@@ -368,6 +391,8 @@ renderSet();renderAcct();renderBt();connectPub();render();
 if(S.auto)keepAwake(true);
 if(LOGIN.pat&&LOGIN.appId&&S.save)connectAccount();
 setInterval(render,1000);
+// at the exact close of each 5m candle (server time), judge it with its last price; keeps the entry on time even if the next tick is late
+setInterval(()=>{const L=K.at(-1);if(L&&!L.done&&now()>=L.t+300&&Date.now()-lastTick<120000&&now()<L.t+330)onClosed(L)},250);
 </script>
 </body>
 </html>
