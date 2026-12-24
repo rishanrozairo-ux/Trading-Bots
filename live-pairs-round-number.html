@@ -134,7 +134,7 @@ const SESSIONS=[
   {name:'Quiet hours',mvt:'02:00–05:00',from:21,to:24,pairs:[]}];
 const $=s=>document.querySelector(s);
 const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let S={reOn:true,reMode:'highlight',reWin:3,reSame:true,strategy:'score',exp:1,minConf:7,payout:82,sound:true,fav:[],gales:0,mult:0,skipHour:true,skipHalf:false,news:'',newsWin:10,pre:true,fsPre:true,fsSig:true,notif:false,newsImp:'high',newsDay:'',newsSrc:'',newsEv:[],body:1.2,wick:0.3,vmin:0.7,vmax:2,rStep:0,rTol:2,rRsi:'room',rTrend:false,rStrong:false,dTol:0,dMin:5,dStrong:false,tf:60,btDays:30,orbStart:480,orbWin:240,fTrend:'sig',f3:true};
+let S={reOn:true,reMode:'highlight',reWin:3,reSame:true,strategy:'score',exp:1,minConf:7,payout:82,sound:true,fav:[],gales:0,mult:0,skipHour:true,skipHalf:false,news:'',newsWin:10,pre:true,fsPre:true,fsSig:true,notif:false,newsImp:'high',newsDay:'',newsSrc:'',newsEv:[],body:1.2,wick:0.3,vmin:0.7,vmax:2,rStep:0,rTol:2,rRsi:'room',rTrend:false,rStrong:false,dTol:0,dMin:5,dStrong:false,tf:60,btDays:30,orbStart:480,orbWin:240,orbRange:15,orbBar:5,fTrend:'sig',f3:true};
 const KS='lprn_set',KL='lprn_log';
 try{const own=localStorage.getItem(KS);Object.assign(S,JSON.parse(own||localStorage.getItem('lpo_set')||'{}'));if(!own){S.strategy='round';S.exp=3}}catch(e){}
 let LOG=[];try{LOG=JSON.parse(localStorage.getItem(KL)||localStorage.getItem('lpo_log')||'[]')}catch(e){}
@@ -465,16 +465,17 @@ async function btLoad(k,sym,days,tf){const key=sym+'|'+tf+'|'+days;if(btData[key
 const btWil=(w,n)=>{if(!n)return[0,1];const z=1.96,p=w/n,d=1+z*z/n,c=(p+z*z/(2*n))/d,h=z*Math.sqrt(p*(1-p)/n+z*z/(4*n*n))/d;return[c-h,c+h]};
 /* opening-range breakout: the first 30 minutes of the day set a range; the first 15m candle that closes beyond it gives the direction; the trade is the next 15m candle */
 const ORB_STARTS=[[480,'London open','13:00'],[810,'New York open','18:30'],[0,'Deriv day (00:00 GMT)','05:00']];
-async function btEval(sym,info,cs,tf,out){const per=900/tf,need=per,Q=new Map();
-  for(const x of cs){const k=Math.floor(x.t/900)*900;let q=Q.get(k);if(!q){q={t:k,o:x.o,h:x.h,l:x.l,c:x.c,n:0,last:-1};Q.set(k,q)}
-    if(x.t<q.last)continue;q.h=Math.max(q.h,x.h);q.l=Math.min(q.l,x.l);q.c=x.c;q.last=x.t;q.n++}
-  const full=t=>{const q=Q.get(t);return q&&q.n>=need?q:null},st=+S.orbStart||0,win=+S.orbWin||240;
+async function btEval(sym,info,cs,tf,out){const C5=new Map(cs.map(x=>[x.t,x])),Q=new Map();
+  for(const x of cs){const k=Math.floor(x.t/900)*900;let q=Q.get(k);if(!q){q={t:k,o:x.o,h:x.h,l:x.l,c:x.c,n:0};Q.set(k,q)}q.h=Math.max(q.h,x.h);q.l=Math.min(q.l,x.l);q.c=x.c;q.n++}
+  const st=+S.orbStart||0,win=+S.orbWin||240,RM=+S.orbRange||15,BM=+S.orbBar||5,TM=15;
+  const bar=t=>{if(BM===5)return C5.get(t)||null;const q=Q.get(t);return q&&q.n>=3?q:null};
+  const span=(t,m)=>{const a=[];for(let k=0;k<m/5;k++){const x=C5.get(t+k*300);if(!x)return null;a.push(x)}return a};
   const d0=Math.floor(cs[0].t/86400)*86400,d1=cs.at(-1).t;
-  for(let d=d0;d<=d1;d+=86400){const T0=d+st*60,a=full(T0),b=full(T0+900);if(!a||!b)continue;
-    const H=Math.max(a.h,b.h),L=Math.min(a.l,b.l);
-    for(let k=2;k*15<=win;k++){const q=full(T0+k*900);if(!q)continue;const dir=q.c>H?1:q.c<L?-1:0;if(!dir)continue;
-      const tr=full(T0+(k+1)*900);if(!tr)break;const x=tr.c-tr.o;
-      out.push({sym,name:info.name,day:mvtDay(T0),d:dir,T:q.t+900,res:x===0?'D':(x>0)===(dir>0)?'W':'L',H,L});break}}}
+  for(let d=d0;d<=d1;d+=86400){const T0=d+st*60,rg=span(T0,RM);if(!rg)continue;
+    const H=Math.max(...rg.map(x=>x.h)),L=Math.min(...rg.map(x=>x.l));
+    for(let t=T0+RM*60;t<T0+win*60;t+=BM*60){const q=bar(t);if(!q)continue;const dir=q.c>H?1:q.c<L?-1:0;if(!dir)continue;
+      const tr=span(t+BM*60,TM);if(!tr)break;const x=tr.at(-1).c-tr[0].o;   // entry at the next candle's open, out 15 minutes later
+      out.push({sym,name:info.name,day:mvtDay(T0),d:dir,T:t+BM*60,res:x===0?'D':(x>0)===(dir>0)?'W':'L',H,L});break}}}
 function btReport(R,o){const p=S.payout/100,be=1/(1+p),pl=r=>r==='W'?p:r==='L'?-1:0,f2=v=>(v>=0?'+':'')+v.toFixed(2);
   const st=(a,rv)=>{const W=rv?'L':'W',Lx=rv?'W':'L',w=a.filter(x=>x.res===W).length,n=w+a.filter(x=>x.res===Lx).length;return{w,n,r:n?w/n:0,ci:btWil(w,n)}};
   const verdict=x=>!x.n?'–':x.ci[0]>be?'<b class="up-t">edge likely</b>':x.ci[1]<be?'<b class="dn-t">no edge</b>':'<b style="color:var(--gold)">not proven</b>';
@@ -493,7 +494,7 @@ function btReport(R,o){const p=S.payout/100,be=1/(1+p),pl=r=>r==='W'?p:r==='L'?-
   <p style="font-size:14px;margin:6px 0 4px"><b>Every pair, one trade each a day</b>: ${pct(A)} · ${verdict(A)}<br><small class="mut">First half ${h1.n?(h1.r*100).toFixed(1)+'%':'–'}, second half ${h2.n?(h2.r*100).toFixed(1)+'%':'–'}${h1.n&&h2.n&&((h1.r>be)!==(h2.r>be))?' (the halves disagree: treat it as luck)':''} · reversed ${pct(Ar)}</small></p>
   <div class="lbl" style="margin-top:12px">DAY BY DAY</div><table style="width:100%;border-collapse:collapse;font-size:13px"><tr class="mut" style="font-size:11px"><td>Day</td><td>First breakout</td><td style="text-align:center">Result</td><td style="text-align:right">Running P/L</td><td style="text-align:right">All pairs W–L · P/L</td></tr>${rows}</table>
   <div class="lbl" style="margin-top:12px">BY PAIR</div><table style="width:100%;border-collapse:collapse;font-size:13px"><tr class="mut" style="font-size:11px"><td>Pair</td><td style="text-align:center">Win rate</td><td style="text-align:center">Trades</td><td style="text-align:right">P/L per $1</td></tr>${pp}</table>
-  <p class="mut" style="font-size:12px;margin:8px 0 0">${o.pairs} pairs · ${days.length} trading days · day starts at ${S0[2]} Maldives time (${S0[1]}). Range = high and low of the first 30 minutes; breakout = the first 15m candle within ${(+S.orbWin||240)/60} hours that closes beyond it; trade = the next 15m candle, entry at its open, no gale. Green = whole 95% range above break-even ${(be*100).toFixed(1)}% (at ${S.payout}% payout), red = whole range below, gold = not proven. Deriv's prices; past results do not promise future ones.</p>`}
+  <p class="mut" style="font-size:12px;margin:8px 0 0">${o.pairs} pairs · ${days.length} trading days · day starts at ${S0[2]} Maldives time (${S0[1]}). Range = high and low of the first ${+S.orbRange||15} minutes; breakout = the first ${+S.orbBar||5}m candle within ${(+S.orbWin||240)/60} hours that closes beyond it; trade = 15 minutes from the next candle's open${(+S.orbBar||5)===5?' (3 five-minute candles)':''}, no gale. Green = whole 95% range above break-even ${(be*100).toFixed(1)}% (at ${S.payout}% payout), red = whole range below, gold = not proven. Deriv's prices; past results do not promise future ones.</p>`}
 async function btRun(){if(btState.run)return;btState={run:true,prog:'Connecting to Deriv…',html:'',stop:false};render();
   const tf=300,days=+S.btDays||30,R=[];let k=null,np=0,nc=0;BT=true;
   try{k=await btSock();const as=await k.ask({active_symbols:'brief'});
@@ -505,7 +506,8 @@ async function btRun(){if(btState.run)return;btState={run:true,prog:'Connecting 
     btState.html=R.length?btReport(R,{pairs:np,candles:nc,days}):'<p class="mut">No signals found in that period.</p>';btState.prog=btState.stop?'Stopped: results so far.':'Done.';
   }catch(e){btState.prog='Stopped: '+e.message;if(R.length)btState.html=btReport(R,{pairs:np,candles:nc,days})}
   finally{BT=false;btState.run=false;if(k)k.close();render()}}
-function btHTML(){return`<div class="lbl">BACKTEST: OPENING-RANGE BREAKOUT (DERIV)</div><div class="card"><div class="mut" style="font-size:13px">The first 30 minutes of the day set a high and a low. The first 15m candle after that which closes above the high (CALL) or below the low (PUT) gives the trade: the next 15m candle. One trade a day, scored on past 5m candles of every pair.</div>
+function btHTML(){return`<div class="lbl">BACKTEST: OPENING-RANGE BREAKOUT (DERIV)</div><div class="card"><div class="mut" style="font-size:13px">The first ${+S.orbRange||15} minutes of the day set a high and a low. The first ${+S.orbBar||5}m candle after that which closes above the high (CALL) or below the low (PUT) gives the trade: 15 minutes from the next candle's open. One trade a day, scored on past 5m candles of every pair.</div>
+  <div class="mut" style="font-size:12px;margin-top:8px">Opening range · breakout candle</div><div class="chips">${[15,30].map(m=>`<button data-orr="${m}" class="${(+S.orbRange||15)===m?'on':''}">First ${m} min</button>`).join('')}<span style="width:8px"></span>${[5,15].map(m=>`<button data-orbb="${m}" class="${(+S.orbBar||5)===m?'on':''}">${m}m breakout candle</button>`).join('')}</div>
   <div class="mut" style="font-size:12px;margin-top:8px">Day starts at (Maldives time)</div><div class="chips">${ORB_STARTS.map(z=>`<button data-orb="${z[0]}" class="${(+S.orbStart||0)===z[0]?'on':''}">${z[2]} ${z[1]}</button>`).join('')}</div>
   <div class="chips">${[7,14,30,60].map(d=>`<button data-btd="${d}" class="${+S.btDays===d?'on':''}">${d} days</button>`).join('')}</div>
   <button class="btn" data-bt="${btState.run?'stop':'run'}">${btState.run?'Stop':'Run backtest'}</button>${btState.prog?`<p class="mut" style="font-size:13px;margin:8px 0 0">${esc(btState.prog)}</p>`:''}${btState.html}</div>`}
@@ -704,6 +706,8 @@ document.addEventListener('click',e=>{
   const dd=e.target.closest('[data-d]');if(dd){openDet(dd.dataset.d);return}
   const nv=e.target.closest('#nav button');if(nv){view=nv.dataset.v;$('#view').innerHTML='';render();return}
   const btb=e.target.closest('[data-bt]');if(btb){if(btb.dataset.bt==='stop')btState.stop=true;else btRun();render();return}
+  const orr=e.target.closest('[data-orr]');if(orr){S.orbRange=+orr.dataset.orr;save();render();return}
+  const orbb=e.target.closest('[data-orbb]');if(orbb){S.orbBar=+orbb.dataset.orbb;save();render();return}
   const orb=e.target.closest('[data-orb]');if(orb){S.orbStart=+orb.dataset.orb;save();render();return}
   const btd=e.target.closest('[data-btd]');if(btd){S.btDays=+btd.dataset.btd;save();render();return}
   const st=e.target.closest('[data-s]');if(st){S.strategy=st.dataset.s;save();$('#view').innerHTML='';render();return}
