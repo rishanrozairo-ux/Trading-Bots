@@ -11,6 +11,7 @@ button{background:var(--ac);color:#04211b;border:0;border-radius:10px;padding:10
 .m{color:var(--mut);font-size:13px}.hide{display:none}.ok{color:var(--ok);font-weight:700}.bad{color:var(--bad);font-weight:700}.wait{color:var(--wait);font-weight:700}
 #sig{position:sticky;top:0;z-index:5;border-radius:14px;padding:14px 16px;margin-bottom:12px;border:3px solid var(--wait);background:#221a06}#sig.up{border-color:var(--ok);background:#062417}#sig.dn{border-color:var(--bad);background:#2a0910}#sig.old{opacity:.55}
 #sig .ch{font-size:13px;color:var(--mut)}#sig .dir{font-size:34px;font-weight:800;line-height:1.1}#sig.up .dir{color:var(--ok)}#sig.dn .dir{color:var(--bad)}#sig .pr{font-size:26px;font-weight:800}#sig .tm{font-size:20px;font-weight:700;margin-top:2px}#sig .cd{font-size:15px;color:var(--wait);font-weight:700}#sig .rs{margin-top:6px;font-size:16px;font-weight:700}#sig .x{float:right;cursor:pointer;color:var(--mut);font-size:18px;padding:0 4px}
+#pickList label{display:flex;gap:8px;align-items:center;margin:0;padding:7px 2px;border-bottom:1px solid var(--bd);color:var(--tx);font-size:15px;cursor:pointer}#pickList input{width:auto;margin:0;transform:scale(1.3)}
 #log div{border-bottom:1px solid var(--bd);padding:5px 0;font-size:13px;white-space:pre-wrap}
 </style></head><body>
 <h1>📡 Channel relay</h1>
@@ -29,7 +30,8 @@ button{background:var(--ac);color:#04211b;border:0;border-radius:10px;padding:10
 <div class="card">
 <label>Channel names as you see them in Telegram, separated by commas</label><input id="ch" placeholder="QUOTEX SIGNALS BOT 1M">
 <label>Your bot's username (the bot linked to the Signal Desk)</label><input id="bot" placeholder="@your_bot">
-<button id="save" class="s">Save and find channels</button> <button id="test" class="s">Send a test</button>
+<button id="save" class="s">Save and find channels</button> <button id="test" class="s">Send a test</button> <button id="pick" class="s">📋 Pick from my channels</button>
+<div id="pickBox" class="hide" style="margin-top:10px"><input id="pickQ" placeholder="Filter the list (optional)" autocomplete="off"><div id="pickList" style="max-height:340px;overflow:auto;margin-top:6px;border:1px solid var(--bd);border-radius:10px;padding:4px 8px"></div><button id="pickUse">Use the ticked channels</button> <button id="pickX" class="s">Close</button></div>
 <div id="chst" class="m" style="margin-top:6px;white-space:pre-line"></div>
 </div>
 <div class="card"><b>Analyse channel history</b><div class="m">Reads the channels' past posts and their own RESULT / WIN / LOSS posts. Past Quotex prices are not available, so this trusts what the channel posted; signals with no result post are shown apart.</div>
@@ -2272,13 +2274,16 @@ const paintSnd=()=>{$('snd').textContent=snd?'🔔 Sound on':'🔕 Sound off'};p
 $('snd').onclick=()=>{snd=!snd;P('snd',snd);paintSnd();if(snd)beep(1)};
 function paintPause(){$('pause').textContent=paused?'▶ Resume':'⏸ Pause';$('pause').className=paused?'':'s'}
 function paint(){paintPause();if(!client||!client.connected)return;if(paused){big('⏸ Paused: channel posts are not passed to your bot'+(skipped?' · '+skipped+' skipped':''),'wait');return}big(CH.length&&$('bot').value.trim()?'✅ Relaying '+CH.length+' channel'+(CH.length>1?'s':'')+' · '+sent+' posts passed':'Logged in: enter channel names and your bot',CH.length?'ok':'wait')}
+let chIds=J('chIds',[]);   // channels picked from your list (by id: titles with emoji need no typing)
 async function findCh(){
- const names=$('ch').value.split(',').map(s=>s.trim()).filter(Boolean);if(!names.length){$('chst').textContent='Type the channel names.';return}
+ const names=$('ch').value.split(',').map(s=>s.trim()).filter(Boolean);if(!names.length&&!chIds.length){$('chst').textContent='Type the channel names, or press 📋 Pick from my channels.';return}
  $('chst').textContent='Searching your chats…';let ds=[];try{ds=await client.getDialogs({limit:300});try{ds=ds.concat(await client.getDialogs({limit:150,folder:1}))}catch(e){}}catch(e){$('chst').textContent='Could not read your chats: '+e.message;return}
  const found=[],miss=[];
  for(const nm of names){const w=nrm(nm.replace(/^@/,'').replace(/^https?:\/\/t\.me\//i,''));const L=ds.filter(d=>nrm(d.title).includes(w)||nrm(d.entity&&d.entity.username)===w);
+  if(!w){miss.push(nm+' (only emoji: use 📋 Pick from my channels)');continue}
   const d=L.find(x=>nrm(x.title)===w||nrm(x.entity&&x.entity.username)===w)||L.find(x=>x.isChannel)||L[0];if(!d){miss.push(nm);continue}
   if(!found.some(f=>f.id===String(d.id)))found.push({id:String(d.id),title:d.title,name:(d.entity&&d.entity.username)||d.title,entity:d.entity})}
+ for(const d of ds)if(chIds.includes(String(d.id))&&!found.some(f=>f.id===String(d.id)))found.push({id:String(d.id),title:d.title,name:(d.entity&&d.entity.username)||d.title,entity:d.entity});
  CH=found;
  for(const c of CH)if(last[c.id]==null){try{const ms=await client.getMessages(c.entity,{limit:1});last[c.id]=ms[0]?ms[0].id:0}catch(e){last[c.id]=0}}   // start from now: older posts are not passed on
  P('last',last);
@@ -2315,6 +2320,21 @@ function help(m){return /PHONE_CODE_EXPIRED/.test(m)?' · the code expired: pres
 $('logout').onclick=async()=>{if(!confirm('Log this relay out of Telegram?'))return;try{await client.invoke(new Api.auth.LogOut())}catch(e){}delete LS[K('sess')];location.reload()};
 $('pause').onclick=()=>{paused=!paused;P('paused',paused);if(!paused)skipped=0;log(paused?'Paused: channel posts are no longer passed to your bot':'Resumed: new channel posts are passed to your bot again',paused?'wait':'ok');paint()};
 paintPause();
+// pick channels from the chats you joined: tick them, no typing
+let pickDs=[];
+function pickPaint(){const q=nrm($('pickQ').value),sel=new Set(chIds.concat(CH.map(c=>c.id)));
+ $('pickList').innerHTML=pickDs.filter(d=>!q||nrm(d.title).includes(q)||nrm(d.entity&&d.entity.username).includes(q)).map(d=>`<label><input type="checkbox" value="${String(d.id)}"${sel.has(String(d.id))?' checked':''}><span>${esc(d.title||'(no title)')}${d.entity&&d.entity.username?' <span class="m">@'+esc(d.entity.username)+'</span>':''}${d.isChannel?'':' <span class="m">group</span>'}</span></label>`).join('')||'<div class="m">No channels found.</div>'}
+$('pick').onclick=async()=>{if(!client||!client.connected){$('chst').textContent='Log in first, then pick your channels.';return}
+ $('chst').textContent='Reading your chats…';try{let ds=await client.getDialogs({limit:300});try{ds=ds.concat(await client.getDialogs({limit:150,folder:1}))}catch(e){}
+  const seen=new Set();pickDs=ds.filter(d=>(d.isChannel||d.isGroup)&&!seen.has(String(d.id))&&seen.add(String(d.id)));
+  $('chst').textContent=pickDs.length+' channels and groups. Tick the ones to relay.';$('pickBox').classList.remove('hide');pickPaint()}catch(e){$('chst').textContent='Could not read your chats: '+e.message}};
+$('pickQ').oninput=()=>{const keep=[...$('pickList').querySelectorAll('input:checked')].map(x=>x.value);chIds=[...new Set(chIds.concat(keep))];pickPaint()};
+$('pickUse').onclick=async()=>{const shown=[...$('pickList').querySelectorAll('input')],on=shown.filter(x=>x.checked).map(x=>x.value),off=new Set(shown.filter(x=>!x.checked).map(x=>x.value));
+ chIds=[...new Set(chIds.filter(id=>!off.has(id)).concat(on))];P('chIds',chIds);
+ // channels you unticked also leave the typed list
+ const offT=pickDs.filter(d=>off.has(String(d.id))).map(d=>nrm(d.title));$('ch').value=$('ch').value.split(',').map(x=>x.trim()).filter(x=>x&&!offT.includes(nrm(x))).join(', ');LS[K('ch')]=$('ch').value.trim();
+ $('pickBox').classList.add('hide');await findCh()};
+$('pickX').onclick=()=>$('pickBox').classList.add('hide');
 $('save').onclick=()=>{['ch','bot'].forEach(k=>LS[K(k)]=$(k).value.trim());if(client&&client.connected)findCh();else $('chst').textContent='Saved. Log in to find the channels.'};
 $('test').onclick=async()=>{const bot=$('bot').value.trim();if(!client||!client.connected||!bot)return alert('Log in and enter your bot username first.');
  const d=new Date(Date.now()+150000),hh=String(d.getHours()).padStart(2,'0'),mm=String(d.getMinutes()).padStart(2,'0');
