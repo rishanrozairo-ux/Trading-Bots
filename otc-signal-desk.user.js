@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.14.0
+// @version      2.14.1
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -206,7 +206,9 @@
   }
   function tick(name, t, q) {
     ticks++; noteSrv(t);
+    const isNew = name !== focus && (!A[name] || Date.now() - A[name].last > 1500);
     const a = asset(name); a.ticks++; a.px = q; a.last = Date.now(); decOf(a, q);
+    if (isNew) chartOpened(name);
     secTick(a, t, q);
     preCheck(name);
     chTick(name, t, q);
@@ -255,7 +257,17 @@
       saveCache(name, q); recalc(name, q);
     }
     for (const g of ACT()) { const k = a.k[SPg(g)]; if (k.length) a.J[g] = judge(a, k.length - 1, g); }   // checklist ready before the next close
-    a.last = Date.now();
+    a.last = Date.now(); chartOpened(name);
+  }
+  // you opened this pair's chart (its history came, or its prices started): show it at once, and drop the pair you left
+  // (before 2.14.1 the old pair stayed selected until it had no prices for 15 s)
+  // a pair stays listed while it gets prices; the pair you left goes 2 s after its last price (split charts keep both)
+  let focus = null, focusAt = 0;
+  const isLive = n => { const a = A[n], now = Date.now(); return !!a && now - a.last < 15000 && (n === focus || a.last > focusAt + 1000 || now - a.last < 2000); };
+  function chartOpened(n) {
+    if (!A[n]) return;
+    if (focus !== n) { focus = n; focusAt = Date.now(); }
+    if (sel !== n) { setSel(n); if (root) { syncControls(); render(); } }
   }
 
   function closeCandle(name, P) {
@@ -268,7 +280,7 @@
   /* ---------------- payout: read from Quotex's page (the % shown next to the pair's name) ---------------- */
   const normL = t => String(t).replace(/\s+/g, '').toUpperCase();
   function readPayouts() {
-    const live = Object.keys(A).filter(n => Date.now() - A[n].last < 15000); if (!live.length || !document.body) return;
+    const live = Object.keys(A).filter(isLive); if (!live.length || !document.body) return;
     const want = {}; for (const n of live) want[n] = normL(nice(n));
     const votes = {};
     const tw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, { acceptNode: x => /^\s*\+?\d{1,3}\s*%\s*$/.test(x.nodeValue) ? 1 : 3 });
@@ -719,7 +731,7 @@
     if (m.type === 'cr' && m.id) { chGot(m); if (chPend[m.id] || (m.stage === 1 && !chDone[m.id])) { const x = chPend[m.id] || (chA && chA.x.id === m.id && chA.x); delete chPend[m.id]; chDone[m.id] = m; if (x) chShow(x, m); } else if (m.stage === 2 && chA && chA.x.id === m.id && (chA.kind === 'ok') !== m.r.ok) chShow(chA.x, m); }
     if (m.type === 'cres' && m.id) chGotRes(m);
   };
-  setInterval(() => { const items = Object.keys(A).filter(n => Date.now() - A[n].last < 15000).map(summary); if (items.length) bc({ type: 'sum', items }); }, 2000);
+  setInterval(() => { const items = Object.keys(A).filter(isLive).map(summary); if (items.length) bc({ type: 'sum', items }); }, 2000);
   addEventListener('storage', e => {
     if (e.key === KEY + 'log2') { try { const s = JSON.parse(e.newValue || '[]'); if (!s.length) log = []; for (const x of s) { if (!x.id) continue; const o = log.find(y => y.id === x.id); if (!o) log.push(x); else if (x.res && !o.res) Object.assign(o, x); } log.sort((x, y) => y.t - x.t); } catch (er) {} }
     if (e.key === KEY + 'cfg2') { Object.assign(cfg, get('cfg2', {})); for (const n in A) backtest(A[n]); syncControls(); }
@@ -916,7 +928,7 @@
   const chPend = {}, chDone = {}, chMiss = {};
   const chQueue = x => { if (!chPend[x.id] && !chDone[x.id]) chPend[x.id] = x; };
   function chCheckLocal(x) {
-    const n = Object.keys(A).find(k => Date.now() - A[k].last < 15000 && chName(x) === k); if (!n) return false;
+    const n = Object.keys(A).find(k => isLive(k) && chName(x) === k); if (!n) return false;
     if (!chTrack[x.id]) chTrack[x.id] = { x, n, lastQ: A[n].px };       // measure its result even if it can't be checked in time
     const r = chJudge(A[n], x.dir); if (r.wait) { chMiss[x.id] = r.n1; return false; }
     const m = { type: 'cr', id: x.id, a: n, r, pay: payOf(n), stage: 1 };
@@ -1109,7 +1121,7 @@
   function manPress(dir) {
     const n = sel, a = n && A[n];
     if (!n) { manNote = 'Pick the pair in the list below first.'; return drawMan(); }
-    if (!a || Date.now() - a.last > 15000) { manNote = `${nice(n)} has no prices in this tab: open its chart here (1m) and press again.`; return drawMan(); }
+    if (!isLive(n)) { manNote = `${nice(n)} has no prices in this tab: open its chart here (1m) and press again.`; return drawMan(); }
     const now = qNow(), T = Math.ceil(now / 60) * 60;
     manNote = '';
     if (T - now < 3) { man = { id: 'man:' + n + ':' + T + ':' + dir, a: n, dir, T, exp: +cfg.manExp || 60, late: true }; chBeep(man.id + ':late', 'no'); return drawMan(); }
@@ -1142,7 +1154,7 @@
     if (!root || cfg.mode !== 'man') return;
     manCheck();
     const now = qNow(), left = 60 - Math.floor(now % 60), s = sel && A[sel];
-    $('manp').innerHTML = sel ? `<b style="font-size:16px">${nice(sel)}</b>${payOf(sel) ? ` <span class="m">${payOf(sel)}%</span>` : ''}${s && Date.now() - s.last < 15000 ? '' : ' <span class="dn">no prices in this tab</span>'} <span class="m">· next candle in ${left}s</span>` : '<span class="m">Pick the pair in the list below</span>';
+    $('manp').innerHTML = sel ? `<b style="font-size:16px">${nice(sel)}</b>${payOf(sel) ? ` <span class="m">${payOf(sel)}%</span>` : ''}${isLive(sel) ? '' : ' <span class="dn">no prices in this tab</span>'} <span class="m">· next candle in ${left}s</span>` : '<span class="m">Pick the pair in the list below</span>';
     const el = $('mano'), side = d => d > 0 ? '▲ CALL' : '▼ PUT';
     if (manNote) el.innerHTML = `<div class="mo wt">${esc(manNote)}</div>`;
     else if (!man) el.innerHTML = `<div class="m">Read the channel signal, pick its pair in the list, then press UP or DOWN before the next 1m candle opens. GO = your checks agree, NO GO = skip it.</div>`;
@@ -1398,7 +1410,7 @@
   function pairs() {
     const out = {}, now = Date.now();
     for (const n in R) if (now - R[n].ts < 15000) out[n] = Object.assign({ remote: true }, R[n]);
-    for (const n in A) if (now - A[n].last < 15000) out[n] = summary(n);
+    for (const n in A) if (isLive(n)) out[n] = summary(n);
     return out;
   }
 
