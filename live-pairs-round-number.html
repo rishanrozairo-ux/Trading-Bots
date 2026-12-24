@@ -454,10 +454,14 @@ function btSock(){return new Promise((res,rej)=>{let w;try{w=new WebSocket(ws&&w
   w.onmessage=e=>{const m=JSON.parse(e.data);if(m.msg_type==='ping'||!cur)return;const h=cur;cur=null;m.error?h.j(new Error(m.error.message)):h.r(m)}})}
 async function btLoad(k,sym,days,tf){const key=sym+'|'+tf+'|'+days;if(btData[key])return btData[key];
   const start=Math.floor(now())-days*86400;let end='latest',out=[];
-  for(let n=0;n<60&&!btState.stop;n++){const m=await k.ask({ticks_history:sym,style:'candles',granularity:tf,count:5000,start,end});
-    const cs=(m.candles||[]).map(x=>({t:+x.epoch,o:+x.open,h:+x.high,l:+x.low,c:+x.close}));if(!cs.length)break;
-    out=cs.filter(x=>!out.length||x.t<out[0].t).concat(out);if(cs[0].t<=start+tf||cs.length<5000)break;end=cs[0].t-1;await new Promise(r=>setTimeout(r,250))}
-  return btData[key]=out}
+  // Deriv may send fewer candles per answer than asked: keep stepping back until the start date, or until it sends nothing older
+  for(let n=0;n<200&&!btState.stop;n++){const m=await k.ask({ticks_history:sym,style:'candles',granularity:tf,count:5000,end});
+    const cs=(m.candles||[]).map(x=>({t:+x.epoch,o:+x.open,h:+x.high,l:+x.low,c:+x.close}));
+    const older=cs.filter(x=>!out.length||x.t<out[0].t);if(!older.length)break;
+    out=older.concat(out);if(out[0].t<=start)break;end=out[0].t-1;
+    if(n%3===2){btState.prog=`${btState.cur}: ${out.length.toLocaleString()} candles, back to ${new Date(out[0].t*1000).toLocaleDateString()}…`;render()}
+    await new Promise(r=>setTimeout(r,200))}
+  out=out.filter(x=>x.t>=start);return btData[key]=out}
 const btWil=(w,n)=>{if(!n)return[0,1];const z=1.96,p=w/n,d=1+z*z/n,c=(p+z*z/(2*n))/d,h=z*Math.sqrt(p*(1-p)/n+z*z/(4*n*n))/d;return[c-h,c+h]};
 async function btEval(sym,info,cs,tf,out){const W=300,E=XEf(),h=cs.map(x=>x.h),l=cs.map(x=>x.l),c=cs.map(x=>x.c),o=cs.map(x=>x.o),sup=psarA(h,l,c);
   const shape=i=>{const rg=h[i]-l[i],b=Math.abs(c[i]-o[i]),uw=h[i]-Math.max(o[i],c[i]),lw=Math.min(o[i],c[i])-l[i];return rg>0&&Math.max(uw,lw)>=b&&Math.max(uw,lw)>=0.35*rg};
@@ -482,7 +486,8 @@ function btReport(R,o){const E=XEf(),p=S.payout/100,be=1/(1+p),NM={fs:'Fib + SAR
     if(best){const h1=st(a.filter(x=>x.T<mid),best.e),h2=st(a.filter(x=>x.T>=mid),best.e),x=best.x;
       const verdict=x.ci[0]>be?`<b class="up-t">edge likely</b> at ${best.e}m`:x.ci[1]<be?`<b class="dn-t">no edge</b> (even its best expiry, ${best.e}m, is below break-even)`:`<b style="color:var(--gold)">not proven</b>: best ${best.e}m at ${(x.r*100).toFixed(1)}%, the range still reaches below break-even`;
       notes.push(`${NM[g]}: ${verdict}. First half ${h1.n?(h1.r*100).toFixed(1)+'%':'–'} · second half ${h2.n?(h2.r*100).toFixed(1)+'%':'–'}${h1.n&&h2.n&&((h1.r>be)!==(h2.r>be))?' (the halves disagree: treat it as luck)':''}.`)}}
-  return`<table style="width:100%;border-collapse:collapse;font-size:14px;margin-top:8px"><tr class="mut" style="font-size:12px"><td>Strategy</td>${E.map(e=>`<td style="text-align:center">${e}m</td>`).join('')}</tr>${rows}</table>
+  const got=Math.round((t1-t0)/86400),short=o.days&&got<o.days*0.8?`<p style="font-size:13px;margin:8px 0 0;color:var(--gold)">You asked for ${o.days} days, Deriv gave about ${got}. Fewer days means fewer signals and wider ranges.</p>`:'';
+  return`${short}<table style="width:100%;border-collapse:collapse;font-size:14px;margin-top:8px"><tr class="mut" style="font-size:12px"><td>Strategy</td>${E.map(e=>`<td style="text-align:center">${e}m</td>`).join('')}</tr>${rows}</table>
   <p class="mut" style="font-size:13px;margin:8px 0 0">${o.pairs} pairs · ${o.candles.toLocaleString()} ${TFM()}m candles · ${new Date(t0*1000).toLocaleDateString()}–${new Date(t1*1000).toLocaleDateString()} · session hours only. Small grey numbers: the range the true win rate is likely in (95%), and the number of signals. Green = whole range above break-even ${(be*100).toFixed(1)}% (at ${S.payout}% payout), red = whole range below, gold = not proven.</p>
   <p style="font-size:13px;margin:8px 0 0">${notes.join('<br>')}</p>
   <p class="mut" style="font-size:12px;margin:8px 0 0">Uses your current settings for each strategy. Deriv's prices, not Quotex's (close, but not identical). Past results do not promise future ones; if you change settings until this looks good, the result flatters itself.</p>`}
@@ -491,11 +496,11 @@ async function btRun(){if(btState.run)return;btState={run:true,prog:'Connecting 
   try{k=await btSock();const as=await k.ask({active_symbols:'brief'});
     const all=(as.active_symbols||[]).map(a=>({sym:a.underlying_symbol||a.symbol,name:a.underlying_symbol_name||a.display_name,pip:Number(a.pip_size||a.pip||0.0001)}));
     for(const sym of ALL){if(btState.stop)break;const a=all.find(x=>x.sym===sym);if(!a)continue;const dp=a.pip>=1?0:Math.min(6,Math.max(0,Math.round(-Math.log10(a.pip))));
-      btState.prog=`${a.name}: downloading ${days} days of ${TFM()}m candles… (${np}/${ALL.length} pairs done)`;render();
+      btState.cur=a.name;btState.prog=`${a.name}: downloading ${days} days of ${TFM()}m candles… (${np}/${ALL.length} pairs done)`;render();
       const cs=await btLoad(k,sym,days,tf);if(cs.length<400)continue;btState.prog=`${a.name}: checking ${cs.length.toLocaleString()} candles… (${R.length} signals so far)`;render();
       await btEval(sym,{name:a.name,dp,pt:Math.pow(10,-dp)},cs,tf,R);np++;nc+=cs.length}
-    btState.html=R.length?btReport(R,{pairs:np,candles:nc}):'<p class="mut">No signals found in that period.</p>';btState.prog=btState.stop?'Stopped: results so far.':'Done.';
-  }catch(e){btState.prog='Stopped: '+e.message;if(R.length)btState.html=btReport(R,{pairs:np,candles:nc})}
+    btState.html=R.length?btReport(R,{pairs:np,candles:nc,days}):'<p class="mut">No signals found in that period.</p>';btState.prog=btState.stop?'Stopped: results so far.':'Done.';
+  }catch(e){btState.prog='Stopped: '+e.message;if(R.length)btState.html=btReport(R,{pairs:np,candles:nc,days})}
   finally{BT=false;btState.run=false;if(k)k.close();render()}}
 function btHTML(){return`<div class="lbl">BACKTEST ON PAST CANDLES (DERIV)</div><div class="card"><div class="mut" style="font-size:13px">Runs Fib + SAR, Double rejection and Round number (as a check: it failed live) with this bot's own rules on past ${TFM()}m candles of every pair, in each pair's session hours, and scores every signal at ${XEf().join(', ')} minutes.</div>
   <div class="chips">${[7,14,30,60].map(d=>`<button data-btd="${d}" class="${+S.btDays===d?'on':''}">${d} days</button>`).join('')}</div>
