@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.15.0
+// @version      2.15.1
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -72,6 +72,8 @@
    2.14.5: the 5m candles are also built from the 1m history, so opening the 1m chart is enough for the 5m trend.
    2.14.6: a pattern AGAINST your signal gets a clear amber warning (manual box, TG banner and alert, Telegram); the
    round-number glance now looks at the rejection itself (wick on the line), without the round-number trend / RSI filters.
+   2.15.1: Resize the panel from its bottom-right corner (⤡; double-click = normal size). Overall score under the
+           glance: 5 checks + 5 glance patterns as a % (a glance only), also in the TG message, the stats and the CSV.
    2.15.0: Twice as wide, in the right corner: mode buttons and clock on top; big 'next candle opens in' countdown;
            UP / DOWN and the GO / NO GO (or signal) on the right, chart glance on the left; results, pairs and settings
            below with Show / Hide.
@@ -1057,7 +1059,7 @@
       if (x.chkd) return; x.chkd = x.sent1 = true; x.ok = m.r.ok; x.gl = m.gl || null; x.chk = m.r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k); chSave();
       const left = x.T - Date.now() / 1000;
       chTg(`📥 <b>${esc(x.ch || 'Channel')}: ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${esc(chLabel(x))}</b> · ${tfn(x.exp)} · enter at <b>${hms(x.T)}</b>${left > 0 ? ` (in ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')})` : ' (time already passed)'}${x.pay ? ' · ' + x.pay + '%' : ''}\n` +
-        (m.r.ok ? '✅ <b>PROCEED</b>: your checks agree' : '✖ <b>SKIP</b>: your checks do not agree') + '\n' + esc(x.chk.join('\n')) + (x.gl && x.gl.o.length ? `\n⚠ <b>Chart says the opposite</b>: ${esc(x.gl.o.map(g => GLN[g]).join(', '))}${x.gl.s.length ? ' (same way: ' + esc(x.gl.s.map(g => GLN[g]).join(', ')) + ')' : ''}` : `\n👁 Glance (info only): ${esc(glTxt(x.gl))}`) + (x.pay ? `\nBreak-even at ${x.pay}%: ${pct(be(x.pay))}` : '') + '\n' + chStatsTxt(x.ch));
+        (m.r.ok ? '✅ <b>PROCEED</b>: your checks agree' : '✖ <b>SKIP</b>: your checks do not agree') + '\n' + esc(x.chk.join('\n')) + (x.gl && x.gl.o.length ? `\n⚠ <b>Chart says the opposite</b>: ${esc(x.gl.o.map(g => GLN[g]).join(', '))}${x.gl.s.length ? ' (same way: ' + esc(x.gl.s.map(g => GLN[g]).join(', ')) + ')' : ''}` : `\n👁 Glance (info only): ${esc(glTxt(x.gl))}`) + ((S => S ? `\n📊 Overall score ${S.pct}% (${scTxt(S)}) · a glance only` : '')(scoreOf(x.chk, x.gl))) + (x.pay ? `\nBreak-even at ${x.pay}%: ${pct(be(x.pay))}` : '') + '\n' + chStatsTxt(x.ch));
     } else if (m.stage === 2 && x.chkd && !x.sent2 && m.r.ok !== x.ok) {
       x.sent2 = true; x.ok = m.r.ok; x.chk = m.r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k); chSave();
       chTg(`⚠ <b>Changed before entry (${esc(x.ch || 'channel')}): ${esc(chLabel(x))} ${x.dir > 0 ? 'CALL' : 'PUT'} is now ${m.r.ok ? '✅ PROCEED' : '✖ SKIP'}</b>\n` + esc(x.chk.join('\n')));
@@ -1263,8 +1265,36 @@
   // results by what the glance said: same way / opposite / no pattern
   function glStats(L) { const d = L.filter(x => x.res === 'win' || x.res === 'loss'), f = g => { const e = d.filter(x => glGrp(x.gl) === g), w = e.filter(x => x.res === 'win').length; return { w, n: e.length }; };
     return { same: f('same'), opp: f('opp'), mixed: f('mixed'), none: f('none'), un: f('un') }; }
+  // overall score (2.15.1, a glance only): your 5 checks (a skipped one does not count) + the 5 glance patterns.
+  // check passed = 1 point; pattern the same way = 1, no pattern = ½, pattern against = 0. As a % of the points possible.
+  function scoreOf(chk, gl) {
+    if (!chk || !chk.length || !gl) return null;
+    const pass = chk.filter(c => c.startsWith('✓')).length, tot = chk.filter(c => !c.startsWith('·')).length, none = GL.length - gl.s.length - gl.o.length;
+    return { pct: Math.round(100 * (pass + gl.s.length + 0.5 * none) / (tot + GL.length)), pass, tot, s: gl.s.length, o: gl.o.length, none };
+  }
+  function liveScore(n, d) {
+    const a = A[n]; if (!a) return null; const r = chJudge(a, d); if (r.wait) return null;
+    return scoreOf(r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k), glTag(n, d));
+  }
+  const scCol = p => p >= 80 ? '#2fd3a0' : p >= 60 ? '#ffd84a' : '#ff6b70';
+  const scTxt = S => `checks ${S.pass}/${S.tot} · glance ${S.s} same way, ${S.o} against, ${S.none} none`;
+  function scoreHTML(n, dir, saved) {
+    const box = (lab, S, big) => `<div style="flex:1;border-radius:10px;padding:6px 8px;background:#0b3040;border:2px solid ${S ? scCol(S.pct) : '#1b4a5c'};text-align:center">
+      <div class="m">${lab}</div><div style="font:800 ${big ? 40 : 30}px/1.05 ui-monospace,Menlo,Consolas,monospace;color:${S ? scCol(S.pct) : '#9cc0cc'}">${S ? S.pct + '%' : '--'}</div>${S && big ? `<div class="m">${scTxt(S)}</div>` : ''}</div>`;
+    const head = `<div style="margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><b style="color:#e6f4f8">Overall score</b> <span class="m">· 5 checks + 5 glance patterns · a glance only, not part of GO / NO GO</span>`;
+    if (dir) { const S = saved !== undefined ? saved : liveScore(n, dir); return head + `<div style="display:flex;gap:8px;margin-top:6px">${box((dir > 0 ? '▲ CALL' : '▼ PUT') + (saved !== undefined ? ' · as at FINAL' : ''), S, true)}</div></div>`; }
+    const U = liveScore(n, 1), D = liveScore(n, -1);
+    return head + `<div style="display:flex;gap:8px;margin-top:6px">${box('if ▲ CALL', U)}${box('if ▼ PUT', D)}</div>${U || D ? '' : '<div class="m">Needs 52 1m candles.</div>'}</div>`;
+  }
+  // results by score: 80%+, 60–79%, under 60%
+  function scStatsTxt(L) {
+    const d = L.filter(x => x.res === 'win' || x.res === 'loss').map(x => ({ w: x.res === 'win', S: scoreOf(x.chk, x.gl) })).filter(x => x.S);
+    if (!d.length) return ''; const f = (lo, hi) => { const e = d.filter(x => x.S.pct >= lo && x.S.pct < hi), w = e.filter(x => x.w).length; return `${w}/${e.length}${e.length ? ' (' + pct(w / e.length) + ')' : ''}`; };
+    return `Score: 80%+ ${f(80, 101)} · 60–79% ${f(60, 80)} · under 60% ${f(0, 60)}`;
+  }
   function glStatsTxt(L) { const S = glStats(L), f = o => `${o.w}/${o.n}${o.n ? ' (' + pct(o.w / o.n) + ')' : ''}`;
-    return S.same.n + S.opp.n + S.mixed.n + S.none.n ? `Glance: same way ${f(S.same)} · opposite ${f(S.opp)} · no pattern ${f(S.none)}${S.mixed.n ? ' · both ways ' + f(S.mixed) : ''}` : ''; }
+    const sc = scStatsTxt(L);
+    return S.same.n + S.opp.n + S.mixed.n + S.none.n ? (sc ? sc + ' · ' : '') + `Glance: same way ${f(S.same)} · opposite ${f(S.opp)} · no pattern ${f(S.none)}${S.mixed.n ? ' · both ways ' + f(S.mixed) : ''}` : ''; }
   function manStatsTxt() {
     const L = manl.filter(x => x.res === 'win' || x.res === 'loss'), f = d => { const w = d.filter(x => x.res === 'win').length; return d.length ? `${w}/${d.length} (${pct(w / d.length)})` : '–'; };
     const pays = manl.filter(x => x.pay).map(x => x.pay), avg = pays.length ? pays.reduce((a, b) => a + b, 0) / pays.length : null;
@@ -1292,8 +1322,9 @@
   function drawGlp() {
     if (!root) return; const g = $('glp'); if (!g) return;
     const head = n => `<div style="font-size:16px;font-weight:800;margin-bottom:4px">${n ? nice(n) : 'No pair yet'}${n && payOf(n) ? ` <span class="m">${payOf(n)}%</span>` : ''}</div>`;
-    if (cfg.mode === 'man' && man && man.a === sel && !manNote && A[man.a]) g.innerHTML = head(man.a) + glanceHTML(man.a, man.late ? man.dir : man.dir, man.frozen ? (manl.find(y => y.id === man.id) || {}).glv : null);
-    else if (sel && isLive(sel)) g.innerHTML = head(sel) + glanceHTML(sel, 0);
+    if (cfg.mode === 'man' && man && man.a === sel && !manNote && A[man.a]) { const rec = man.frozen ? manl.find(y => y.id === man.id) || {} : null;
+      g.innerHTML = head(man.a) + glanceHTML(man.a, man.dir, rec ? rec.glv : null) + scoreHTML(man.a, man.dir, rec ? scoreOf(rec.chk, rec.gl) : undefined); }
+    else if (sel && isLive(sel)) g.innerHTML = head(sel) + glanceHTML(sel, 0) + scoreHTML(sel, 0);
     else g.innerHTML = head(sel) + `<div class="m">Open a pair's chart in Quotex (1m) to see the chart glance here.</div>`;
   }
 
@@ -1354,8 +1385,10 @@
   .lc{border:1px solid #1b4a5c;border-radius:12px;padding:10px;font-size:14px}.lc .m{font-size:13px}
   .cd{border-radius:12px;padding:8px 12px;background:#0b3040;border:2px solid #1b4a5c;text-align:center}.cd .t{font-size:13px;color:#9cc0cc}.cd .n{font:800 44px/1.05 ui-monospace,Menlo,Consolas,monospace}
   .cd.soon{border-color:#ffd84a}.cd.soon .n{color:#ffd84a}.cd.now{border-color:#ff6b70;background:#3b0d16}.cd.now .n{color:#ff6b70}
-  .mds{display:flex;gap:4px}.mds button{padding:5px 10px;min-height:30px;font-size:12px;font-weight:800;border-radius:999px;background:#12384a;color:#9cc0cc}
+  .mds{display:flex;gap:4px}.mds button{white-space:nowrap;padding:5px 10px;min-height:30px;font-size:12px;font-weight:800;border-radius:999px;background:#12384a;color:#9cc0cc}
   .mds button.on.bot{background:#2fd3a0;color:#04211b}.mds button.on.tg{background:#4aa3ff;color:#031a33}.mds button.on.man{background:#ffb74a;color:#2a1600}
+  .rz{position:absolute;right:0;bottom:0;width:22px;height:22px;cursor:nwse-resize;touch-action:none;z-index:4;color:#9cc0cc;font:700 16px/22px system-ui;text-align:center;background:#0b3040;border-radius:8px 0 12px 0;user-select:none}
+  .p.one .top{grid-template-columns:1fr}.p.one .rc{order:-1}
   .h .clk{font-size:20px}.mor{width:100%;background:#0b3040;color:#9cc0cc}
   @media (max-width:760px){.top{grid-template-columns:1fr}.rc{order:-1}}
   .g{display:grid;grid-template-columns:1fr 1fr;gap:8px}
@@ -1481,6 +1514,18 @@
     p.style.left = (cfg.x == null ? Math.max(8, innerWidth - Math.min(680, innerWidth - 16) - 10) : Math.min(cfg.x, innerWidth - 60)) + 'px';
     p.style.top = Math.min(cfg.y, innerHeight - 50) + 'px';
     $('b').style.display = cfg.min ? 'none' : '';
+    // resize from the bottom-right corner (2.15.1); double-click the corner for the normal size
+    const rz = document.createElement('div'); rz.className = 'rz'; rz.textContent = '⤡'; rz.title = 'Drag to make the panel bigger or smaller · double-click: normal size'; p.appendChild(rz);
+    const fit = () => { const w = cfg.pw ? Math.max(380, Math.min(cfg.pw, innerWidth - 16)) : null; p.style.width = w ? w + 'px' : ''; p.classList.toggle('one', (w || 680) < 560);
+      const ow = p.offsetWidth; if (p.offsetLeft + ow > innerWidth - 8) { cfg.x = Math.max(8, innerWidth - 8 - ow); p.style.left = cfg.x + 'px'; }   // keep it on screen: grow to the left
+      $('b').style.maxHeight = cfg.ph ? Math.max(160, Math.min(cfg.ph, innerHeight - 60)) + 'px' : ''; $('b').style.height = cfg.ph ? $('b').style.maxHeight : ''; };
+    fit();
+    let rzd = null;
+    rz.addEventListener('pointerdown', e => { e.stopPropagation(); e.preventDefault(); rzd = { x: e.clientX, y: e.clientY, w: p.offsetWidth, h: $('b').offsetHeight }; rz.setPointerCapture(e.pointerId); });
+    rz.addEventListener('pointermove', e => { if (!rzd) return; cfg.pw = Math.round(rzd.w + e.clientX - rzd.x); cfg.ph = Math.round(rzd.h + e.clientY - rzd.y); fit(); });
+    rz.addEventListener('pointerup', () => { if (!rzd) return; rzd = null; put('cfg2', cfg); });
+    rz.addEventListener('dblclick', e => { e.stopPropagation(); cfg.pw = cfg.ph = null; fit(); put('cfg2', cfg); });
+    addEventListener('resize', fit);
     syncControls();
 
     let drag = null;
@@ -1545,10 +1590,10 @@
   // channel signals and manual presses: the check, what the glance said, and the result
   function exportTgCsv() {
     const q = v => { v = v == null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
-    const rows = get('chl', chl).filter(x => x.T).map(x => ({ T: x.T, src: x.ch || 'forwarded', a: x.a ? nice(x.a) : x.key, dir: x.dir, exp: x.exp, chk: x.ok === true ? 'PROCEED' : x.ok === false ? 'SKIP' : 'not checked', gl: x.gl, chkd: x.chkd, res: x.res, pay: x.pay, claim: x.claim }))
-      .concat(get('manl', manl).map(x => ({ T: x.T, src: 'Manual', a: nice(x.a), dir: x.dir, exp: x.exp, chk: x.ok === true ? 'GO' : x.ok === false ? 'NO GO' : 'not checked', gl: x.gl, chkd: true, res: x.res, pay: x.pay }))).sort((x, y) => x.T - y.T);
-    const out = [['entry_time_local', 'source', 'pair', 'direction', 'trade_s', 'check', 'glance', 'glance_same_way', 'glance_opposite', 'payout', 'result', 'channel_claimed']].concat(rows.map(x => [new Date(x.T * 1000).toLocaleString(), x.src, x.a, x.dir > 0 ? 'CALL' : 'PUT', x.exp, x.chk,
-      x.chkd ? { same: 'same way', opp: 'opposite', mixed: 'both ways', none: 'no pattern', un: 'not enough candles' }[glGrp(x.gl)] : '', x.gl ? x.gl.s.map(g => GLN[g]).join(' + ') : '', x.gl ? x.gl.o.map(g => GLN[g]).join(' + ') : '', x.pay || '', x.res || '', x.claim || '']));
+    const rows = get('chl', chl).filter(x => x.T).map(x => ({ T: x.T, src: x.ch || 'forwarded', a: x.a ? nice(x.a) : x.key, dir: x.dir, exp: x.exp, chk: x.ok === true ? 'PROCEED' : x.ok === false ? 'SKIP' : 'not checked', gl: x.gl, chkd: x.chkd, res: x.res, pay: x.pay, claim: x.claim, sc: scoreOf(x.chk, x.gl) }))
+      .concat(get('manl', manl).map(x => ({ T: x.T, src: 'Manual', a: nice(x.a), dir: x.dir, exp: x.exp, chk: x.ok === true ? 'GO' : x.ok === false ? 'NO GO' : 'not checked', gl: x.gl, chkd: true, res: x.res, pay: x.pay, sc: scoreOf(x.chk, x.gl) }))).sort((x, y) => x.T - y.T);
+    const out = [['entry_time_local', 'source', 'pair', 'direction', 'trade_s', 'check', 'glance', 'glance_same_way', 'glance_opposite', 'score_pct', 'payout', 'result', 'channel_claimed']].concat(rows.map(x => [new Date(x.T * 1000).toLocaleString(), x.src, x.a, x.dir > 0 ? 'CALL' : 'PUT', x.exp, x.chk,
+      x.chkd ? { same: 'same way', opp: 'opposite', mixed: 'both ways', none: 'no pattern', un: 'not enough candles' }[glGrp(x.gl)] : '', x.gl ? x.gl.s.map(g => GLN[g]).join(' + ') : '', x.gl ? x.gl.o.map(g => GLN[g]).join(' + ') : '', x.sc ? x.sc.pct : '', x.pay || '', x.res || '', x.claim || '']));
     const u = URL.createObjectURL(new Blob([out.map(r => r.map(q).join(',')).join('\n')], { type: 'text/csv' })), el = document.createElement('a');
     el.href = u; el.download = 'tg-and-manual-signals-' + new Date().toISOString().slice(0, 10) + '.csv'; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000);
   }
