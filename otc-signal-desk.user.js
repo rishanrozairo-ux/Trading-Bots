@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.14.8
+// @version      2.14.9
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -72,6 +72,8 @@
    2.14.5: the 5m candles are also built from the 1m history, so opening the 1m chart is enough for the 5m trend.
    2.14.6: a pattern AGAINST your signal gets a clear amber warning (manual box, TG banner and alert, Telegram); the
    round-number glance now looks at the rejection itself (wick on the line), without the round-number trend / RSI filters.
+   2.14.9: 5m trend counts from 30 5m candles (was 52). Quotex sends ~200 1m candles = ~39 5m, so it was always skipped
+           on a fresh pair for about an hour.
    2.14.8: Glance reads the forming candle (once 40 s old, 50 s at the final answer) and the 1 closed candle before it,
            not the last 3 closed. After FINAL the glance list is frozen with the warning, so both always match.
    2.14.7: Big candle in the glance (body at least 1.5 ATR on the last 2 candles; against your signal = warning). Manual
@@ -389,7 +391,7 @@
     const Q = CP(), q = tfn(Q), k = a.k[Q], I = a.I[Q];
     if (!I) return { ok: false, txt: q + ': no candles yet' };
     let m = k.length - 1; while (m >= 0 && k[m].t + Q > tEnd) m--;
-    if (m < 51) return { ok: false, txt: `${q}: collecting ${Math.max(0, m + 1)}/52` };
+    const need = Q === 300 ? N5 : 52; if (m < need - 1) return { ok: false, txt: `${q}: collecting ${Math.max(0, m + 1)}/${need}` };
     const ok = d < 0 ? I.c[m] < I.e20[m] && I.e20[m] < I.e50[m] : I.c[m] > I.e20[m] && I.e20[m] > I.e50[m];
     return { ok, txt: q + ' trend ' + (ok ? 'agrees' : 'does not agree') };
   }
@@ -937,14 +939,17 @@
   }
   const chName = x => { const live = Object.keys(A).concat(Object.keys(R)); return live.find(n => n.replace(/_otc$/i, 'OTC').toUpperCase().replace(/[^A-Z]/g, '') === x.key + (x.otc ? 'OTC' : '')) || live.find(n => pairKey(n) === x.key + (x.otc ? 'OTC' : '')) || null; };
   const chLabel = x => nice(x.a || x.key + (x.otc ? '_otc' : ''));
+  const N5 = 30;
   function chJudge(a, d) {
     const I1 = a.I[60], I5 = a.I[300], n1 = I1 ? I1.c.length : 0, n5 = I5 ? I5.c.length : 0, up = d > 0, C = [];
     if (n1 < 52) return { wait: true, n1 };
     const i = n1 - 1, tu = I1.e20[i] > I1.e50[i];
     C.push({ k: `1m trend ${tu ? 'up' : 'down'} (EMA 20 ${tu ? '>' : '<'} 50)`, ok: up ? tu : !tu });
-    if (n5 >= 52) { const j = n5 - 1, u5 = I5.c[j] > I5.e20[j] && I5.e20[j] > I5.e50[j], d5 = I5.c[j] < I5.e20[j] && I5.e20[j] < I5.e50[j];
-      C.push({ k: `5m trend ${u5 ? 'up' : d5 ? 'down' : 'mixed'}`, ok: up ? u5 : d5 }); }
-    else C.push({ k: `5m trend: only ${n5}/52 candles, skipped`, ok: true, opt: true });
+    // 30 candles are enough: Quotex sends about 200 1m candles, which make about 39 5m candles; EMA 50 already uses
+    // every candle it has, so 39 candles read nearly the same trend as 52 (before 2.14.9 it waited for 52, about an hour)
+    if (n5 >= N5) { const j = n5 - 1, u5 = I5.c[j] > I5.e20[j] && I5.e20[j] > I5.e50[j], d5 = I5.c[j] < I5.e20[j] && I5.e20[j] < I5.e50[j];
+      C.push({ k: `5m trend ${u5 ? 'up' : d5 ? 'down' : 'mixed'}${n5 < 52 ? ` (${n5} candles)` : ''}`, ok: up ? u5 : d5 }); }
+    else C.push({ k: `5m trend: only ${n5}/${N5} candles, skipped`, ok: true, opt: true });
     const rs = I1.rsi[i]; C.push({ k: `RSI ${isNaN(rs) ? '--' : rs.toFixed(0)} (${up ? 'needs 50 to 75' : 'needs 25 to 50'})`, ok: up ? rs > 50 && rs < 75 : rs < 50 && rs > 25 });
     const mc = I1.macd[i] - I1.sig[i]; C.push({ k: `MACD ${mc > 0 ? 'above' : 'below'} its signal line`, ok: up ? mc > 0 : mc < 0 });
     const opp = [], same = [];
