@@ -74,6 +74,7 @@
    round-number glance now looks at the rejection itself (wick on the line), without the round-number trend / RSI filters.
    2.15.7: Score alerts: a ✅ WIN / ❌ LOSS Telegram message (with Send results on), a list of the last 10 in Results,
            and a missed result is filled in from the candle history once the pair's chart is open again.
+           Score alerts come 10 s before the candle again (5 s left too little time); Manual's final stays at 5 s.
            Telegram: a fixed "📋 Pair list" button under the message box (send /start to get it back), and /pairs,
            /channels, /help in the bot's ☰ Menu.
    2.15.6: Room-to-round-number check removed (it held back too many signals): back to 5 main checks.
@@ -1225,13 +1226,14 @@
       chTrack[man.id] = { x: { id: man.id, T: man.T, exp: man.exp, dir: man.dir }, n: man.a, lastQ: a.px, man: true };
     }
   }
-  // ---- score alert (📊 Score mode, 2.15.5): 5 s before each 1m candle, any pair open in this tab whose score
+  // ---- score alert (📊 Score mode, 2.15.5): 10 s before each 1m candle, any pair open in this tab whose score
   // reaches the level gets an alert. A glance only, not a tested signal: every alert is scored win/loss to find out.
   let scl = get('scl', []), scA = null; const scLast = {};
   const scSave = () => { scl = scl.slice(-500); put('scl', scl); };
+  const SC_S = 10;   // 2.15.7: score alerts 10 s before the candle (5 s left too little time to place the trade)
   function scScan() {
     if (cfg.mode !== 'score' || !+cfg.scAl) return;
-    const now = qNow(), T = Math.floor(now / 60) * 60 + 60, left = T - now; if (left > FINAL_S || left < 2) return;
+    const now = qNow(), T = Math.floor(now / 60) * 60 + 60, left = T - now; if (left > SC_S || left < 2) return;
     for (const n in A) {
       if (!isLive(n) || scLast[n] === T) continue;
       const U = liveScore(n, 1), D = liveScore(n, -1); if (!U && !D) continue; scLast[n] = T;
@@ -1415,7 +1417,7 @@
   // left column: the chart glance for the pair (manual: your pressed signal, frozen after FINAL)
   function drawGlp() {
     if (!root) return; const g = $('glp'); if (!g) return;
-    { const st = $('scst'); if (st) st.textContent = (cfg.mode === 'score' && +cfg.scAl ? `On: 5 s before each candle, a pair open in this tab at ${cfg.scAl}%+ gives an alert and a Telegram message. ` : cfg.mode === 'score' ? 'Pick a level to get alerts. ' : 'Used in 📊 Score mode only: alerts and Telegram when a pair open in this tab reaches this score. A glance only (4-year USD/CAD test: 80%+ won 49%): try it on demo. ') + scAlStats(); }
+    { const st = $('scst'); if (st) st.textContent = (cfg.mode === 'score' && +cfg.scAl ? `On: 10 s before each candle, a pair open in this tab at ${cfg.scAl}%+ gives an alert and a Telegram message. ` : cfg.mode === 'score' ? 'Pick a level to get alerts. ' : 'Used in 📊 Score mode only: alerts and Telegram when a pair open in this tab reaches this score. A glance only (4-year USD/CAD test: 80%+ won 49%): try it on demo. ') + scAlStats(); }
     const head = n => `<div style="font-size:16px;font-weight:800;margin-bottom:4px">${n ? nice(n) : 'No pair yet'}${n && payOf(n) ? ` <span class="m">${payOf(n)}%</span>` : ''}</div>`;
     if (cfg.mode === 'man' && man && man.a === sel && !manNote && A[man.a]) { const rec = man.frozen ? manl.find(y => y.id === man.id) || {} : null;
       g.innerHTML = head(man.a) + glanceHTML(man.a, man.dir, rec ? rec.glv : null) + scoreHTML(man.a, man.dir, rec ? scoreOf(rec.chk, rec.gl) : undefined); }
