@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.15.6
+// @version      2.15.7
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -72,6 +72,8 @@
    2.14.5: the 5m candles are also built from the 1m history, so opening the 1m chart is enough for the 5m trend.
    2.14.6: a pattern AGAINST your signal gets a clear amber warning (manual box, TG banner and alert, Telegram); the
    round-number glance now looks at the rejection itself (wick on the line), without the round-number trend / RSI filters.
+   2.15.7: Telegram: a fixed "📋 Pair list" button under the message box (send /start to get it back), and /pairs,
+           /channels, /help in the bot's ☰ Menu.
    2.15.6: Room-to-round-number check removed (it held back too many signals): back to 5 main checks.
    2.15.5: 📊 Score mode: the score alert runs only there, and Telegram then gets only score alerts at your level.
            Glance: every pattern must end on the current candle (forming candle from 30 s, else the one that just
@@ -835,8 +837,15 @@
   setInterval(tgBeat, 3000);
   addEventListener('beforeunload', () => { if (tgLead) put('tglead', null); });
 
+  // 2.15.7: a fixed "📋 Pair list" button under the Telegram message box (sent once per chat), and the bot's ☰ Menu commands
+  const TG_KB = { keyboard: [[{ text: '📋 Pair list' }]], resize_keyboard: true, is_persistent: true };
+  function tgKbOnce(force) {
+    if (!cfg.tgChat || (!force && cfg.tgKb === cfg.tgChat)) return; cfg.tgKb = cfg.tgChat; put('cfg2', cfg);
+    tgSend('📋 The <b>Pair list</b> button is now under the message box: tap it any time to see the pairs open on the laptop.', TG_KB);
+    tgCall('setMyCommands', { commands: [{ command: 'pairs', description: 'Pairs open on the laptop' }, { command: 'channels', description: 'How channel signals did' }, { command: 'help', description: 'What I can do' }] }).catch(() => {});
+  }
   async function tgPoll() {
-    if (tgPolling) return; tgPolling = true;
+    if (tgPolling) return; tgPolling = true; tgKbOnce();
     while (tgLead && cfg.tgTok) {
       try {
         const off = get('tgoff', 0);
@@ -882,6 +891,7 @@
     if (!cfg.tgChat) {
       if (u.message && /^\/start/.test(u.message.text || '')) {
         cfg.tgChat = chat; put('cfg2', cfg);
+        tgKbOnce(true);
         await tgSend('Linked to OTC signal desk. Signals and get-ready alerts will come here.\nSend a pair name (like <code>usdbrl</code>) or tap a pair below to see what the scanner sees now.', pairsKb(Object.keys(pairs()).sort()));
       }
       return;
@@ -900,7 +910,8 @@
       const fc = (fo && fo.chat) || u.message.forward_from_chat, fn = fc ? fc.username || fc.title || '' : '';
       if (chParse(txt)) { const before = chl.length; chIngest(txt, fd || u.message.date, 'fwd', u.message.message_id, fn); if (chl.length === before) tgSend('Got it, but I already have that signal.'); return; } }
     if (/^\/channels?/i.test(txt)) { const ns = [...new Set(get('chl', chl).map(x => x.ch || ''))]; return tgSend(ns.length ? '<b>Channel signals: did your check help?</b>\n' + ns.map(n => chStatsTxt(n)).join('\n\n') + '\n\nPROCEED should win clearly more than SKIP and beat break-even over 100+ signals before you trust it.' : 'No channel signals yet.'); }
-    if (/^\/(start|pairs|list)/i.test(txt)) return tgSend('Pairs being scanned:', pairsKb(Object.keys(pairs()).sort()));
+    if (/^\/start/i.test(txt)) tgKbOnce(true);   // /start again brings the button back if it was hidden
+    if (/^\/(start|pairs|list)/i.test(txt) || /^📋\s*Pair list$/i.test(txt)) return tgSend('Pairs being scanned:', pairsKb(Object.keys(pairs()).sort()));
     if (/^\/help/i.test(txt)) return tgSend('Send a pair name (<code>usdbrl</code>, <code>eurusd otc</code>) or tap a pair. I answer with what the scanner sees right now. Alerts arrive by themselves.\n/channels: how channel signals did, PROCEED vs SKIP\n/pairs: pair buttons');
     const q = txt.replace(/[^A-Z0-9]/gi, '').toUpperCase(); if (!q) return;
     const names = Object.keys(pairs()).sort(), hit = names.filter(n => pairKey(n).startsWith(q) || pairKey(n).replace(/OTC$/, '') === q || pairKey(n).includes(q));
