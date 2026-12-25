@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.14.9
+// @version      2.14.10
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -72,6 +72,9 @@
    2.14.5: the 5m candles are also built from the 1m history, so opening the 1m chart is enough for the 5m trend.
    2.14.6: a pattern AGAINST your signal gets a clear amber warning (manual box, TG banner and alert, Telegram); the
    round-number glance now looks at the rejection itself (wick on the line), without the round-number trend / RSI filters.
+   2.14.10: Glance is the same at any chart zoom. Pin bar: wick at least 2x a normal candle (no chart lines). Round number:
+           the wick tip on a round price worked out from the candle size (shown). Double rejection: also says whether its
+           line is a round price ('strong' if it is). Nothing to set.
    2.14.9: 5m trend counts from 30 5m candles (was 52). Quotex sends ~200 1m candles = ~39 5m, so it was always skipped
            on a fresh pair for about an hour.
    2.14.8: Glance reads the forming candle (once 40 s old, 50 s at the final answer) and the 1 closed candle before it,
@@ -1181,12 +1184,21 @@
     if (man && man.id === m.id) { man.res = m.res; man.en = m.en; man.ex = m.ex; }
     drawMan();
   }
-  // a glance at the chart for the selected pair: pin bar across 2 lines, double rejection, round-number rejection
+  // a glance at the chart for the selected pair: long-wick pin bar, double rejection, round-number rejection
   // on the forming candle (once 40 s old) and the one before it, both directions. Information only: it is not part of GO / NO GO.
   // big candle: body at least 1.5x the normal candle range (ATR 14 before it) and most of the candle; its colour is its direction
   function judgeBC(a, i, I) { const body = Math.abs(I.c[i] - I.o[i]), rg = I.h[i] - I.l[i], at = I.at[i - 1] || I.at[i], d = Math.sign(I.c[i] - I.o[i]);
     return { ok: !!at && body >= 1.5 * at && body >= 0.6 * rg && (!FD || d === FD), sc: body >= 2.5 * at ? 5 : 4 }; }
-  const GL = [['pw', 'Pin bar across 2 lines', judgePW], ['dr', 'Double rejection', judgeDR], ['rn', 'Round-number rejection', judgeRN], ['bc', 'Big candle', judgeBC]];
+  // zoom-free pin bar for the glance (2.14.10): no chart lines; the wick must be at least 2x a normal candle (ATR 14 before it)
+  function glPin(a, i, I) {
+    const o = I.o[i], h = I.h[i], l = I.l[i], c = I.c[i], rg = h - l, body = Math.abs(c - o), top = Math.max(o, c), bot = Math.min(o, c), at = I.at[i - 1] || I.at[i];
+    let J = null;
+    for (const d of (FD ? [FD] : [-1, 1])) { const wick = d < 0 ? h - top : bot - l, other = d < 0 ? bot - l : h - top, x = at ? wick / at : 0;
+      const ok = !!at && rg > 0 && wick >= 2 * body && wick >= 0.6 * rg && other <= 0.25 * rg && x >= 2;
+      const X = { d, ok, x, sc: x >= 3 ? 5 : 4 }; if (!J || X.ok > J.ok || (X.ok === J.ok && X.x > J.x)) J = X; }
+    return J;
+  }
+  const GL = [['pw', 'Long-wick pin bar', glPin], ['dr', 'Double rejection', judgeDR], ['rn', 'Round-number rejection', judgeRN], ['bc', 'Big candle', judgeBC]];
   let glC = { k: '', v: null };
   // Which candles: the candle forming now (once it is 40 s old, so by the final answer at 10 s before the next candle it is
   // 50 s old, almost closed) and the one closed candle before it. Earlier in the minute: the last 2 closed candles.
@@ -1200,7 +1212,12 @@
     for (const [g, nm, fn] of GL) {
       let hit = null;
       for (let ago = 0; ago < 2 && !hit; ago++) { const i = k.length - 1 - ago;
-        for (const d of [1, -1]) { let J = null; FD = d; try { J = fn(a, i, I); } catch (e) {} finally { FD = 0; } if (J && (g === 'rn' ? J.C[0].ok && J.C[1].ok : J.ok)) { hit = { d, ago, live: live && ago === 0, strong: J.sc >= 5 }; break; } } }
+        for (const d of [1, -1]) { let J = null; FD = d; try { J = fn(a, i, I); } catch (e) {} finally { FD = 0; } if (J && (g === 'rn' ? J.C[0].ok && J.C[1].ok : J.ok)) { let strong = J.sc >= 5, ln = '';
+              if (g === 'pw') ln = 'wick ' + J.x.toFixed(1) + '× a normal candle';
+              else if (g === 'rn' || g === 'dr') { const { st, pt } = stepOf(a, I, i), at = I.at[i] || I.at[i - 1] || 0, L = J.L, R0 = Math.round(L / st) * st, on = Math.abs(L - R0) <= Math.max(2 * pt, 0.12 * at) + pt * 0.01;
+                if (g === 'rn') ln = 'round price ' + px(a, J.L) + ' (every ' + Math.round(st / pt) + ' pts)';
+                else { ln = on ? 'on round price ' + px(a, R0) : 'at ' + px(a, L) + ', not a round price'; strong = on; } }
+              hit = { d, ago, live: live && ago === 0, strong, ln }; break; } } }
       out.push({ g, nm, hit });
     }
     glC = { k: key, v: { out, live } }; return glC.v;
@@ -1208,7 +1225,7 @@
   // one clear line: chart patterns AGAINST your signal (or with it)
   function glWarn(gl, dir) {
     if (!gl) return '';
-    const nm = g => ({ pw: 'Pin bar across 2 lines', dr: 'Double rejection', rn: 'Round-number rejection', bc: 'Big candle' })[g], arrow = d => d > 0 ? '▲ CALL' : '▼ PUT';
+    const nm = g => ({ pw: 'Long-wick pin bar', dr: 'Double rejection', rn: 'Round-number rejection', bc: 'Big candle' })[g], arrow = d => d > 0 ? '▲ CALL' : '▼ PUT';
     if (gl.o.length) return `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#3a2a00;border:2px solid #ffb74a;color:#ffd84a;font-weight:800">⚠ Chart says the opposite: ${gl.o.map(nm).join(', ')} → ${arrow(-dir)}. Think twice before you take it.</div>`;
     if (gl.s.length) return `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#0d3b2c;border:2px solid #2fd3a0;color:#bff5df;font-weight:700">👍 Chart agrees: ${gl.s.map(nm).join(', ')} → ${arrow(dir)}</div>`;
     return '';
@@ -1216,13 +1233,13 @@
   function glanceHTML(n, dir, saved) {
     const G = saved || glance(n);
     if (G.wait != null) return `<div class="m">Chart glance: collecting 1m candles ${G.wait}/58</div>`;
-    return `<div class="m" style="margin-top:4px"><b style="color:#e6f4f8">Chart glance</b> · ${G.at ? 'as at FINAL ' + hms(G.at) + ' · ' : ''}${G.live ? 'forming candle (' + (G.sec != null ? G.sec : Math.floor(qNow() % 60)) + 's) + 1 before it' : 'last 2 closed 1m candles'} · information only, not part of ${dir ? 'GO / NO GO' : 'the check'}</div>` + G.out.map(x => !x.hit ? `<div class="m">· ${x.nm}: none</div>` :
-      `<div style="font-size:13px"><b class="${x.hit.d > 0 ? 'up' : 'dn'}">${x.hit.d > 0 ? '▲' : '▼'} ${x.nm}</b> ${x.hit.d > 0 ? 'CALL' : 'PUT'}${x.hit.strong ? ' · strong' : ''} · ${x.hit.live ? 'forming candle' : x.hit.ago ? 'candle before' : 'last closed candle'}${dir ? (x.hit.d === dir ? ' · <span class="up">same as your signal</span>' : ' · <span class="dn">opposite to your signal</span>') : ''}</div>`).join('');
+    return `<div class="m" style="margin-top:4px"><b style="color:#e6f4f8">Chart glance</b> · same at any zoom · ${G.at ? 'as at FINAL ' + hms(G.at) + ' · ' : ''}${G.live ? 'forming candle (' + (G.sec != null ? G.sec : Math.floor(qNow() % 60)) + 's) + 1 before it' : 'last 2 closed 1m candles'} · information only, not part of ${dir ? 'GO / NO GO' : 'the check'}</div>` + G.out.map(x => !x.hit ? `<div class="m">· ${x.nm}: none</div>` :
+      `<div style="font-size:13px"><b class="${x.hit.d > 0 ? 'up' : 'dn'}">${x.hit.d > 0 ? '▲' : '▼'} ${x.nm}</b> ${x.hit.d > 0 ? 'CALL' : 'PUT'}${x.hit.strong ? ' · strong' : ''}${x.hit.ln ? ' · <span class="m">' + x.hit.ln + '</span>' : ''} · ${x.hit.live ? 'forming candle' : x.hit.ago ? 'candle before' : 'last closed candle'}${dir ? (x.hit.d === dir ? ' · <span class="up">same as your signal</span>' : ' · <span class="dn">opposite to your signal</span>') : ''}</div>`).join('');
   }
   // what the glance says about one signal: patterns pointing the same way, and the opposite way (null = not enough candles)
   function glTag(n, dir) { const G = glance(n); if (!G || G.wait != null) return null; const s = [], o = [];
     for (const x of G.out) if (x.hit) (x.hit.d === dir ? s : o).push(x.g); return { s, o }; }
-  const GLN = { pw: 'Pin bar', dr: 'Double rejection', rn: 'Round number', bc: 'Big candle' };
+  const GLN = { pw: 'Long-wick pin bar', dr: 'Double rejection', rn: 'Round number', bc: 'Big candle' };
   const glGrp = gl => !gl ? 'un' : gl.s.length && !gl.o.length ? 'same' : gl.o.length && !gl.s.length ? 'opp' : gl.s.length ? 'mixed' : 'none';
   const glTxt = gl => !gl ? 'not enough 1m candles' : glGrp(gl) === 'none' ? 'no pattern' : [gl.s.length ? 'same way: ' + gl.s.map(g => GLN[g]).join(', ') : '', gl.o.length ? 'opposite: ' + gl.o.map(g => GLN[g]).join(', ') : ''].filter(Boolean).join(' · ');
   // results by what the glance said: same way / opposite / no pattern
