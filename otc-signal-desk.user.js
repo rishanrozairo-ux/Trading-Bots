@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.14.11
+// @version      2.15.0
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -72,6 +72,9 @@
    2.14.5: the 5m candles are also built from the 1m history, so opening the 1m chart is enough for the 5m trend.
    2.14.6: a pattern AGAINST your signal gets a clear amber warning (manual box, TG banner and alert, Telegram); the
    round-number glance now looks at the rejection itself (wick on the line), without the round-number trend / RSI filters.
+   2.15.0: Twice as wide, in the right corner: mode buttons and clock on top; big 'next candle opens in' countdown;
+           UP / DOWN and the GO / NO GO (or signal) on the right, chart glance on the left; results, pairs and settings
+           below with Show / Hide.
    2.14.11: Engulfing in the glance: body covers the whole body before, opposite colours, at least half a normal candle
            (strong if it covers the whole candle before, wicks too); its colour is its direction.
    2.14.10: Glance is the same at any chart zoom. Pin bar: wick at least 2x a normal candle (no chart lines). Round number:
@@ -220,13 +223,16 @@
   // Quotex clock: tick times are server time; the largest (tick time - receive time) over the last minute is the best estimate of the offset
   let srvOff = null, offS = [];
   function noteSrv(t) { const d = t - Date.now() / 1000; if (!isFinite(d) || Math.abs(d) > 3600) return; offS.push([Date.now(), d]); while (offS.length && offS[0][0] < Date.now() - 60000) offS.shift(); srvOff = Math.max(...offS.map(x => x[1])); }
-  function drawMode() { if (!root) return; const b = $('md'); b.className = 'md ' + cfg.mode; b.textContent = cfg.mode === 'tg' ? '📡 TG trades' : cfg.mode === 'man' ? '✋ Manual' : '🤖 Bot trades'; const mb = $('man'); if (mb) mb.style.display = cfg.mode === 'man' ? '' : 'none'; }
+  function drawMode() { if (!root) return; for (const x of root.querySelectorAll('[data-mode]')) x.className = x.dataset.mode === cfg.mode ? 'on ' + cfg.mode : ''; const b = $('md'); b.className = 'md ' + cfg.mode; b.textContent = cfg.mode === 'tg' ? '📡 TG trades' : cfg.mode === 'man' ? '✋ Manual' : '🤖 Bot trades'; const mb = $('man'); if (mb) mb.style.display = cfg.mode === 'man' ? '' : 'none'; const sg = $('sig'); if (sg) sg.style.display = cfg.mode === 'man' ? 'none' : ''; }
   function drawClock() {
     if (!root) return; const el = $('clk'); if (!el) return;
     const live = srvOff != null && offS.length && offS[offS.length - 1][0] > Date.now() - 20000, now = Date.now() / 1000 + (live ? srvOff : 0), d = new Date(now * 1000);
     const hms2 = [d.getHours(), d.getMinutes(), d.getSeconds()].map(v => String(v).padStart(2, '0')).join(':'), left = 60 - Math.floor(now % 60);
     const off = live && Math.abs(srvOff) >= 1 ? ` · PC ${srvOff > 0 ? 'behind' : 'ahead'} ${Math.abs(srvOff).toFixed(1)}s` : '';
-    el.innerHTML = `${hms2}<small>${left}s</small>`; el.title = (live ? 'Quotex time' : 'PC time (no prices yet)') + off + ' · the small number is seconds to the next 1-minute candle';
+    el.innerHTML = `${hms2}`;
+    const cd = $('cd'); if (cd) { const fin = cfg.mode === 'man' && man && !man.late && !man.frozen && man.T - now > 0;
+      cd.className = 'cd' + (left <= 10 ? ' now' : left <= 20 ? ' soon' : '');
+      cd.innerHTML = `<div class="t">Next candle opens in</div><div class="n">${left}s</div>` + (fin ? `<div class="t">final answer in ${Math.max(0, Math.ceil(man.T - FINAL_S - now))}s</div>` : ''); } el.title = (live ? 'Quotex time' : 'PC time (no prices yet)') + off + ' · the small number is seconds to the next 1-minute candle';
   }
   function tick(name, t, q) {
     ticks++; noteSrv(t);
@@ -1160,7 +1166,7 @@
   const manSave = () => { manl = manl.slice(0, 500); put('manl', manl); };
   function manPress(dir) {
     const n = sel, a = n && A[n];
-    if (!n) { manNote = 'Pick the pair in the list below first.'; return drawMan(); }
+    if (!n) { manNote = 'Open the pair\'s chart in Quotex (1m) first.'; return drawMan(); }
     if (!isLive(n)) { manNote = `${nice(n)} has no prices in this tab: open its chart here (1m) and press again.`; return drawMan(); }
     const now = qNow(), T = Math.ceil(now / 60) * 60;
     manNote = '';
@@ -1268,19 +1274,27 @@
     if (!root || cfg.mode !== 'man') return;
     manCheck();
     const now = qNow(), left = 60 - Math.floor(now % 60), s = sel && A[sel];
-    $('manp').innerHTML = sel ? `<b style="font-size:16px">${nice(sel)}</b>${payOf(sel) ? ` <span class="m">${payOf(sel)}%</span>` : ''}${isLive(sel) ? '' : ' <span class="dn">no prices in this tab</span>'} <span class="m">· next candle in ${left}s</span>` : '<span class="m">Pick the pair in the list below</span>';
+    $('manp').innerHTML = sel ? `<b style="font-size:16px">${nice(sel)}</b>${payOf(sel) ? ` <span class="m">${payOf(sel)}%</span>` : ''}${isLive(sel) ? '' : ' <span class="dn">no prices in this tab</span>'} ` : '<span class="m">Open the pair\'s chart in Quotex (1m)</span>';
     const el = $('mano'), side = d => d > 0 ? '▲ CALL' : '▼ PUT';
     if (manNote) el.innerHTML = `<div class="mo wt">${esc(manNote)}</div>`;
-    else if (!man || man.a !== sel) el.innerHTML = `<div class="m">Read the channel signal, pick its pair in the list, then press UP or DOWN before the next 1m candle opens. It keeps checking and gives the FINAL GO / NO GO 10 s before the candle (with a beep). GO = your checks agree, NO GO = skip it.</div>` + (isLive(sel) ? glanceHTML(sel, 0) : '');
-    else if (man.late) el.innerHTML = `<div class="mo no"><div class="big">LATE</div><div>${side(man.dir)} ${nice(man.a)}: under 3 s left before ${hms(man.T)}. Skip this candle.</div>${A[man.a] ? glWarn(glTag(man.a, man.dir), man.dir) : ''}</div>` + (A[man.a] ? glanceHTML(man.a, man.dir) : '');
+    else if (!man || man.a !== sel) el.innerHTML = `<div class="m">Open the signal's pair in Quotex (1m chart), then press UP or DOWN before the next 1m candle opens. It keeps checking and gives the FINAL GO / NO GO 10 s before the candle (with a beep). GO = your checks agree, NO GO = skip it.</div>`;
+    else if (man.late) el.innerHTML = `<div class="mo no"><div class="big">LATE</div><div>${side(man.dir)} ${nice(man.a)}: under 3 s left before ${hms(man.T)}. Skip this candle.</div>${A[man.a] ? glWarn(glTag(man.a, man.dir), man.dir) : ''}</div>`;
     else {
       const r = man.r || { wait: true }, k = man.kind || 'wait', inT = Math.ceil(man.T - now), end = man.T + man.exp;
       const head = (man.frozen && k !== 'wait' ? 'FINAL: ' : '') + (k === 'ok' ? '✅ GO' : k === 'no' ? '✖ NO GO' : '… CHECKING') + (!man.frozen && k !== 'wait' ? ` <span style="font-size:14px;font-weight:600">so far · final in ${Math.max(0, Math.ceil(man.T - FINAL_S - now))}s</span>` : '');
       const when = !man.frozen || now < man.T ? `enter at ${hms(man.T)} · in ${Math.max(0, inT)}s · ${tfn(man.exp)} trade` : man.res ? `${man.res === 'win' ? '✅ WIN' : man.res === 'loss' ? '❌ LOSS' : '➖ DRAW'} · ${px(A[man.a], man.en)} → ${px(A[man.a], man.ex)}` : `in the trade · ends ${hms(end)} · in ${Math.max(0, Math.ceil(end - now))}s · final answer was given 10 s before entry`;
       el.innerHTML = `<div class="mo ${k === 'ok' ? 'go' : k === 'no' ? 'no' : 'wt'}"><div class="big">${head} <span style="font-size:18px">${side(man.dir)} ${nice(man.a)}</span></div><div>${when}</div>` +
-        (r.wait ? `<div class="m">Collecting 1m candles: ${r.n1 || 0}/52. Switch this pair's chart to 1m once so Quotex sends the history.</div>` : `<div class="m" style="white-space:pre-line;color:#e6f4f8">${esc(r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k).join('\n'))}</div>`) + (A[man.a] ? glWarn(man.frozen ? (manl.find(y => y.id === man.id) || {}).gl : glTag(man.a, man.dir), man.dir) : '') + `</div>` + (A[man.a] ? glanceHTML(man.a, man.dir, man.frozen ? (manl.find(y => y.id === man.id) || {}).glv : null) : '');
+        (r.wait ? `<div class="m">Collecting 1m candles: ${r.n1 || 0}/52. Switch this pair's chart to 1m once so Quotex sends the history.</div>` : `<div class="m" style="white-space:pre-line;color:#e6f4f8">${esc(r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k).join('\n'))}</div>`) + (A[man.a] ? glWarn(man.frozen ? (manl.find(y => y.id === man.id) || {}).gl : glTag(man.a, man.dir), man.dir) : '') + `</div>`;
     }
-    $('mans').innerHTML = manStatsTxt();
+    $('mans').innerHTML = manStatsTxt(); drawGlp();
+  }
+  // left column: the chart glance for the pair (manual: your pressed signal, frozen after FINAL)
+  function drawGlp() {
+    if (!root) return; const g = $('glp'); if (!g) return;
+    const head = n => `<div style="font-size:16px;font-weight:800;margin-bottom:4px">${n ? nice(n) : 'No pair yet'}${n && payOf(n) ? ` <span class="m">${payOf(n)}%</span>` : ''}</div>`;
+    if (cfg.mode === 'man' && man && man.a === sel && !manNote && A[man.a]) g.innerHTML = head(man.a) + glanceHTML(man.a, man.late ? man.dir : man.dir, man.frozen ? (manl.find(y => y.id === man.id) || {}).glv : null);
+    else if (sel && isLive(sel)) g.innerHTML = head(sel) + glanceHTML(sel, 0);
+    else g.innerHTML = head(sel) + `<div class="m">Open a pair's chart in Quotex (1m) to see the chart glance here.</div>`;
   }
 
   /* ---------------- alerts ---------------- */
@@ -1327,7 +1341,7 @@
   /* ---------------- panel ---------------- */
   const CSS = `
   :host{all:initial}
-  .p{position:fixed;z-index:2147483647;width:340px;max-width:calc(100vw - 16px);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#e6f4f8;background:#06222e;border:1px solid #1b4a5c;border-radius:14px;box-shadow:0 10px 30px #0008;overflow:hidden}
+  .p{position:fixed;z-index:2147483647;width:680px;max-width:calc(100vw - 16px);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#e6f4f8;background:#06222e;border:1px solid #1b4a5c;border-radius:14px;box-shadow:0 10px 30px #0008;overflow:hidden}
   .p.alerting{overflow:visible;min-height:280px}
   .h{display:flex;align-items:center;gap:8px;padding:10px 12px;background:#0b3040;cursor:move;touch-action:none;user-select:none}
   .h b{flex:1;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}.md{border:0;border-radius:999px;padding:4px 10px;font-weight:800;font-size:12px;cursor:pointer;white-space:nowrap}.md.bot{background:#2fd3a0;color:#04211b}.md.tg{background:#4aa3ff;color:#031a33}.md.man{background:#ffb74a;color:#2a1600}
@@ -1335,7 +1349,15 @@
   .mo{border-radius:10px;padding:8px 10px;display:grid;gap:3px}.mo.go{background:#0d3b2c;border:2px solid #2fd3a0}.mo.no{background:#3b0d16;border:2px solid #ff5d73}.mo.wt{background:#2a2410;border:2px solid #ffd84a}.mo .big{font-size:26px;font-weight:800;line-height:1.1}.rh{display:flex;gap:6px;align-items:center;margin-top:6px}.rh b{flex:1}.rh button{padding:3px 9px;font-size:12px}
   .clk{font:700 16px/1 ui-monospace,Menlo,Consolas,monospace;color:#e6f4f8;letter-spacing:.5px;white-space:nowrap}.clk small{font-size:11px;color:#8fb3bf;font-weight:600;margin-left:5px}.dot{width:8px;height:8px;border-radius:50%;background:#ff6b70}.dot.on{background:#2fd3a0}
   button{font:600 13px system-ui,sans-serif;color:#e6f4f8;background:#1b4a5c;border:0;border-radius:8px;padding:8px 10px;min-height:36px;cursor:pointer}
-  .b{padding:12px;display:grid;gap:10px;max-height:78vh;overflow:auto}
+  .b{padding:12px;display:grid;gap:10px;max-height:86vh;overflow:auto}
+  .top{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}.lc,.rc{display:grid;gap:10px;min-width:0}
+  .lc{border:1px solid #1b4a5c;border-radius:12px;padding:10px;font-size:14px}.lc .m{font-size:13px}
+  .cd{border-radius:12px;padding:8px 12px;background:#0b3040;border:2px solid #1b4a5c;text-align:center}.cd .t{font-size:13px;color:#9cc0cc}.cd .n{font:800 44px/1.05 ui-monospace,Menlo,Consolas,monospace}
+  .cd.soon{border-color:#ffd84a}.cd.soon .n{color:#ffd84a}.cd.now{border-color:#ff6b70;background:#3b0d16}.cd.now .n{color:#ff6b70}
+  .mds{display:flex;gap:4px}.mds button{padding:5px 10px;min-height:30px;font-size:12px;font-weight:800;border-radius:999px;background:#12384a;color:#9cc0cc}
+  .mds button.on.bot{background:#2fd3a0;color:#04211b}.mds button.on.tg{background:#4aa3ff;color:#031a33}.mds button.on.man{background:#ffb74a;color:#2a1600}
+  .h .clk{font-size:20px}.mor{width:100%;background:#0b3040;color:#9cc0cc}
+  @media (max-width:760px){.top{grid-template-columns:1fr}.rc{order:-1}}
   .g{display:grid;grid-template-columns:1fr 1fr;gap:8px}
   label{display:grid;gap:2px;font-size:12px;color:#9cc0cc}
   select,input{font:14px system-ui,sans-serif;color:#e6f4f8;background:#0b3040;border:1px solid #1b4a5c;border-radius:8px;padding:7px;min-height:36px;width:100%;box-sizing:border-box}
@@ -1369,15 +1391,24 @@
   .chb.op{border-color:#ffd84a}.chb.op b{color:#ffd84a}.chb.bu{border-color:#2fd3a0}.chb.bu b{color:#2fd3a0}.chb.se{border-color:#ff6b70}.chb.se b{color:#ff6b70}
   @media (prefers-reduced-motion:no-preference){.al.on .box{animation:pop .25s ease-out}@keyframes pop{from{transform:scale(.85)}to{transform:scale(1)}}}
   `;
-  const HTML = `<div class="p" id="p"><div class="h" id="h"><span class="dot" id="dot"></span><b title="OTC signal desk">Desk</b><button id="md" class="md" title="Tap to switch: the bot's own signals → Telegram channel signals → Manual (you press UP or DOWN, the bot checks it)"></button><span id="clk" class="clk" title="Quotex time (from its price ticks), and seconds to the next 1-minute candle"></span><button id="mn">–</button></div>
+  const HTML = `<div class="p" id="p"><div class="h" id="h"><span class="dot" id="dot"></span><b title="OTC signal desk">Desk</b><span class="mds" id="mds"><button data-mode="bot" title="The bot's own signals">🤖 Bot</button><button data-mode="tg" title="Telegram channel signals, checked by the bot">📡 TG</button><button data-mode="man" title="You press UP or DOWN, the bot checks it">✋ Manual</button></span><button id="md" class="md" style="display:none"></button><span id="clk" class="clk" title="Quotex time (from its price ticks), and seconds to the next 1-minute candle"></span><button id="mn">–</button></div>
   <div class="b" id="b">
+   <div class="top">
+    <div class="lc" id="lc"><div id="glp"></div></div>
+    <div class="rc">
+    <div class="cd" id="cd"></div>
     <div class="man" id="man" style="display:none">
       <div class="row" style="gap:8px;align-items:center"><span id="manp" style="flex:1"></span><label class="m" style="display:flex;gap:4px;align-items:center">Trade<select id="manx"><option value="60">1 min</option><option value="120">2 min</option><option value="180">3 min</option><option value="300">5 min</option></select></label></div>
       <div class="mb"><button class="u" data-man="1">▲ UP</button><button class="d" data-man="-1">▼ DOWN</button></div>
-      <div id="mano"></div><div class="m" id="mans"></div>
+      <div id="mano"></div>
     </div>
     <div id="pre"></div>
     <div class="sig" id="sig"></div>
+    </div>
+   </div>
+   <button class="mor" id="mor"></button>
+   <div id="morb" style="display:grid;gap:10px">
+    <div class="m" id="mans"></div>
     <div><div class="m">Scanning · pair, price, score, tested rate / signals</div><table class="scan" id="scan"></table></div>
     <div id="det"></div>
     <details id="setd"><summary>Settings</summary>
@@ -1422,6 +1453,7 @@
     <div id="res"></div>
     <details><summary>Connection details</summary><div class="m" id="dbg"></div><pre id="raw"></pre><button id="csv">Export CSV</button> <button id="csvt">Export TG + manual CSV</button> <button id="cp">Copy details</button> <button id="clr">Clear log</button> <span class="m" id="cpm"></span></details>
     <div class="m">Signals only. Tested = live results with your delay once there are 30, before that the check on Quotex's candle history. It is not a promise.</div>
+   </div>
   </div></div>`;
 
   let root, $, host, timer;
@@ -1445,7 +1477,8 @@
     const p = $('p');
     const al = document.createElement('div'); al.id = 'al'; al.className = 'al'; p.appendChild(al); al.addEventListener('click', () => { chA = null; closeAlert(); });
     const chb = document.createElement('div'); chb.id = 'chb'; chb.className = 'chb'; p.appendChild(chb); chb.addEventListener('click', () => { chA = null; chb.className = 'chb'; });
-    p.style.left = (cfg.x == null ? Math.max(8, innerWidth - 350) : Math.min(cfg.x, innerWidth - 60)) + 'px';
+    if (!cfg.wide) { cfg.wide = 1; cfg.x = null; cfg.y = 10; put('cfg2', cfg); }   // 2.15: wider panel, back to the right corner once
+    p.style.left = (cfg.x == null ? Math.max(8, innerWidth - Math.min(680, innerWidth - 16) - 10) : Math.min(cfg.x, innerWidth - 60)) + 'px';
     p.style.top = Math.min(cfg.y, innerHeight - 50) + 'px';
     $('b').style.display = cfg.min ? 'none' : '';
     syncControls();
@@ -1454,6 +1487,9 @@
     $('h').addEventListener('pointerdown', e => { if (e.target.id === 'mn') return; drag = { dx: e.clientX - p.offsetLeft, dy: e.clientY - p.offsetTop }; $('h').setPointerCapture(e.pointerId); });
     $('h').addEventListener('pointermove', e => { if (!drag) return; cfg.x = Math.max(0, Math.min(innerWidth - 60, e.clientX - drag.dx)); cfg.y = Math.max(0, Math.min(innerHeight - 40, e.clientY - drag.dy)); p.style.left = cfg.x + 'px'; p.style.top = cfg.y + 'px'; });
     $('h').addEventListener('pointerup', () => { drag = null; put('cfg2', cfg); });
+    const drawMor = () => { $('morb').style.display = cfg.more ? 'grid' : 'none'; $('mor').textContent = cfg.more ? '▲ Hide results, pairs and settings' : '▼ Show results, pairs and settings'; };
+    $('mor').addEventListener('click', () => { cfg.more = !cfg.more; put('cfg2', cfg); drawMor(); }); drawMor();
+    $('mans').addEventListener('click', e => { if (e.target.closest('[data-manclr]') && confirm('Clear your manual trade results?')) { manl = []; manSave(); drawMan(); } });
     $('mn').addEventListener('click', () => { cfg.min = !cfg.min; $('b').style.display = cfg.min ? 'none' : ''; put('cfg2', cfg); });
 
     const save = () => {
@@ -1478,7 +1514,10 @@
     });
     $('chn').addEventListener('change', () => { cfg.chName = $('chn').value; cfg.chName = chNames().join(', '); $('chn').value = cfg.chName; put('cfg2', cfg); chStat = {}; });
     $('chal').addEventListener('change', () => { cfg.chAl = $('chal').value; put('cfg2', cfg); if (chA) { $('chb').className = 'chb'; if (!alertSig) closeAlert(); drawCh(); } });
-    $('md').addEventListener('click', e => { e.stopPropagation(); cfg.mode = cfg.mode === 'bot' ? 'tg' : cfg.mode === 'tg' ? 'man' : 'bot'; const st = cfg.stratBy[cfg.mode]; if (st !== cfg.strat) { cfg.strat = st; for (const n in A) { backtest(A[n]); A[n].J = {}; for (const g of ACT()) { const k = A[n].k[SPg(g)]; if (k.length) A[n].J[g] = judge(A[n], k.length - 1, g); } } syncControls(); } put('cfg2', cfg); if (cfg.mode !== 'bot' && alertSig) closeAlert(); if (cfg.mode !== 'tg') chHide(); drawMode(); render(); });
+    $('mds').addEventListener('pointerdown', e => e.stopPropagation());
+    $('mds').addEventListener('click', e => { const x = e.target.closest('[data-mode]'); if (!x || x.dataset.mode === cfg.mode) return; e.stopPropagation(); setMode(x.dataset.mode); });
+    $('md').addEventListener('click', e => { e.stopPropagation(); setMode(cfg.mode === 'bot' ? 'tg' : cfg.mode === 'tg' ? 'man' : 'bot'); });
+    function setMode(mode) { cfg.mode = mode; const st = cfg.stratBy[cfg.mode]; if (st !== cfg.strat) { cfg.strat = st; for (const n in A) { backtest(A[n]); A[n].J = {}; for (const g of ACT()) { const k = A[n].k[SPg(g)]; if (k.length) A[n].J[g] = judge(A[n], k.length - 1, g); } } syncControls(); } put('cfg2', cfg); if (cfg.mode !== 'bot' && alertSig) closeAlert(); if (cfg.mode !== 'tg') chHide(); drawMode(); render(); drawGlp(); }
     $('md').addEventListener('pointerdown', e => e.stopPropagation());
     $('man').addEventListener('pointerdown', e => e.stopPropagation());
     $('man').addEventListener('click', e => { e.stopPropagation(); const b = e.target.closest('[data-man]'); if (b) manPress(+b.dataset.man);
@@ -1498,7 +1537,7 @@
         log.filter(s => !s.hid).slice(0, 50).map(s => [hms(s.t), s.a, s.st || 'tb', tfn(s.tf || 15), s.dir > 0 ? 'BUY' : 'SELL', lab(s.st, s.sc), pct(s.rate), s.res || 'open'].join(' ')).join('\n') + '\n---\n' + raw.join('\n---\n');
       try { await navigator.clipboard.writeText(t); $('cpm').textContent = 'Copied'; } catch (e) { $('cpm').textContent = 'Copy blocked; select the text above'; }
     });
-    timer = setInterval(render, 500); setInterval(drawClock, 200); setInterval(() => { manCheck(); drawMan(); }, 250); drawMode();
+    timer = setInterval(render, 500); setInterval(drawClock, 200); setInterval(() => { manCheck(); if (cfg.mode === 'man') drawMan(); else drawGlp(); }, 250); drawMode();
     render();
   }
 
