@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.15.5
+// @version      2.15.6
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -72,6 +72,7 @@
    2.14.5: the 5m candles are also built from the 1m history, so opening the 1m chart is enough for the 5m trend.
    2.14.6: a pattern AGAINST your signal gets a clear amber warning (manual box, TG banner and alert, Telegram); the
    round-number glance now looks at the rejection itself (wick on the line), without the round-number trend / RSI filters.
+   2.15.6: Room-to-round-number check removed (it held back too many signals): back to 5 main checks.
    2.15.5: 📊 Score mode: the score alert runs only there, and Telegram then gets only score alerts at your level.
            Glance: every pattern must end on the current candle (forming candle from 30 s, else the one that just
            closed); double rejection = the candle before + this one, engulfing = this one covering the one before.
@@ -722,8 +723,7 @@
       const r = rateOf(a, J.sc, g), edge = r.r != null && r.r > be(payOf(name)) && r.n >= 30;
       // not shown, but logged for analysis: why it was held back
       const hid = !J.sig ? 'strength' : (cfg.minPay && payOf(name) && payOf(name) < cfg.minPay) ? 'payout' : (cfg.edge && !edge) ? 'no edge' : '';
-      const rc = roomCheck(a, J.d), hid2 = hid || (rc && !rc.ok ? 'round number ahead' : '');
-      out.push({ g, J, r, j, hid: hid2 });
+      out.push({ g, J, r, j, hid });
     }
     // both strategies on the same candle: opposite directions cancel out, same direction is marked
     const shown = out.filter(x => !x.hid);
@@ -736,11 +736,11 @@
         cf: { minS: cfg.minS, mtf: cfg.mtf, pStep: undefined, pTrend: g === 'pw' ? cfg.pTrend : undefined, dTol: g === 'dr' ? cfg.dTol : undefined, dMin: g === 'dr' ? cfg.dMin : undefined, dStr: g === 'dr' ? cfg.dStr : undefined, fTrend: g === 'fs' ? cfg.fTrend : undefined, f3: g === 'fs' ? cfg.f3 : undefined, rStep: cfg.rStep, rTol: cfg.rTol, rTrend: cfg.rTrend, rRsi: cfg.rRsi, minPay: cfg.minPay, edge: cfg.edge, tf: P, bRev: g === 'bs' ? cfg.bRev : undefined } };
       if (J.rev) sig.rev = true;
       if (hid) sig.hid = hid;
-      { const r1 = chJudge(a, J.d, true); if (!r1.wait) { sig.chk = r1.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k); sig.go = r1.ok; } sig.gl = glTag(name, J.d); }   // 2.15.2: same checks, glance and score as TG / Manual
+      { const r1 = chJudge(a, J.d); if (!r1.wait) { sig.chk = r1.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k); sig.go = r1.ok; } sig.gl = glTag(name, J.d); }   // 2.15.2: same checks, glance and score as TG / Manual
       S.pend.push({ j, g, sd: J.d, sc: J.sc, d: +cfg.del, e: EXg(g), id: sig.id });
       addSig(sig);
       if (!hid) { markPre(sig); bc({ type: 'sig', sig }); ping(sig.id, sig); deskNote(sig); }
-      else miss[g] = hid === 'strength' ? `it closed at ${lab(g, J.sc)}, and Minimum strength asks for more` : hid === 'payout' ? `payout ${payOf(name)}% is under your minimum` : hid === 'no edge' ? 'no measured edge (Hide signals with no measured edge is on)' : hid === 'round number ahead' ? 'a round number is too close in its direction (less than one normal candle of room)' : 'the other strategy gave the opposite direction on the same candle';
+      else miss[g] = hid === 'strength' ? `it closed at ${lab(g, J.sc)}, and Minimum strength asks for more` : hid === 'payout' ? `payout ${payOf(name)}% is under your minimum` : hid === 'no edge' ? 'no measured edge (Hide signals with no measured edge is on)' : 'the other strategy gave the opposite direction on the same candle';
     }
     for (const g in miss) { const id = name + '|' + g + P + '|' + ct; if (pres.some(x => x.id === id && !x.hit)) { setMiss(id, miss[g], px(a, c.c)); bc({ type: 'miss', id, why: miss[g], cl: px(a, c.c) }); } }
     if (out.length) saveLog();
@@ -976,14 +976,7 @@
   const chName = x => { const live = Object.keys(A).concat(Object.keys(R)); return live.find(n => n.replace(/_otc$/i, 'OTC').toUpperCase().replace(/[^A-Z]/g, '') === x.key + (x.otc ? 'OTC' : '')) || live.find(n => pairKey(n) === x.key + (x.otc ? 'OTC' : '')) || null; };
   const chLabel = x => nice(x.a || x.key + (x.otc ? '_otc' : ''));
   const N5 = 30;
-  // 2.15.5: a round number just ahead in the trade's direction can turn the candle back. Round prices as in the glance
-  // (worked out from the candle size); the trade needs at least one normal candle (ATR) of room before the next one.
-  function roomCheck(a, d) {
-    const I = a.I[60], k = a.k[60]; if (!I || !k || !k.length) return null; const i = k.length - 1, at = I.at[i]; if (!at) return null;
-    const { st, pt } = stepOf(a, I, i), p = a.px != null ? a.px : I.c[i], L = d > 0 ? Math.floor(p / st + 1e-9) * st + st : Math.ceil(p / st - 1e-9) * st - st, room = Math.abs(L - p);
-    return { k: `Room to round number ${px(a, L)} ${d > 0 ? 'above' : 'below'}: ${Math.round(room / pt)} pts (needs ${Math.round(at / pt)}, one normal candle)`, ok: room >= at };
-  }
-  function chJudge(a, d, room) {
+  function chJudge(a, d) {
     const I1 = a.I[60], I5 = a.I[300], n1 = I1 ? I1.c.length : 0, n5 = I5 ? I5.c.length : 0, up = d > 0, C = [];
     if (n1 < 52) return { wait: true, n1 };
     const i = n1 - 1, tu = I1.e20[i] > I1.e50[i];
@@ -998,7 +991,6 @@
     const opp = [], same = [];
     for (const g of ACT()) { const J = a.J[g]; if (J && J.sig) (J.d === d ? same : opp).push(SN[g]); }
     C.push({ k: opp.length ? `Your strategy shows the OPPOSITE: ${opp.join(', ')}` : same.length ? `Your strategy agrees: ${same.join(', ')}` : 'Your strategy: no opposite setup', ok: !opp.length });
-    { const rc = roomCheck(a, d); if (rc) C.push(rc); }   // 6th main check (2.15.5), in every mode
     return { C, ok: C.every(c => c.ok) };
   }
   // every window: check a channel signal if this window has the pair, and measure its result from the prices
@@ -1211,7 +1203,7 @@
   function manCheck() {   // checked again every second until 5 s before the candle opens: the answer can change, the final one beeps
     if (!man || man.late || man.frozen) return;
     const a = A[man.a]; if (!a) return;
-    const r = chJudge(a, man.dir, true), kind = r.wait ? 'wait' : r.ok ? 'ok' : 'no';
+    const r = chJudge(a, man.dir), kind = r.wait ? 'wait' : r.ok ? 'ok' : 'no';
     man.r = r; man.kind = kind;
     if (qNow() >= man.T - FINAL_S) {   // final: freeze the answer, record it and measure the result from the prices
       man.frozen = true; if (kind !== 'wait') chBeep(man.id + ':final', kind);
@@ -1232,7 +1224,7 @@
       const U = liveScore(n, 1), D = liveScore(n, -1); if (!U && !D) continue; scLast[n] = T;
       const d = (U ? U.pct : 0) >= (D ? D.pct : 0) ? 1 : -1, S = d > 0 ? U : D;
       if (!S || S.pct < +cfg.scAl || (U && D && U.pct === D.pct)) continue;
-      const r = chJudge(A[n], d, true); if (r.C.some(c => /^Room to round number/.test(c.k) && !c.ok)) continue;   // a round number just ahead: no alert
+      const r = chJudge(A[n], d);
       const rec = { id: 'sc:' + n + ':' + T, a: n, dir: d, T, exp: 60, pay: payOf(n), pct: S.pct, lvl: +cfg.scAl, chk: r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k), gl: glTag(n, d) };
       scl.push(rec); scSave(); chTrack[rec.id] = { x: { id: rec.id, T, exp: 60, dir: d }, n, lastQ: A[n].px, sc: true };
       scA = rec; chBeep(rec.id, 'sc'); drawSc();
@@ -1387,7 +1379,7 @@
   // left column: the chart glance for the pair (manual: your pressed signal, frozen after FINAL)
   function drawGlp() {
     if (!root) return; const g = $('glp'); if (!g) return;
-    { const st = $('scst'); if (st) st.textContent = (cfg.mode === 'score' && +cfg.scAl ? `On: 5 s before each candle, a pair open in this tab at ${cfg.scAl}%+ (with room to the next round number) gives an alert and a Telegram message. ` : cfg.mode === 'score' ? 'Pick a level to get alerts. ' : 'Used in 📊 Score mode only: alerts and Telegram when a pair open in this tab reaches this score. A glance only (4-year USD/CAD test: 80%+ won 49%): try it on demo. ') + scAlStats(); }
+    { const st = $('scst'); if (st) st.textContent = (cfg.mode === 'score' && +cfg.scAl ? `On: 5 s before each candle, a pair open in this tab at ${cfg.scAl}%+ gives an alert and a Telegram message. ` : cfg.mode === 'score' ? 'Pick a level to get alerts. ' : 'Used in 📊 Score mode only: alerts and Telegram when a pair open in this tab reaches this score. A glance only (4-year USD/CAD test: 80%+ won 49%): try it on demo. ') + scAlStats(); }
     const head = n => `<div style="font-size:16px;font-weight:800;margin-bottom:4px">${n ? nice(n) : 'No pair yet'}${n && payOf(n) ? ` <span class="m">${payOf(n)}%</span>` : ''}</div>`;
     if (cfg.mode === 'man' && man && man.a === sel && !manNote && A[man.a]) { const rec = man.frozen ? manl.find(y => y.id === man.id) || {} : null;
       g.innerHTML = head(man.a) + glanceHTML(man.a, man.dir, rec ? rec.glv : null) + scoreHTML(man.a, man.dir, rec ? scoreOf(rec.chk, rec.gl) : undefined); }
