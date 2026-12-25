@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.15.6
+// @version      2.15.7
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -72,6 +72,11 @@
    2.14.5: the 5m candles are also built from the 1m history, so opening the 1m chart is enough for the 5m trend.
    2.14.6: a pattern AGAINST your signal gets a clear amber warning (manual box, TG banner and alert, Telegram); the
    round-number glance now looks at the rejection itself (wick on the line), without the round-number trend / RSI filters.
+   2.15.7: Score alerts: a ✅ WIN / ❌ LOSS Telegram message (with Send results on), a list of the last 10 in Results,
+           and a missed result is filled in from the candle history once the pair's chart is open again.
+           Score alerts come 10 s before the candle again (5 s left too little time); Manual's final stays at 5 s.
+           Telegram: a fixed "📋 Pair list" button under the message box (send /start to get it back), and /pairs,
+           /channels, /help in the bot's ☰ Menu.
    2.15.6: Room-to-round-number check removed (it held back too many signals): back to 5 main checks.
    2.15.5: 📊 Score mode: the score alert runs only there, and Telegram then gets only score alerts at your level.
            Glance: every pattern must end on the current candle (forming candle from 30 s, else the one that just
@@ -832,11 +837,18 @@
     if (me && !tgLead) { tgLead = true; tgSince = Date.now() / 1000; for (const x of log) if (x.res) tgDone.add(x.id); tgPoll(); }
     if (!me) tgLead = false;
   }
-  setInterval(tgBeat, 3000);
+  setInterval(tgBeat, 3000); setInterval(() => { try { scFill(); } catch (e) {} }, 5000);
   addEventListener('beforeunload', () => { if (tgLead) put('tglead', null); });
 
+  // 2.15.7: a fixed "📋 Pair list" button under the Telegram message box (sent once per chat), and the bot's ☰ Menu commands
+  const TG_KB = { keyboard: [[{ text: '📋 Pair list' }]], resize_keyboard: true, is_persistent: true };
+  function tgKbOnce(force) {
+    if (!cfg.tgChat || (!force && cfg.tgKb === cfg.tgChat)) return; cfg.tgKb = cfg.tgChat; put('cfg2', cfg);
+    tgSend('📋 The <b>Pair list</b> button is now under the message box: tap it any time to see the pairs open on the laptop.', TG_KB);
+    tgCall('setMyCommands', { commands: [{ command: 'pairs', description: 'Pairs open on the laptop' }, { command: 'channels', description: 'How channel signals did' }, { command: 'help', description: 'What I can do' }] }).catch(() => {});
+  }
   async function tgPoll() {
-    if (tgPolling) return; tgPolling = true;
+    if (tgPolling) return; tgPolling = true; tgKbOnce();
     while (tgLead && cfg.tgTok) {
       try {
         const off = get('tgoff', 0);
@@ -882,6 +894,7 @@
     if (!cfg.tgChat) {
       if (u.message && /^\/start/.test(u.message.text || '')) {
         cfg.tgChat = chat; put('cfg2', cfg);
+        tgKbOnce(true);
         await tgSend('Linked to OTC signal desk. Signals and get-ready alerts will come here.\nSend a pair name (like <code>usdbrl</code>) or tap a pair below to see what the scanner sees now.', pairsKb(Object.keys(pairs()).sort()));
       }
       return;
@@ -900,7 +913,8 @@
       const fc = (fo && fo.chat) || u.message.forward_from_chat, fn = fc ? fc.username || fc.title || '' : '';
       if (chParse(txt)) { const before = chl.length; chIngest(txt, fd || u.message.date, 'fwd', u.message.message_id, fn); if (chl.length === before) tgSend('Got it, but I already have that signal.'); return; } }
     if (/^\/channels?/i.test(txt)) { const ns = [...new Set(get('chl', chl).map(x => x.ch || ''))]; return tgSend(ns.length ? '<b>Channel signals: did your check help?</b>\n' + ns.map(n => chStatsTxt(n)).join('\n\n') + '\n\nPROCEED should win clearly more than SKIP and beat break-even over 100+ signals before you trust it.' : 'No channel signals yet.'); }
-    if (/^\/(start|pairs|list)/i.test(txt)) return tgSend('Pairs being scanned:', pairsKb(Object.keys(pairs()).sort()));
+    if (/^\/start/i.test(txt)) tgKbOnce(true);   // /start again brings the button back if it was hidden
+    if (/^\/(start|pairs|list)/i.test(txt) || /^📋\s*Pair list$/i.test(txt)) return tgSend('Pairs being scanned:', pairsKb(Object.keys(pairs()).sort()));
     if (/^\/help/i.test(txt)) return tgSend('Send a pair name (<code>usdbrl</code>, <code>eurusd otc</code>) or tap a pair. I answer with what the scanner sees right now. Alerts arrive by themselves.\n/channels: how channel signals did, PROCEED vs SKIP\n/pairs: pair buttons');
     const q = txt.replace(/[^A-Z0-9]/gi, '').toUpperCase(); if (!q) return;
     const names = Object.keys(pairs()).sort(), hit = names.filter(n => pairKey(n).startsWith(q) || pairKey(n).replace(/OTC$/, '') === q || pairKey(n).includes(q));
@@ -1212,13 +1226,14 @@
       chTrack[man.id] = { x: { id: man.id, T: man.T, exp: man.exp, dir: man.dir }, n: man.a, lastQ: a.px, man: true };
     }
   }
-  // ---- score alert (📊 Score mode, 2.15.5): 5 s before each 1m candle, any pair open in this tab whose score
+  // ---- score alert (📊 Score mode, 2.15.5): 10 s before each 1m candle, any pair open in this tab whose score
   // reaches the level gets an alert. A glance only, not a tested signal: every alert is scored win/loss to find out.
   let scl = get('scl', []), scA = null; const scLast = {};
   const scSave = () => { scl = scl.slice(-500); put('scl', scl); };
+  const SC_S = 10;   // 2.15.7: score alerts 10 s before the candle (5 s left too little time to place the trade)
   function scScan() {
     if (cfg.mode !== 'score' || !+cfg.scAl) return;
-    const now = qNow(), T = Math.floor(now / 60) * 60 + 60, left = T - now; if (left > FINAL_S || left < 2) return;
+    const now = qNow(), T = Math.floor(now / 60) * 60 + 60, left = T - now; if (left > SC_S || left < 2) return;
     for (const n in A) {
       if (!isLive(n) || scLast[n] === T) continue;
       const U = liveScore(n, 1), D = liveScore(n, -1); if (!U && !D) continue; scLast[n] = T;
@@ -1231,7 +1246,30 @@
       if (tgLead && cfg.tgChat && cfg.tgSig) tgSend(`📊 <b>Score alert ${S.pct}%: ${d > 0 ? '▲ CALL' : '▼ PUT'} ${esc(nice(n))}</b> · 1m · enter at <b>${hms(T)}</b>${rec.pay ? ' · ' + rec.pay + '%' : ''}\n${esc(scTxt(S))}\n<i>A glance only, not a tested signal. ${esc(scAlStats())}</i>`);
     }
   }
-  function scRes(m) { scl = get('scl', scl); const x = scl.find(y => y.id === m.id); if (x) { x.en = m.en; x.ex = m.ex; x.res = m.res; scSave(); } if (scA && scA.id === m.id) Object.assign(scA, { res: m.res, en: m.en, ex: m.ex }); drawSc(); }
+  // 2.15.7: every score alert gets a result: from live prices, or else from the candle history (entry = that candle's open,
+  // exit = its close) once the pair's chart is open again, so switching pairs or reloading no longer loses results
+  function scRes(m) {
+    scl = get('scl', scl); const x = scl.find(y => y.id === m.id); if (!x || x.res) return;
+    x.en = m.en; x.ex = m.ex; x.res = m.res; if (m.src) x.src = m.src; scSave();
+    if (scA && scA.id === m.id) Object.assign(scA, { res: m.res, en: m.en, ex: m.ex });
+    drawSc();
+    if (tgLead && cfg.tgChat && cfg.tgRes) { const a = A[x.a];
+      tgSend(`${x.res === 'win' ? '✅ WIN' : x.res === 'loss' ? '❌ LOSS' : '➖ DRAW'} · 📊 Score alert ${x.pct}% ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${esc(nice(x.a))} · entry ${hms(x.T)}\n${a ? px(a, x.en) + ' → ' + px(a, x.ex) : ''}${m.src ? ' (from the candle, live prices were missed)' : ''}\n${esc(scAlStats())}`); }
+  }
+  function scFill() {
+    const now = qNow();
+    for (const x of scl) {
+      if (x.res || now < x.T + x.exp + 3) continue;
+      const a = A[x.a], k = a && a.k[60]; if (!k || !k.length) continue;
+      const n = Math.max(1, Math.round(x.exp / 60)), i = k.findIndex(c => c.t === x.T); if (i < 0 || i + n - 1 >= k.length) continue;
+      const en = k[i].o, ex = k[i + n - 1].c, res = ex === en ? 'draw' : Math.sign(ex - en) === x.dir ? 'win' : 'loss';
+      delete chTrack[x.id]; scRes({ id: x.id, en, ex, res, src: 'candles' });
+    }
+  }
+  function scListHTML() {
+    if (!scl.length) return '';
+    return `<div class="m" style="margin-top:8px;color:#e6f4f8"><b>📊 Score alerts</b> · ${esc(scAlStats())}</div><table>${scl.slice(-10).reverse().map(x => `<tr><td>${hm(x.T)}</td><td>${nice(x.a)}</td><td>${x.pct}%</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? 'CALL' : 'PUT'}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${x.res || (qNow() > x.T + x.exp + 30 ? 'open the pair to measure' : 'running')}${x.src ? ' ·c' : ''}</td></tr>`).join('')}</table>${scl.some(x => x.src) ? '<div class="m">·c = measured from the candle (live prices were missed)</div>' : ''}`;
+  }
   function scAlStats() {
     const d = scl.filter(x => x.res === 'win' || x.res === 'loss'); if (!d.length) return 'Score alerts: none measured yet';
     const w = d.filter(x => x.res === 'win').length, pays = d.filter(x => x.pay).map(x => x.pay), av = pays.length ? pays.reduce((a, b) => a + b, 0) / pays.length : null;
@@ -1379,7 +1417,7 @@
   // left column: the chart glance for the pair (manual: your pressed signal, frozen after FINAL)
   function drawGlp() {
     if (!root) return; const g = $('glp'); if (!g) return;
-    { const st = $('scst'); if (st) st.textContent = (cfg.mode === 'score' && +cfg.scAl ? `On: 5 s before each candle, a pair open in this tab at ${cfg.scAl}%+ gives an alert and a Telegram message. ` : cfg.mode === 'score' ? 'Pick a level to get alerts. ' : 'Used in 📊 Score mode only: alerts and Telegram when a pair open in this tab reaches this score. A glance only (4-year USD/CAD test: 80%+ won 49%): try it on demo. ') + scAlStats(); }
+    { const st = $('scst'); if (st) st.textContent = (cfg.mode === 'score' && +cfg.scAl ? `On: 10 s before each candle, a pair open in this tab at ${cfg.scAl}%+ gives an alert and a Telegram message. ` : cfg.mode === 'score' ? 'Pick a level to get alerts. ' : 'Used in 📊 Score mode only: alerts and Telegram when a pair open in this tab reaches this score. A glance only (4-year USD/CAD test: 80%+ won 49%): try it on demo. ') + scAlStats(); }
     const head = n => `<div style="font-size:16px;font-weight:800;margin-bottom:4px">${n ? nice(n) : 'No pair yet'}${n && payOf(n) ? ` <span class="m">${payOf(n)}%</span>` : ''}</div>`;
     if (cfg.mode === 'man' && man && man.a === sel && !manNote && A[man.a]) { const rec = man.frozen ? manl.find(y => y.id === man.id) || {} : null;
       g.innerHTML = head(man.a) + glanceHTML(man.a, man.dir, rec ? rec.glv : null) + scoreHTML(man.a, man.dir, rec ? scoreOf(rec.chk, rec.gl) : undefined); }
@@ -1734,6 +1772,7 @@
     if (cfg.resHide) { $('res').innerHTML = `<div class="rh"><b>Results</b><button data-r="hide">Show</button><button data-r="clear">Clear</button></div>`; }
     else $('res').innerHTML = `<div class="rh"><b>Results</b><button data-r="hide">Hide</button><button data-r="clear">Clear</button></div><div class="m">Log: ${log.length} setups (${shownLog.length} shown) · Export CSV is under Connection details</div>` + (pd.length ? `<div class="m">Get-ready alerts this session: ${pd.length} · became signals: ${ph} (${pct(ph / pd.length)})</div>` : '') + `<div class="row"><span>Live: <b>${w}</b> won / <b>${done.length - w}</b> lost${done.length ? ' · ' + pct(w / done.length) : ''}</span><span class="m">${done.length ? (pl >= 0 ? '+$' : '−$') + Math.abs(pl).toFixed(2) + ' at $10/trade' : ''}</span></div>${by ? `<div class="m">${by}</div>` : ''}${botStats(done)}` +
       (shownLog.length ? `<table>${shownLog.slice(0, 8).map(x => `<tr><td>${hm(x.t)}</td><td>${nice(x.a)}</td><td>${LET[x.st || 'tb']}${x.rev ? 'r' : ''} ${tfn(x.tf || 15)}</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? 'BUY' : 'SELL'}</td><td>${lab(x.st, x.sc)}</td><td>${pct(x.rate)}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${x.res || 'open'}</td></tr>`).join('')}</table>` : '');
+    if (!cfg.resHide && $('res')) $('res').insertAdjacentHTML('beforeend', scListHTML());
     $('tgs').textContent = tgStatus(); $('chs').textContent = chStatus();
     $('dbg').textContent = `This tab: ${msgs} messages, ${ticks} price ticks · ${Object.keys(A).map(n => nice(n) + ' 15s:' + A[n].k[15].length + ' 1m:' + A[n].k[60].length + ' 5m:' + A[n].k[300].length).join(', ') || 'no pairs'} · other tabs: ${Object.keys(R).map(nice).join(', ') || 'none'}`;
     $('raw').textContent = raw.slice(0, 4).join('\n---\n');
