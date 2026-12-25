@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.15.2
+// @version      2.15.3
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -72,6 +72,7 @@
    2.14.5: the 5m candles are also built from the 1m history, so opening the 1m chart is enough for the 5m trend.
    2.14.6: a pattern AGAINST your signal gets a clear amber warning (manual box, TG banner and alert, Telegram); the
    round-number glance now looks at the rejection itself (wick on the line), without the round-number trend / RSI filters.
+   2.15.3: Under each score box (CALL / PUT): checks passed and glance patterns same / against.
    2.15.2: Bot: pin bar is the long-wick pin bar (wick at least 2x a normal candle, same at any zoom), like the glance.
            Every bot signal also gets the 5 checks, the glance and the score (shown, sent, saved, counted, in the CSV);
            information only, the alert is not held back.
@@ -1293,7 +1294,7 @@
   const scTxt = S => `checks ${S.pass}/${S.tot} · glance ${S.s} same way, ${S.o} against, ${S.none} none`;
   function scoreHTML(n, dir, saved) {
     const box = (lab, S, big) => `<div style="flex:1;border-radius:10px;padding:6px 8px;background:#0b3040;border:2px solid ${S ? scCol(S.pct) : '#1b4a5c'};text-align:center">
-      <div class="m">${lab}</div><div style="font:800 ${big ? 40 : 30}px/1.05 ui-monospace,Menlo,Consolas,monospace;color:${S ? scCol(S.pct) : '#9cc0cc'}">${S ? S.pct + '%' : '--'}</div>${S && big ? `<div class="m">${scTxt(S)}</div>` : ''}</div>`;
+      <div class="m">${lab}</div><div style="font:800 ${big ? 40 : 30}px/1.05 ui-monospace,Menlo,Consolas,monospace;color:${S ? scCol(S.pct) : '#9cc0cc'}">${S ? S.pct + '%' : '--'}</div>${S ? `<div class="m">${big ? scTxt(S) : `checks ${S.pass}/${S.tot} · glance ${S.s} same, ${S.o} against`}</div>` : ''}</div>`;
     const head = `<div style="margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><b style="color:#e6f4f8">Overall score</b> <span class="m">· 5 checks + 5 glance patterns · a glance only, not part of GO / NO GO</span>`;
     if (dir) { const S = saved !== undefined ? saved : liveScore(n, dir); return head + `<div style="display:flex;gap:8px;margin-top:6px">${box((dir > 0 ? '▲ CALL' : '▼ PUT') + (saved !== undefined ? ' · as at FINAL' : ''), S, true)}</div></div>`; }
     const U = liveScore(n, 1), D = liveScore(n, -1);
