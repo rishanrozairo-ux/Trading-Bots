@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.14.9
+// @version      2.14.10
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -72,6 +72,8 @@
    2.14.5: the 5m candles are also built from the 1m history, so opening the 1m chart is enough for the 5m trend.
    2.14.6: a pattern AGAINST your signal gets a clear amber warning (manual box, TG banner and alert, Telegram); the
    round-number glance now looks at the rejection itself (wick on the line), without the round-number trend / RSI filters.
+   2.14.10: 'Chart lines' per pair in the manual panel (the gap between two price lines on your Quotex chart). The pin bar
+           and round-number glance use it; the glance shows which lines it saw. Auto guesses from candle size.
    2.14.9: 5m trend counts from 30 5m candles (was 52). Quotex sends ~200 1m candles = ~39 5m, so it was always skipped
            on a fresh pair for about an hour.
    2.14.8: Glance reads the forming candle (once 40 s old, 50 s at the final answer) and the 1 closed candle before it,
@@ -398,6 +400,7 @@
   const STEPS = [10, 20, 50, 100, 200, 500, 1000];
   function stepOf(a, I, i) {
     const pt = Math.pow(10, -(a.dec || 5));
+    const own = +((cfg.pStepP || {})[a.nm] || 0); if (own) return { st: own * pt, pt };   // the pair's chart lines (2.14.10)
     if (+cfg.rStep) return { st: +cfg.rStep * pt, pt };
     for (const n of STEPS) if (n * pt >= 2 * I.at[i]) return { st: n * pt, pt };
     return { st: 1000 * pt, pt };
@@ -453,7 +456,7 @@
         { k: 'Pin bar: ' + (d < 0 ? 'upper' : 'lower') + ' wick ' + (body > 0 ? ratio.toFixed(1) + '× body' : 'on a doji') + ', ' + Math.round(rg ? wick / rg * 100 : 0) + '% of the candle', ok: shape },
         { k: `Wick crosses ${n} line${n === 1 ? '' : 's'}${n ? ' (' + lines.join(', ') + ')' : ''}, needs 2 · lines every ${px(a, st)} = ${stp} pts${how}`, ok: n >= 2 },
         { k: `Closed ${d < 0 ? 'below' : 'above'} both lines (close ${px(a, c)})`, ok: shut }];
-      const X = { d, C, n: C.filter(x => x.ok).length, lines: n, ratio, stp, sc: n >= 3 || ratio >= 3 ? 5 : 4, ok: shape && n >= 2 && shut };   // strong: crosses 3+ lines or wick 3x the body
+      const X = { d, C, n: C.filter(x => x.ok).length, lines: n, lv: lines, ratio, stp, sc: n >= 3 || ratio >= 3 ? 5 : 4, ok: shape && n >= 2 && shut };   // strong: crosses 3+ lines or wick 3x the body
       if (!J || X.ok > J.ok || (X.ok === J.ok && X.n > J.n)) J = X;
     }
     // reversal: the trend before the pin must point the OTHER way (SELL after an uptrend, BUY after a downtrend)
@@ -1194,13 +1197,13 @@
   function glance(n) {
     const a = A[n], I0 = a && a.I[60], k0 = a && a.k[60]; if (!I0 || !k0 || k0.length < 58) return { wait: k0 ? k0.length : 0 };
     const f = a.f[60], live = !!f && f.t > k0[k0.length - 1].t && qNow() - f.t >= GL_LIVE_S;
-    const key = n + ':' + k0.length + ':' + k0[k0.length - 1].c + (live ? ':' + f.t + ':' + f.h + ':' + f.l + ':' + f.c : ''); if (glC.k === key) return glC.v;
+    const key = n + ':' + ((cfg.pStepP || {})[n] || 0) + ':' + k0.length + ':' + k0[k0.length - 1].c + (live ? ':' + f.t + ':' + f.h + ':' + f.l + ':' + f.c : ''); if (glC.k === key) return glC.v;
     const k = live ? k0.concat([{ t: f.t, o: f.o, h: f.h, l: f.l, c: f.c }]) : k0, I = live ? calc(k) : I0;
     const out = [];
     for (const [g, nm, fn] of GL) {
       let hit = null;
       for (let ago = 0; ago < 2 && !hit; ago++) { const i = k.length - 1 - ago;
-        for (const d of [1, -1]) { let J = null; FD = d; try { J = fn(a, i, I); } catch (e) {} finally { FD = 0; } if (J && (g === 'rn' ? J.C[0].ok && J.C[1].ok : J.ok)) { hit = { d, ago, live: live && ago === 0, strong: J.sc >= 5 }; break; } } }
+        for (const d of [1, -1]) { let J = null; FD = d; try { J = fn(a, i, I); } catch (e) {} finally { FD = 0; } if (J && (g === 'rn' ? J.C[0].ok && J.C[1].ok : J.ok)) { hit = { d, ago, live: live && ago === 0, strong: J.sc >= 5, ln: g === 'pw' ? J.lv.join(' & ') + ' · every ' + J.stp + ' pts' : g === 'rn' ? 'line ' + px(a, J.L) : '' }; break; } } }
       out.push({ g, nm, hit });
     }
     glC = { k: key, v: { out, live } }; return glC.v;
@@ -1217,7 +1220,7 @@
     const G = saved || glance(n);
     if (G.wait != null) return `<div class="m">Chart glance: collecting 1m candles ${G.wait}/58</div>`;
     return `<div class="m" style="margin-top:4px"><b style="color:#e6f4f8">Chart glance</b> · ${G.at ? 'as at FINAL ' + hms(G.at) + ' · ' : ''}${G.live ? 'forming candle (' + (G.sec != null ? G.sec : Math.floor(qNow() % 60)) + 's) + 1 before it' : 'last 2 closed 1m candles'} · information only, not part of ${dir ? 'GO / NO GO' : 'the check'}</div>` + G.out.map(x => !x.hit ? `<div class="m">· ${x.nm}: none</div>` :
-      `<div style="font-size:13px"><b class="${x.hit.d > 0 ? 'up' : 'dn'}">${x.hit.d > 0 ? '▲' : '▼'} ${x.nm}</b> ${x.hit.d > 0 ? 'CALL' : 'PUT'}${x.hit.strong ? ' · strong' : ''} · ${x.hit.live ? 'forming candle' : x.hit.ago ? 'candle before' : 'last closed candle'}${dir ? (x.hit.d === dir ? ' · <span class="up">same as your signal</span>' : ' · <span class="dn">opposite to your signal</span>') : ''}</div>`).join('');
+      `<div style="font-size:13px"><b class="${x.hit.d > 0 ? 'up' : 'dn'}">${x.hit.d > 0 ? '▲' : '▼'} ${x.nm}</b> ${x.hit.d > 0 ? 'CALL' : 'PUT'}${x.hit.strong ? ' · strong' : ''}${x.hit.ln ? ' · <span class="m">' + x.hit.ln + '</span>' : ''} · ${x.hit.live ? 'forming candle' : x.hit.ago ? 'candle before' : 'last closed candle'}${dir ? (x.hit.d === dir ? ' · <span class="up">same as your signal</span>' : ' · <span class="dn">opposite to your signal</span>') : ''}</div>`).join('');
   }
   // what the glance says about one signal: patterns pointing the same way, and the opposite way (null = not enough candles)
   function glTag(n, dir) { const G = glance(n); if (!G || G.wait != null) return null; const s = [], o = [];
@@ -1238,6 +1241,9 @@
   function drawMan() {
     if (!root || cfg.mode !== 'man') return;
     manCheck();
+    { const ls = $('glLs'), o = sel ? (cfg.pStepP || {})[sel] : null; $('glLnP').textContent = sel ? nice(sel) : 'this pair'; ls.disabled = !sel;
+      $('glLd').textContent = 'Default (' + (+cfg.pStep ? cfg.pStep + ' pts' : 'auto') + ')'; if (root.activeElement !== ls) ls.value = o == null ? '' : String(o);
+      $('glLnH').textContent = o ? '' : '⚠ not set for this pair: may not match your chart'; }
     const now = qNow(), left = 60 - Math.floor(now % 60), s = sel && A[sel];
     $('manp').innerHTML = sel ? `<b style="font-size:16px">${nice(sel)}</b>${payOf(sel) ? ` <span class="m">${payOf(sel)}%</span>` : ''}${isLive(sel) ? '' : ' <span class="dn">no prices in this tab</span>'} <span class="m">· next candle in ${left}s</span>` : '<span class="m">Pick the pair in the list below</span>';
     const el = $('mano'), side = d => d > 0 ? '▲ CALL' : '▼ PUT';
@@ -1345,7 +1351,9 @@
     <div class="man" id="man" style="display:none">
       <div class="row" style="gap:8px;align-items:center"><span id="manp" style="flex:1"></span><label class="m" style="display:flex;gap:4px;align-items:center">Trade<select id="manx"><option value="60">1 min</option><option value="120">2 min</option><option value="180">3 min</option><option value="300">5 min</option></select></label></div>
       <div class="mb"><button class="u" data-man="1">▲ UP</button><button class="d" data-man="-1">▼ DOWN</button></div>
-      <div id="mano"></div><div class="m" id="mans"></div>
+      <div id="mano"></div>
+      <div class="m" style="margin-top:6px">Chart lines for <b id="glLnP">this pair</b>: <select id="glLs" style="width:auto;display:inline-block;padding:1px 4px"><option value="" id="glLd">Default</option><option value="0">Auto</option><option value="5">5 pts</option><option value="10">10 pts</option><option value="20">20 pts</option><option value="25">25 pts</option><option value="50">50 pts</option><option value="100">100 pts</option><option value="200">200 pts</option><option value="250">250 pts</option><option value="500">500 pts</option><option value="1000">1000 pts</option></select> <span id="glLnH"></span><br>Set it to the gap between two price lines on your Quotex chart (kept per pair). Used by the pin bar and round-number glance.</div>
+      <div class="m" id="mans"></div>
     </div>
     <div id="pre"></div>
     <div class="sig" id="sig"></div>
@@ -1434,6 +1442,8 @@
       cfg.mtf = $('mt').checked; cfg.edge = $('ed').checked; cfg.snd = $('sn').checked; cfg.big = $('bg').value !== 'off'; if (cfg.big) cfg.alw = $('bg').value; cfg.dn = $('dn').checked; cfg.pre = $('pr').value;
       put('cfg2', cfg);
     };
+    $('glLs').addEventListener('change', () => { if (!sel) return; cfg.pStepP = Object.assign({}, cfg.pStepP); const v = $('glLs').value; if (v === '') delete cfg.pStepP[sel]; else cfg.pStepP[sel] = +v;
+      put('cfg2', cfg); glC = { k: '', v: null }; const o = cfg.pStepP[sel]; if ($('pstp')) $('pstp').value = o == null ? '' : String(o); drawMan(); });
     $('pstp').addEventListener('change', () => { if (!sel) return; cfg.pStepP = Object.assign({}, cfg.pStepP); const v = $('pstp').value; if (v === '') delete cfg.pStepP[sel]; else cfg.pStepP[sel] = +v; });   // runs before the save below
     for (const id of ['sg', 'ftr', 'f3', 'dtl', 'dmn', 'ptr', 'pst', 'pstp', 'tf', 'ex', 'dl', 'ms', 'pa', 'mp', 'mt', 'ed', 'sn', 'bg', 'dn', 'pr']) $(id).addEventListener('change', async () => {
       if (id === 'pr' && $('pr').value === 'desk' && typeof Notification !== 'undefined' && Notification.permission === 'default') { try { await Notification.requestPermission(); } catch (e) {} }
