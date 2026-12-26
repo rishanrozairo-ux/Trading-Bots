@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.16.5
+// @version      2.16.6
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -72,6 +72,8 @@
    2.14.5: the 5m candles are also built from the 1m history, so opening the 1m chart is enough for the 5m trend.
    2.14.6: a pattern AGAINST your signal gets a clear amber warning (manual box, TG banner and alert, Telegram); the
    round-number glance now looks at the rejection itself (wick on the line), without the round-number trend / RSI filters.
+   2.16.6: Glance: Bollinger stretch replaces engulfing (close outside the 20/2 band → pullback, strong outside 3 sd);
+           big candle now points to the pullback (the opposite way), as the USD/CAD tests showed.
    2.16.5: Bot market filter (buttons under the glance in Bot mode): Range (ATR, the default) takes the pin bar and
            double rejection only in a ranging market (ATR not rising, price boxed in, no net move); Trend (5m) is the
            2.15.8 rule; Off has no filter.
@@ -1444,7 +1446,19 @@
     const full = top >= I.h[i - 1] && bot <= I.l[i - 1];
     return { d, ok, x, full, sc: full ? 5 : 4 };
   }
-  const GL = [['pw', 'Long-wick pin bar', glPin], ['dr', 'Double rejection', judgeDR], ['rn', 'Round-number rejection', judgeRN], ['bc', 'Big candle', judgeBC], ['en', 'Engulfing', glEng]];
+  // 2.16.6: a big candle points to a PULLBACK (the opposite way): on 581 days of USD/CAD 1m the next minutes went against a
+  // big candle 51-52% of the time and with it only 48-49%
+  function glBC(a, i, I) { const body = Math.abs(I.c[i] - I.o[i]), rg = I.h[i] - I.l[i], at = I.at[i - 1] || I.at[i], d = -Math.sign(I.c[i] - I.o[i]);
+    return { d, ok: !!at && d !== 0 && body >= 1.5 * at && body >= 0.6 * rg && (!FD || d === FD), x: at ? body / at : 0, sc: body >= 2.5 * at ? 5 : 4 }; }
+  // 2.16.6 Bollinger stretch (replaces engulfing, which tested 49-50%): the close is outside the Bollinger band (20, 2 sd),
+  // pointing to a pullback: below the lower band = CALL, above the upper band = PUT. Strong outside 3 sd.
+  // USD/CAD 1m test: 2 sd 51-52%, 3 sd 52-54% (3-minute trades best); a glance only, below break-even at 85% payout
+  function glBB(a, i, I) {
+    const u = I.bu[i], lo = I.bl[i], c = I.c[i]; if (!isFinite(u) || !isFinite(lo) || u <= lo) return { ok: false };
+    const mid = (u + lo) / 2, sd = (u - mid) / 2, z = (c - mid) / sd, d = z < -2 ? 1 : z > 2 ? -1 : 0;
+    return { d, z, ok: d !== 0 && (!FD || d === FD), sc: Math.abs(z) >= 3 ? 5 : 4 };
+  }
+  const GL = [['pw', 'Long-wick pin bar', glPin], ['dr', 'Double rejection', judgeDR], ['rn', 'Round-number rejection', judgeRN], ['bc', 'Big candle (pullback)', glBC], ['bb', 'Bollinger stretch', glBB]];
   let glC = { k: '', v: null };
   // 2.15.5: every pattern must END on the current candle: the forming candle once it is 30 s old (55 s at the final
   // answer, 5 s before the next candle), else the candle that just closed. Double rejection = the candle before + this
@@ -1461,6 +1475,8 @@
       for (let ago = 0; ago < 1 && !hit; ago++) { const i = k.length - 1 - ago;
         for (const d of [1, -1]) { let J = null; FD = d; try { J = fn(a, i, I); } catch (e) {} finally { FD = 0; } if (J && (g === 'rn' ? J.C[0].ok && J.C[1].ok : J.ok)) { let strong = J.sc >= 5, ln = '';
               if (g === 'pw') ln = 'wick ' + J.x.toFixed(1) + '× a normal candle';
+              else if (g === 'bb') { ln = 'close ' + Math.abs(J.z).toFixed(1) + ' sd ' + (J.z < 0 ? 'below' : 'above') + ' the middle, outside the ' + (J.z < 0 ? 'lower' : 'upper') + ' band → pullback'; strong = Math.abs(J.z) >= 3; }
+              else if (g === 'bc') ln = 'body ' + J.x.toFixed(1) + '× a normal candle, ' + (d > 0 ? 'red' : 'green') + ' → pullback';
               else if (g === 'en') ln = (J.full ? 'covers the whole candle before' : 'covers the body before') + ' · body ' + J.x.toFixed(1) + '× a normal candle';
               else if (g === 'rn' || g === 'dr') { const { st, pt } = stepOf(a, I, i), at = I.at[i] || I.at[i - 1] || 0, L = J.L, R0 = Math.round(L / st) * st, on = Math.abs(L - R0) <= Math.max(2 * pt, 0.12 * at) + pt * 0.01;
                 if (g === 'rn') ln = 'round price ' + px(a, J.L) + ' (every ' + Math.round(st / pt) + ' pts)';
@@ -1473,7 +1489,7 @@
   // one clear line: chart patterns AGAINST your signal (or with it)
   function glWarn(gl, dir) {
     if (!gl) return '';
-    const nm = g => ({ en: 'Engulfing', pw: 'Long-wick pin bar', dr: 'Double rejection', rn: 'Round-number rejection', bc: 'Big candle' })[g], arrow = d => d > 0 ? '▲ CALL' : '▼ PUT';
+    const nm = g => ({ bb: 'Bollinger stretch', en: 'Engulfing', pw: 'Long-wick pin bar', dr: 'Double rejection', rn: 'Round-number rejection', bc: 'Big candle' })[g], arrow = d => d > 0 ? '▲ CALL' : '▼ PUT';
     if (gl.o.length) return `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#3a2a00;border:2px solid #ffb74a;color:#ffd84a;font-weight:800">⚠ Chart says the opposite: ${gl.o.map(nm).join(', ')} → ${arrow(-dir)}. Think twice before you take it.</div>`;
     if (gl.s.length) return `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#0d3b2c;border:2px solid #2fd3a0;color:#bff5df;font-weight:700">👍 Chart agrees: ${gl.s.map(nm).join(', ')} → ${arrow(dir)}</div>`;
     return '';
@@ -1505,7 +1521,7 @@
   // what the glance says about one signal: patterns pointing the same way, and the opposite way (null = not enough candles)
   function glTag(n, dir) { const G = glance(n); if (!G || G.wait != null) return null; const s = [], o = [];
     for (const x of G.out) if (x.hit) (x.hit.d === dir ? s : o).push(x.g); return { s, o }; }
-  const GLN = { en: 'Engulfing', pw: 'Long-wick pin bar', dr: 'Double rejection', rn: 'Round number', bc: 'Big candle' };
+  const GLN = { bb: 'Bollinger stretch', en: 'Engulfing', pw: 'Long-wick pin bar', dr: 'Double rejection', rn: 'Round number', bc: 'Big candle' };
   const glGrp = gl => !gl ? 'un' : gl.s.length && !gl.o.length ? 'same' : gl.o.length && !gl.s.length ? 'opp' : gl.s.length ? 'mixed' : 'none';
   const glTxt = gl => !gl ? 'not enough 1m candles' : glGrp(gl) === 'none' ? 'no pattern' : [gl.s.length ? 'same way: ' + gl.s.map(g => GLN[g]).join(', ') : '', gl.o.length ? 'opposite: ' + gl.o.map(g => GLN[g]).join(', ') : ''].filter(Boolean).join(' · ');
   // results by what the glance said: same way / opposite / no pattern
