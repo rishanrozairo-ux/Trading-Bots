@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.16.2
+// @version      2.16.3
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -72,6 +72,9 @@
    2.14.5: the 5m candles are also built from the 1m history, so opening the 1m chart is enough for the 5m trend.
    2.14.6: a pattern AGAINST your signal gets a clear amber warning (manual box, TG banner and alert, Telegram); the
    round-number glance now looks at the rejection itself (wick on the line), without the round-number trend / RSI filters.
+   2.16.3: Glance mini chart: the last 5 candles (4 closed + the forming one) with the round lines across them; a line
+           touched by the last 2 candles is lit amber. "Round lines every" now shows and applies in every mode (glance included). Round-number
+           rejection allows the wick tip within 2 pts or 12% of a normal candle, whichever is larger.
    2.16.2: Bot double rejection: the rejection level itself (the matching wick tips or body edges) must be on a round
            line, within max(2 pts, 0.12 of a normal candle); crossing a line on the way no longer counts.
    2.16.1: Telegram: every bot message starts with a bold strategy header: 🔵 LONG-WICK PIN BAR or 🟣 DOUBLE
@@ -256,7 +259,7 @@
   // Quotex clock: tick times are server time; the largest (tick time - receive time) over the last minute is the best estimate of the offset
   let srvOff = null, offS = [];
   function noteSrv(t) { const d = t - Date.now() / 1000; if (!isFinite(d) || Math.abs(d) > 3600) return; offS.push([Date.now(), d]); while (offS.length && offS[0][0] < Date.now() - 60000) offS.shift(); srvOff = Math.max(...offS.map(x => x[1])); }
-  function drawMode() { if (!root) return; for (const x of root.querySelectorAll('[data-mode]')) x.className = x.dataset.mode === cfg.mode ? 'on ' + cfg.mode : ''; const b = $('md'); b.className = 'md ' + cfg.mode; b.textContent = cfg.mode === 'tg' ? '📡 TG trades' : cfg.mode === 'man' ? '✋ Manual' : cfg.mode === 'score' ? '📊 Score' : '🤖 Bot trades'; const mb = $('man'); if (mb) mb.style.display = cfg.mode === 'man' ? '' : 'none'; const bs = $('bst'); if (bs) { bs.style.display = cfg.mode === 'bot' ? '' : 'none'; $('bStep').value = String(+cfg.bStep || 0); $('bstm').innerHTML = +cfg.bStep ? 'Pin bar: the wick covers 2+ of these lines and closes beyond the nearest. Double rejection: on one of these lines. Both need the 5m trend on the signal\'s side. Change it when you switch pairs.' : '<span style="color:#ffd84a">Set this to the gap between your chart\'s price lines (e.g. 0.92000 → 0.92050 = 50 pts). Auto guesses from the candle size.</span>'; } const sg = $('sig'); if (sg) sg.style.display = cfg.mode === 'man' ? 'none' : ''; }
+  function drawMode() { if (!root) return; for (const x of root.querySelectorAll('[data-mode]')) x.className = x.dataset.mode === cfg.mode ? 'on ' + cfg.mode : ''; const b = $('md'); b.className = 'md ' + cfg.mode; b.textContent = cfg.mode === 'tg' ? '📡 TG trades' : cfg.mode === 'man' ? '✋ Manual' : cfg.mode === 'score' ? '📊 Score' : '🤖 Bot trades'; const mb = $('man'); if (mb) mb.style.display = cfg.mode === 'man' ? '' : 'none'; const bs = $('bst'); if (bs) { bs.style.display = ''; $('bStep').value = String(+cfg.bStep || 0); $('bstm').innerHTML = +cfg.bStep ? (cfg.mode === 'bot' ? 'Bot: pin bar wick across 2+ of these lines, closing beyond the nearest; double rejection on one of them; both with the 5m trend. ' : '') + 'The glance and its mini chart use these lines too. Change it when you switch pairs.' : '<span style="color:#ffd84a">Set this to the gap between your chart\'s price lines (e.g. 0.92000 → 0.92050 = 50 pts). Auto guesses from the candle size.</span>'; } const sg = $('sig'); if (sg) sg.style.display = cfg.mode === 'man' ? 'none' : ''; }
   function drawClock() {
     if (!root) return; const el = $('clk'); if (!el) return;
     const live = srvOff != null && offS.length && offS[offS.length - 1][0] > Date.now() - 20000, now = Date.now() / 1000 + (live ? srvOff : 0), d = new Date(now * 1000);
@@ -442,7 +445,7 @@
   const STEPS = [10, 20, 50, 100, 200, 500, 1000];
   function stepOf(a, I, i) {
     const pt = Math.pow(10, -(a.dec || 5));
-    const man = cfg.mode === 'bot' && +cfg.bStep ? +cfg.bStep : +cfg.rStep;   // 2.15.8: Bot mode uses the points you pick on its dashboard
+    const man = +cfg.bStep || +cfg.rStep;   // 2.16.3: the points you pick on the dashboard, in every mode (Bot only before)
     if (man) return { st: man * pt, pt };
     for (const n of STEPS) if (n * pt >= 2 * I.at[i]) return { st: n * pt, pt };
     return { st: 1000 * pt, pt };
@@ -456,7 +459,7 @@
       const wick = d < 0 ? uw : lw, other = d < 0 ? lw : uw;
       const shape = rg > 0 && wick >= body && wick >= 0.4 * rg && other <= 0.3 * rg;
       // the wick TIP must sit on a round line (within cfg.rTol points); body stays on the near side of the line
-      const tip = d < 0 ? h : l, L = Math.round(tip / st) * st, tt = Math.max(1, +cfg.rTol || 2) * pt + 1e-12;
+      const tip = d < 0 ? h : l, L = Math.round(tip / st) * st, tt = Math.max(Math.max(1, +cfg.rTol || 2) * pt, 0.12 * (I.at[i] || 0)) + 1e-12;   // 2.16.3: or 12% of a normal candle
       const onLine = Math.abs(tip - L) <= tt && (d < 0 ? top <= L + tt && c <= L : bot >= L - tt && c >= L);
       const push = d < 0 ? c > I.c[i - 3] || I.h[i] > Math.max(I.h[i - 1], I.h[i - 2], I.h[i - 3]) : c < I.c[i - 3] || I.l[i] < Math.min(I.l[i - 1], I.l[i - 2], I.l[i - 3]);
       const trend = d < 0 ? I.e20[i] < I.e50[i] : I.e20[i] > I.e50[i];
@@ -464,7 +467,7 @@
       const rsOk = rsOff || (cfg.rRsi === 'turn' ? (d < 0 ? rs >= 55 : rs <= 45) : (d < 0 ? rs > 30 : rs < 70));
       const C = [
         { k: (d < 0 ? 'Upper' : 'Lower') + ' wick ' + (body > 0 ? ratio.toFixed(1) + '× body' : 'on a doji'), ok: shape },
-        { k: 'Wick tip on round line ' + px(a, L) + (onLine ? '' : ` (tip ${px(a, tip)}, off by ${Math.round(Math.abs(tip - L) / pt)} pts)`) + ` · lines every ${px(a, st)}, allow ±${Math.max(1, +cfg.rTol || 2)} pts`, ok: onLine },
+        { k: 'Wick tip on round line ' + px(a, L) + (onLine ? '' : ` (tip ${px(a, tip)}, off by ${Math.round(Math.abs(tip - L) / pt)} pts)`) + ` · lines every ${px(a, st)}, allow ±${Math.round(tt / pt)} pts`, ok: onLine },
         { k: d < 0 ? 'Price pushed up into it' : 'Price dipped into it', ok: push },
         { k: d < 0 ? 'Downtrend (EMA 20 < 50)' : 'Uptrend (EMA 20 > 50)', ok: trend || !cfg.rTrend, opt: !cfg.rTrend },
         { k: 'RSI ' + (isNaN(rs) ? '--' : rs.toFixed(1)) + (rsOff ? '' : cfg.rRsi === 'turn' ? (d < 0 ? ' (needs ≥ 55)' : ' (needs ≤ 45)') : (d < 0 ? ' (needs > 30)' : ' (needs < 70)')), ok: rsOk, opt: rsOff }];
@@ -483,14 +486,14 @@
   // the line, the body closes back on the trade's side) and the main trend (5m EMA 20/50) must point the signal's way,
   // i.e. a short pullback to a round line, then back with the trend.
   function botLine(a, I, i, d, js) {
-    const { st, pt } = stepOf(a, I, i), tol = Math.max(1, +cfg.rTol || 2) * pt + 1e-12, auto = !(cfg.mode === 'bot' && +cfg.bStep) && !+cfg.rStep;
+    const { st, pt } = stepOf(a, I, i), tol = Math.max(1, +cfg.rTol || 2) * pt + 1e-12, auto = !+cfg.bStep && !+cfg.rStep;
     const touch = j => { const o = I.o[j], c = I.c[j], top = Math.max(o, c), bot = Math.min(o, c);
       if (d > 0) { const L = Math.ceil((I.l[j] - tol) / st) * st; return { ok: L <= bot + tol, L }; }
       const L = Math.floor((I.h[j] + tol) / st) * st; return { ok: L >= top - tol, L }; };
     let ok, L;
     if (js.length === 1) ({ ok, L } = touch(js[0]));
     else { const t1 = touch(js[0]), t2 = touch(js[1]); L = t2.L; ok = t1.ok && t2.ok && Math.abs(t1.L - t2.L) < st / 2; }
-    return { k: `At a round line ${px(a, L)} (lines every ${Math.round(st / pt)} pts${auto ? ', auto: set the points on the Bot dashboard' : ''}): ${ok ? (d > 0 ? 'the wick touched it, closed above' : 'the wick touched it, closed below') : 'not touched'}`, ok, L };
+    return { k: `At a round line ${px(a, L)} (lines every ${Math.round(st / pt)} pts${auto ? ', auto: set the points on the dashboard' : ''}): ${ok ? (d > 0 ? 'the wick touched it, closed above' : 'the wick touched it, closed below') : 'not touched'}`, ok, L };
   }
   function botTrend(a, I, i, d) {
     const m = oneMin(a, I.t[i] + SP(), d), q = tfn(CP());
@@ -512,7 +515,7 @@
       const Ln = (d > 0 ? last : first) * st, past = nl > 0 && (d > 0 ? c >= Ln - tol : c <= Ln + tol);
       const C = [
         { k: 'Pin bar: ' + (d < 0 ? 'upper' : 'lower') + ' wick ' + (body > 0 ? ratio.toFixed(1) + '× body' : 'on a doji') + ', ' + Math.round(rg ? wick / rg * 100 : 0) + '% of the candle', ok: shape },
-        { k: `Wick covers ${nl} round line${nl === 1 ? '' : 's'} (every ${Math.round(st / pt)} pts${!(cfg.mode === 'bot' && +cfg.bStep) && !+cfg.rStep ? ', auto: set the points on the Bot dashboard' : ''}), needs 2`, ok: nl >= 2 },
+        { k: `Wick covers ${nl} round line${nl === 1 ? '' : 's'} (every ${Math.round(st / pt)} pts${!+cfg.bStep && !+cfg.rStep ? ', auto: set the points on the dashboard' : ''}), needs 2`, ok: nl >= 2 },
         { k: nl ? `Closed ${d > 0 ? 'above' : 'below'} the nearest line ${px(a, Ln)}` : 'Close beyond the nearest line: no line', ok: past }];
       const X = { d, C, n: C.filter(x => x.ok).length, x, nl, Ln, ratio, sc: nl >= 3 || ratio >= 3 ? 5 : 4, ok: shape && nl >= 2 && past };
       if (!J || X.ok > J.ok || (X.ok === J.ok && X.n > J.n)) J = X;
@@ -557,8 +560,8 @@
     }
     // 2.16.2: the rejection level itself (the matching wick tips / body edges) must be ON a round line, not just cross one
     { const { st, pt } = stepOf(a, I, i), R0 = Math.round(J.lv / st) * st, tl = Math.max(2 * pt, 0.12 * at) + pt * 0.01, off = Math.abs(J.lv - R0), ok = off <= tl,
-        auto = !(cfg.mode === 'bot' && +cfg.bStep) && !+cfg.rStep;
-      J.bl = { k: `Rejection on a round line: ${px(a, J.lv)} vs line ${px(a, R0)} (every ${Math.round(st / pt)} pts${auto ? ', auto: set the points on the Bot dashboard' : ''}), ${Math.round(off / pt)} pts off, allowed ${Math.round(tl / pt)}`, ok, L: R0 }; }
+        auto = !+cfg.bStep && !+cfg.rStep;
+      J.bl = { k: `Rejection on a round line: ${px(a, J.lv)} vs line ${px(a, R0)} (every ${Math.round(st / pt)} pts${auto ? ', auto: set the points on the dashboard' : ''}), ${Math.round(off / pt)} pts off, allowed ${Math.round(tl / pt)}`, ok, L: R0 }; }
     J.C.push(J.bl); J.m = botTrend(a, I, i, J.d);
     J.base = J.ok && J.bl.ok && J.m.ok; J.sig = J.base && J.sc >= cfg.minS; J.rs = I.rsi[i];   // strong = a wick at least 2x the body and over half the candle
     J.why = `After a short ${J.d < 0 ? 'rise' : 'fall'}, two candles in a row were rejected at ${px(a, J.L)} (${J.d < 0 ? 'upper' : 'lower'} wicks, any colour, on the same line${J.bl.ok ? ', the round line ' + px(a, J.bl.L) : ''}). ${J.m.txt}. Next candle: ${J.d < 0 ? 'SELL' : 'BUY'}.`;
@@ -1453,10 +1456,28 @@
     if (gl.s.length) return `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#0d3b2c;border:2px solid #2fd3a0;color:#bff5df;font-weight:700">👍 Chart agrees: ${gl.s.map(nm).join(', ')} → ${arrow(dir)}</div>`;
     return '';
   }
+  // 2.16.3: the two candles the glance reads (closed + forming, or the last two closed) with the round lines across them;
+  // a line that a wick tip or body edge touches is lit amber
+  function miniChart(n) {
+    const a = A[n], k0 = a && a.k[60], I0 = a && a.I[60]; if (!k0 || k0.length < 3 || !I0) return '';
+    const f = a.f[60], live = !!f && f.t > k0[k0.length - 1].t && qNow() - f.t >= GL_LIVE_S;
+    const C = live ? k0.slice(-4).concat([f]) : k0.slice(-5), i = I0.c.length - 1;   // 4 closed + the forming candle
+    const { st, pt } = stepOf(a, I0, i), at = I0.at[i] || 0, tol = Math.max(Math.max(1, +cfg.rTol || 2) * pt, 0.12 * at);
+    let lo = Math.min(...C.map(c => c.l)), hi = Math.max(...C.map(c => c.h));
+    let L0 = Math.floor(lo / st - 1e-9), L1 = Math.ceil(hi / st + 1e-9); const every = Math.max(1, Math.ceil((L1 - L0) / 10));   // label at most ~10 lines
+    const top = Math.max(hi, L1 * st), bot = Math.min(lo, L0 * st), W = 300, H = 150, pd = 8, y = v => pd + (top - v) / (top - bot || 1) * (H - 2 * pd);
+    let g = '';
+    for (let m = L0; m <= L1; m++) { const v = m * st, yy = y(v).toFixed(1);
+      const hitT = C.slice(-2).some(c => [c.h, c.l, Math.max(c.o, c.c), Math.min(c.o, c.c)].some(p => Math.abs(p - v) <= tol));
+      g += `<line x1="0" x2="${W - 70}" y1="${yy}" y2="${yy}" stroke="${hitT ? '#ffd84a' : '#2b5f74'}" stroke-width="${hitT ? 2 : 1}" ${hitT ? '' : 'stroke-dasharray="3 3"'}/><text x="${W - 66}" y="${(+yy + 4).toFixed(1)}" fill="${hitT ? '#ffd84a' : '#8fb3c2'}" font-size="11" font-family="monospace">${hitT || (m - L0) % every === 0 ? px(a, v) : ''}</text>`; }
+    C.forEach((c, j) => { const x = 24 + j * 46, up = c.c >= c.o, col = up ? '#2fd3a0' : '#ff6b70', b1 = y(Math.max(c.o, c.c)), b2 = y(Math.min(c.o, c.c));
+      g += `<line x1="${x}" x2="${x}" y1="${y(c.h).toFixed(1)}" y2="${y(c.l).toFixed(1)}" stroke="${col}" stroke-width="2"/><rect x="${x - 11}" y="${b1.toFixed(1)}" width="22" height="${Math.max(1.5, b2 - b1).toFixed(1)}" fill="${col}" rx="2"/><text x="${x}" y="${H - 1}" fill="#8fb3c2" font-size="10" text-anchor="middle">${j === C.length - 1 ? (live ? 'forming' : 'last') : '−' + (C.length - 1 - j)}</text>`; });
+    return `<div style="margin:4px 0"><svg viewBox="0 0 ${W} ${H + 4}" width="100%" style="max-width:${W}px;background:#071c26;border-radius:8px">${g}</svg><div class="m">Lines every ${Math.round(st / pt)} pts${+cfg.bStep || +cfg.rStep ? '' : ' (Auto: set "Round lines every" to match your chart)'} · amber = touched by the last 2 candles' wick tips or body edges (±${Math.round(tol / pt)} pts)</div></div>`;
+  }
   function glanceHTML(n, dir, saved) {
     const G = saved || glance(n);
     if (G.wait != null) return `<div class="m">Chart glance: collecting 1m candles ${G.wait}/58</div>`;
-    return `<div class="m" style="margin-top:4px"><b style="color:#e6f4f8">Chart glance</b> · same at any zoom · ${G.at ? 'as at FINAL ' + hms(G.at) + ' · ' : ''}${G.live ? 'forming candle (' + (G.sec != null ? G.sec : Math.floor(qNow() % 60)) + 's)' : 'the candle that just closed'}, with the one before it for double rejection and engulfing · information only, not part of ${dir ? 'GO / NO GO' : 'the check'}</div>` + G.out.map(x => !x.hit ? `<div class="m">· ${x.nm}: none</div>` :
+    return (saved ? '' : miniChart(n)) + `<div class="m" style="margin-top:4px"><b style="color:#e6f4f8">Chart glance</b> · same at any zoom · ${G.at ? 'as at FINAL ' + hms(G.at) + ' · ' : ''}${G.live ? 'forming candle (' + (G.sec != null ? G.sec : Math.floor(qNow() % 60)) + 's)' : 'the candle that just closed'}, with the one before it for double rejection and engulfing · information only, not part of ${dir ? 'GO / NO GO' : 'the check'}</div>` + G.out.map(x => !x.hit ? `<div class="m">· ${x.nm}: none</div>` :
       `<div style="font-size:13px"><b class="${x.hit.d > 0 ? 'up' : 'dn'}">${x.hit.d > 0 ? '▲' : '▼'} ${x.nm}</b> ${x.hit.d > 0 ? 'CALL' : 'PUT'}${x.hit.strong ? ' · strong' : ''}${x.hit.ln ? ' · <span class="m">' + x.hit.ln + '</span>' : ''} · ${x.hit.live ? 'forming candle' : 'just-closed candle'}${dir ? (x.hit.d === dir ? ' · <span class="up">same as your signal</span>' : ' · <span class="dn">opposite to your signal</span>') : ''}</div>`).join('');
   }
   // what the glance says about one signal: patterns pointing the same way, and the opposite way (null = not enough candles)
