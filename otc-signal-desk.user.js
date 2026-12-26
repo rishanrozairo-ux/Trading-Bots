@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.17.0
+// @version      2.17.1
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -72,6 +72,7 @@
    2.14.5: the 5m candles are also built from the 1m history, so opening the 1m chart is enough for the 5m trend.
    2.14.6: a pattern AGAINST your signal gets a clear amber warning (manual box, TG banner and alert, Telegram); the
    round-number glance now looks at the rejection itself (wick on the line), without the round-number trend / RSI filters.
+   2.17.1: Fix: the 📵 Phone off / 📱 Phone on button did not respond to a real tap (the header drag took it).
    2.17.0: 📵 Phone off / 📱 Phone on switch in the header (also /away and /home from Telegram). Off: no signal or result
            messages to Telegram. On: Manual sends only the Telegram channel signals whose pair is open in this tab (PROCEED /
            SKIP, changes, result); Bot and Score send their alerts as before. Command replies always work. Starts off.
@@ -1854,6 +1855,7 @@
     $('chn').addEventListener('change', () => { cfg.chName = $('chn').value; cfg.chName = chNames().join(', '); $('chn').value = cfg.chName; put('cfg2', cfg); chStat = {}; });
     $('chal').addEventListener('change', () => { cfg.chAl = $('chal').value; put('cfg2', cfg); if (chA) { $('chb').className = 'chb'; if (!alertSig) closeAlert(); drawCh(); } });
     $('mds').addEventListener('pointerdown', e => e.stopPropagation());
+    $('awy').addEventListener('pointerdown', e => e.stopPropagation());   // 2.17.1: the header (drag handle) took the press
     $('awy').addEventListener('click', e => { e.stopPropagation(); setAway(!cfg.away); });
     $('mds').addEventListener('click', e => { const x = e.target.closest('[data-mode]'); if (!x || x.dataset.mode === cfg.mode) return; e.stopPropagation(); setMode(x.dataset.mode); });
     $('md').addEventListener('click', e => { e.stopPropagation(); setMode(cfg.mode === 'bot' ? 'man' : cfg.mode === 'man' ? 'score' : 'bot'); });
