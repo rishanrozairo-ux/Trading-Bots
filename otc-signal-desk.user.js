@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.15.9
+// @version      2.16.0
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -72,6 +72,9 @@
    2.14.5: the 5m candles are also built from the 1m history, so opening the 1m chart is enough for the 5m trend.
    2.14.6: a pattern AGAINST your signal gets a clear amber warning (manual box, TG banner and alert, Telegram); the
    round-number glance now looks at the rejection itself (wick on the line), without the round-number trend / RSI filters.
+   2.16.0: Bot mode (1m): GET READY while the candle forms; the signal is confirmed 10 s before the next candle
+           opens, on the forming candle (pin bar = the forming candle, double rejection = the closed candle + the
+           forming one); enter at the open. The result is that next full candle: its open → its close.
    2.15.9: Bot: long-wick pin bar = wick covering at least 2 round lines (your points) and closing beyond the nearest
            one, with the 5m trend; it need not sit on a round line. Double rejection stays on a round line with the 5m
            trend. Either gives a signal; when both fire on the same candle, Telegram gets one 🔥🔥 DOUBLE SIGNAL message.
@@ -266,7 +269,7 @@
     const a = asset(name); a.ticks++; a.px = q; a.last = Date.now(); decOf(a, q);
     if (isNew) chartOpened(name);
     secTick(a, t, q);
-    preCheck(name);
+    preCheck(name); fmCheck(name);
     chTick(name, t, q);
     for (const P of PERIODS) {
       const b = Math.floor(t / P) * P, k = a.k[P], lc = k[k.length - 1], f = a.f[P];
@@ -738,6 +741,63 @@
     } catch (e) {}
   }
 
+  // 2.16.0 Bot mode (1m): the signal is CONFIRMED 10 s before the next candle opens, on the forming candle (pin bar = the
+  // forming candle; double rejection = the closed candle + the forming one), so you can enter right at the open.
+  // Entry = the next candle's open, result = that candle's close (the next full candle), read from the candles.
+  const FM_S = 10;
+  const FM = () => cfg.mode === 'bot' && SP() === 60;
+  let fmPend = get('fmp', []);
+  function fmCheck(name) {
+    if (!FM()) return;
+    const a = A[name], P = 60, f = a.f[P], nowS = qNow(); if (!f) return;
+    const left = f.t + P - nowS; if (left > FM_S || left < 2 || a.fmT === f.t) return;
+    const k = a.k[P]; if (k.length < 56 || k[k.length - 1].t !== f.t - P) return;
+    a.fmT = f.t;
+    const I = calc(k.slice(-300).concat([{ t: f.t, o: f.o, h: f.h, l: f.l, c: f.c }])), i = I.c.length - 1, T = f.t + P, out = [], miss = {};
+    for (const g of ACT().filter(g => SPg(g) === P)) {
+      const J = judge(a, i, g, I);
+      if (!J) { miss[g] = 'not enough candles yet'; continue; }
+      if (!J.base) {
+        const pr = pres.find(x => x.id === name + '|' + g + P + '|' + f.t); let JJ = J;
+        if (pr && J.d !== pr.dir) { FD = pr.dir; try { JJ = judge(a, i, g, I) || J; } finally { FD = 0; } }
+        miss[g] = '10 s before the open it failed: ' + JJ.C.filter(x => !x.ok && !x.opt).map(x => x.k).concat(JJ.m && !JJ.m.ok ? [JJ.m.txt] : []).join('; '); continue; }
+      if (f.t - (a.lb[g] || 0) <= P) { miss[g] = 'it came right after the previous signal on this pair (one setup, one signal)'; continue; }
+      a.lb[g] = f.t;
+      const r = rateOf(a, J.sc, g), edge = r.r != null && r.r > be(payOf(name)) && r.n >= 30;
+      const hid = !J.sig ? 'strength' : (cfg.minPay && payOf(name) && payOf(name) < cfg.minPay) ? 'payout' : (cfg.edge && !edge) ? 'no edge' : '';
+      out.push({ g, J, r, hid });
+    }
+    const shown = out.filter(x => !x.hid);
+    if (shown.length === 2 && shown[0].J.d !== shown[1].J.d) for (const x of shown) x.hid = 'conflict';
+    const both = out.filter(x => !x.hid).length === 2;
+    for (const { g, J, r, hid } of out) {
+      const sig = { id: name + '|' + g + P + '|' + f.t, a: name, tf: P, st: g, both, pay: payOf(name), dir: J.d, sc: J.sc, rate: r.r, n: r.n, src: r.src, t: T, lt: T, p: EXg(g), d: 0, res: null, why: J.why, fm: true,
+        ck: J.C.map(c => c.opt ? '-' : c.ok ? '1' : '0').join('') + (J.m.ok ? '1' : '0'), rsi: +(+I.rsi[i]).toFixed(1),
+        cf: { minS: cfg.minS, bStep: cfg.bStep, rStep: cfg.rStep, exp: EXg(g), del: 0 } };
+      if (hid) sig.hid = hid;
+      { const r1 = chJudge(a, J.d); if (!r1.wait) { sig.chk = r1.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k); sig.go = r1.ok; } sig.gl = glTag(name, J.d); }
+      fmPend.push({ id: sig.id, a: name, T, n: Math.max(1, Math.round(EXg(g) / 60)), dir: J.d, g, sc: J.sc }); put('fmp', fmPend.slice(-200));
+      addSig(sig);
+      if (!hid) { markPre(sig); bc({ type: 'sig', sig }); ping(sig.id, sig); deskNote(sig); }
+      else miss[g] = hid === 'strength' ? `it reached only ${lab(g, J.sc)}, and Minimum strength asks for more` : hid === 'payout' ? `payout ${payOf(name)}% is under your minimum` : hid === 'no edge' ? 'no measured edge (Hide signals with no measured edge is on)' : 'the two strategies point opposite ways';
+    }
+    for (const g in miss) { const id = name + '|' + g + P + '|' + f.t; if (pres.some(x => x.id === id && !x.hit)) { setMiss(id, miss[g], px(a, f.c)); bc({ type: 'miss', id, why: miss[g], cl: px(a, f.c) }); } }
+    if (out.length) saveLog();
+  }
+  // results from the candles: entry = open of the next candle, exit = close of the last candle of the trade
+  function fmFill() {
+    if (!fmPend.length) return; let ch = false;
+    fmPend = fmPend.filter(x => {
+      const a = A[x.a], k = a && a.k[60]; if (!k || !k.length) return qNow() < x.T + 86400;
+      const i = k.findIndex(c => c.t === x.T); if (i < 0 || i + x.n - 1 >= k.length) return qNow() < x.T + 86400;
+      const en = k[i].o, ex = k[i + x.n - 1].c, res = ex === en ? 'draw' : Math.sign(ex - en) === x.dir ? 'win' : 'loss';
+      const L = log.find(y => y.id === x.id); if (L && !L.res) { L.entry = en; L.exit = ex; L.res = res; ch = true; }
+      if (res !== 'draw' && a.st[x.g] && a.st[x.g][x.sc]) res === 'win' ? a.st[x.g][x.sc].w++ : a.st[x.g][x.sc].l++;
+      return false;
+    });
+    put('fmp', fmPend); if (ch) saveLog();
+  }
+  setInterval(() => { try { fmFill(); } catch (e) {} }, 2000);
   function onCloseSig(name, P) {
     const a = A[name], key = cfg.strat + '|' + cfg.pTrend + '|' + (cfg.mode === 'bot' ? cfg.bStep : '') + '|' + cfg.pStep + '|' + JSON.stringify(cfg.pStepP || {}) + '|' + cfg.rStep + '|' + cfg.rTol + '|' + cfg.rTrend + '|' + cfg.rRsi + '|' + cfg.tf + '|' + cfg.exp + '|' + cfg.bExp + '|' + cfg.bRev + '|' + cfg.del + '|' + cfg.mtf;
     if (key !== stKey) { stKey = key; for (const n in A) A[n].st = { tb: newSt(), rn: newSt(), pw: newSt(), bs: newSt(), dr: newSt(), fs: newSt() }; }
@@ -745,6 +805,7 @@
     const miss = {};   // why a get-ready on this candle did not become a signal
     for (const g of ACT().filter(g => SPg(g) === P)) {
       const J = judge(a, i, g); a.J[g] = J;
+      if (FM() && P === 60) continue;   // 2.16.0: Bot 1m signals are confirmed 10 s before the close (fmCheck)
       if (!J) { miss[g] = 'not enough candles yet'; continue; }
       if (!J.base) {
         const pr = pres.find(x => x.id === name + '|' + g + P + '|' + ct); let JJ = J;
@@ -1717,7 +1778,7 @@
         log.filter(s => !s.hid).slice(0, 50).map(s => [hms(s.t), s.a, s.st || 'tb', tfn(s.tf || 15), s.dir > 0 ? 'BUY' : 'SELL', lab(s.st, s.sc), pct(s.rate), s.res || 'open'].join(' ')).join('\n') + '\n---\n' + raw.join('\n---\n');
       try { await navigator.clipboard.writeText(t); $('cpm').textContent = 'Copied'; } catch (e) { $('cpm').textContent = 'Copy blocked; select the text above'; }
     });
-    timer = setInterval(render, 500); setInterval(drawClock, 200); setInterval(() => { manCheck(); scScan(); drawSc(); if (cfg.mode === 'man') drawMan(); else drawGlp(); }, 250); drawMode();
+    timer = setInterval(render, 500); setInterval(drawClock, 200); setInterval(() => { manCheck(); scScan(); for (const n in A) if (isLive(n)) try { fmCheck(n); } catch (e) {} drawSc(); if (cfg.mode === 'man') drawMan(); else drawGlp(); }, 250); drawMode();
     render();
   }
 
@@ -1779,7 +1840,7 @@
     } else if (!names.length) {
       h = `<div class="m">No prices yet</div><div>Open a Quotex chart. Every pair open in a Quotex tab is scanned here.</div>`;
     } else {
-      h = `${cfg.mode === 'tg' ? '<div class="m" style="color:#4aa3ff">📡 TG trades: alerts come from the channel signals; the bot\'s own signals still show below without alerts.</div>' : cfg.mode === 'score' ? '<div class="m" style="color:#c792ff">📊 Score mode: alerts and Telegram only for score alerts (level at the bottom left); the bot\'s own signals still show below without alerts.</div>' : ''}<div class="m">${SN[cfg.strat]} · ${ACT().map(g => LET[g] + ' ' + tfn(SPg(g)) + ' candles, ' + tfn(EXg(g)) + ' trades' + (g === 'bs' && cfg.bRev ? ', REVERSE' : '')).join(' · ')} · ${cfg.minS < 5 ? 'normal and strong' : 'strong only'} · ${ACT().some(g => g !== 'bs') ? tfn(CP()) + (cfg.mtf ? ' must agree · ' : ' check off · ') : ''}${cfg.del}s delay</div><div style="font-size:18px;font-weight:700">Waiting for a signal on ${names.length} pair${names.length > 1 ? 's' : ''}</div>`;
+      h = `${cfg.mode === 'tg' ? '<div class="m" style="color:#4aa3ff">📡 TG trades: alerts come from the channel signals; the bot\'s own signals still show below without alerts.</div>' : cfg.mode === 'score' ? '<div class="m" style="color:#c792ff">📊 Score mode: alerts and Telegram only for score alerts (level at the bottom left); the bot\'s own signals still show below without alerts.</div>' : ''}<div class="m">${SN[cfg.strat]} · ${ACT().map(g => LET[g] + ' ' + tfn(SPg(g)) + ' candles, ' + tfn(EXg(g)) + ' trades' + (g === 'bs' && cfg.bRev ? ', REVERSE' : '')).join(' · ')} · ${cfg.minS < 5 ? 'normal and strong' : 'strong only'} · ${ACT().some(g => g !== 'bs') ? tfn(CP()) + (cfg.mtf ? ' must agree · ' : ' check off · ') : ''}${FM() ? 'signal 10 s before the open · result = next full candle' : cfg.del + 's delay'}</div><div style="font-size:18px;font-weight:700">Waiting for a signal on ${names.length} pair${names.length > 1 ? 's' : ''}</div>`;
     }
     $('sig').className = cls; $('sig').innerHTML = h;
     $('pre').innerHTML = cfg.pre === 'off' ? '' : pres.filter(x => now < x.end + 1 && !log.some(y => !y.hid && y.a === x.a && y.st === x.st && y.t === x.end)).map(x =>
