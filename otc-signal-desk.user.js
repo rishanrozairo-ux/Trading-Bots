@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.15.8
+// @version      2.15.9
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -72,6 +72,9 @@
    2.14.5: the 5m candles are also built from the 1m history, so opening the 1m chart is enough for the 5m trend.
    2.14.6: a pattern AGAINST your signal gets a clear amber warning (manual box, TG banner and alert, Telegram); the
    round-number glance now looks at the rejection itself (wick on the line), without the round-number trend / RSI filters.
+   2.15.9: Bot: long-wick pin bar = wick covering at least 2 round lines (your points) and closing beyond the nearest
+           one, with the 5m trend; it need not sit on a round line. Double rejection stays on a round line with the 5m
+           trend. Either gives a signal; when both fire on the same candle, Telegram gets one 🔥🔥 DOUBLE SIGNAL message.
    2.15.8: Bot mode: pick the round-line gap (Auto, 10 to 100 pts) on the Bot dashboard. The long-wick pin bar and the
            double rejection must touch a round line (wick reaches it, body closes back) and the main trend (5m) must
            point the signal's way: a short pullback to a round line, then with the trend. GET READY + signal as before.
@@ -246,7 +249,7 @@
   // Quotex clock: tick times are server time; the largest (tick time - receive time) over the last minute is the best estimate of the offset
   let srvOff = null, offS = [];
   function noteSrv(t) { const d = t - Date.now() / 1000; if (!isFinite(d) || Math.abs(d) > 3600) return; offS.push([Date.now(), d]); while (offS.length && offS[0][0] < Date.now() - 60000) offS.shift(); srvOff = Math.max(...offS.map(x => x[1])); }
-  function drawMode() { if (!root) return; for (const x of root.querySelectorAll('[data-mode]')) x.className = x.dataset.mode === cfg.mode ? 'on ' + cfg.mode : ''; const b = $('md'); b.className = 'md ' + cfg.mode; b.textContent = cfg.mode === 'tg' ? '📡 TG trades' : cfg.mode === 'man' ? '✋ Manual' : cfg.mode === 'score' ? '📊 Score' : '🤖 Bot trades'; const mb = $('man'); if (mb) mb.style.display = cfg.mode === 'man' ? '' : 'none'; const bs = $('bst'); if (bs) { bs.style.display = cfg.mode === 'bot' ? '' : 'none'; $('bStep').value = String(+cfg.bStep || 0); $('bstm').innerHTML = +cfg.bStep ? 'Pin bar and double rejection must touch one of these lines, with the main trend (5m) on the signal\'s side. Change it when you switch pairs.' : '<span style="color:#ffd84a">Set this to the gap between your chart\'s price lines (e.g. 0.92000 → 0.92050 = 50 pts). Auto guesses from the candle size.</span>'; } const sg = $('sig'); if (sg) sg.style.display = cfg.mode === 'man' ? 'none' : ''; }
+  function drawMode() { if (!root) return; for (const x of root.querySelectorAll('[data-mode]')) x.className = x.dataset.mode === cfg.mode ? 'on ' + cfg.mode : ''; const b = $('md'); b.className = 'md ' + cfg.mode; b.textContent = cfg.mode === 'tg' ? '📡 TG trades' : cfg.mode === 'man' ? '✋ Manual' : cfg.mode === 'score' ? '📊 Score' : '🤖 Bot trades'; const mb = $('man'); if (mb) mb.style.display = cfg.mode === 'man' ? '' : 'none'; const bs = $('bst'); if (bs) { bs.style.display = cfg.mode === 'bot' ? '' : 'none'; $('bStep').value = String(+cfg.bStep || 0); $('bstm').innerHTML = +cfg.bStep ? 'Pin bar: the wick covers 2+ of these lines and closes beyond the nearest. Double rejection: on one of these lines. Both need the 5m trend on the signal\'s side. Change it when you switch pairs.' : '<span style="color:#ffd84a">Set this to the gap between your chart\'s price lines (e.g. 0.92000 → 0.92050 = 50 pts). Auto guesses from the candle size.</span>'; } const sg = $('sig'); if (sg) sg.style.display = cfg.mode === 'man' ? 'none' : ''; }
   function drawClock() {
     if (!root) return; const el = $('clk'); if (!el) return;
     const live = srvOff != null && offS.length && offS[offS.length - 1][0] > Date.now() - 20000, now = Date.now() / 1000 + (live ? srvOff : 0), d = new Date(now * 1000);
@@ -491,24 +494,29 @@
     const o = I.o[i], h = I.h[i], l = I.l[i], c = I.c[i], rg = h - l, body = Math.abs(c - o), top = Math.max(o, c), bot = Math.min(o, c), uw = h - top, lw = bot - l;
     // 2.15.2: long-wick pin bar, the same at any chart zoom (was: wick crossing 2 chart lines). The wick must be at
     // least 2x a normal candle (ATR 14 before it); strong at 3x, or a wick 3x the body.
-    const at = I.at[i - 1] || I.at[i];
+    // 2.15.9: the wick must cover at least 2 round lines (at the points you set on the Bot dashboard) and the candle closes
+    // beyond the nearest line (above it for BUY, below it for SELL); strong with 3 lines or a wick 3x the body
+    const at = I.at[i - 1] || I.at[i], { st, pt } = stepOf(a, I, i), tol = Math.max(1, +cfg.rTol || 2) * pt + 1e-12;
     let J = null;
     for (const d of (FD ? [FD] : [-1, 1])) {
       const wick = d < 0 ? uw : lw, other = d < 0 ? lw : uw, ratio = body > 0 ? wick / body : 99, x = at ? wick / at : 0;
       const shape = rg > 0 && wick >= 2 * body && wick >= 0.6 * rg && other <= 0.25 * rg;
+      const lo = d > 0 ? l : top, hi = d > 0 ? bot : h, first = Math.ceil((lo - tol) / st), last = Math.floor((hi + tol) / st), nl = Math.max(0, last - first + 1);
+      const Ln = (d > 0 ? last : first) * st, past = nl > 0 && (d > 0 ? c >= Ln - tol : c <= Ln + tol);
       const C = [
         { k: 'Pin bar: ' + (d < 0 ? 'upper' : 'lower') + ' wick ' + (body > 0 ? ratio.toFixed(1) + '× body' : 'on a doji') + ', ' + Math.round(rg ? wick / rg * 100 : 0) + '% of the candle', ok: shape },
-        { k: `Long wick: ${x.toFixed(1)}× a normal candle, needs 2×`, ok: x >= 2 }];
-      const X = { d, C, n: C.filter(x => x.ok).length, x, ratio, sc: x >= 3 || ratio >= 3 ? 5 : 4, ok: shape && x >= 2 };
+        { k: `Wick covers ${nl} round line${nl === 1 ? '' : 's'} (every ${Math.round(st / pt)} pts${!(cfg.mode === 'bot' && +cfg.bStep) && !+cfg.rStep ? ', auto: set the points on the Bot dashboard' : ''}), needs 2`, ok: nl >= 2 },
+        { k: nl ? `Closed ${d > 0 ? 'above' : 'below'} the nearest line ${px(a, Ln)}` : 'Close beyond the nearest line: no line', ok: past }];
+      const X = { d, C, n: C.filter(x => x.ok).length, x, nl, Ln, ratio, sc: nl >= 3 || ratio >= 3 ? 5 : 4, ok: shape && nl >= 2 && past };
       if (!J || X.ok > J.ok || (X.ok === J.ok && X.n > J.n)) J = X;
     }
     // 2.15.8: the wick touches a round line and the main trend agrees (a pullback in the trend), not a counter-trend pin
-    if (cfg.pTrend !== 'old') { J.C.push(botLine(a, I, i, J.d, [i])); J.m = botTrend(a, I, i, J.d); J.ok = J.ok && J.C[2].ok; }
+    if (cfg.pTrend !== 'old') J.m = botTrend(a, I, i, J.d);   // 2.15.9: main trend (5m) must agree
     else if (cfg.pTrend === 'off') J.m = { ok: true, txt: 'Opposite-trend check off' };
     else if (cfg.pTrend === 'htf') { const m = oneMin(a, I.t[i] + SP(), -J.d), q = tfn(CP()); J.m = /collecting|no candles/.test(m.txt) ? m : { ok: m.ok, txt: `${q} trend ${m.ok ? 'is ' + (J.d < 0 ? 'up' : 'down') + ' (opposite, as needed)' : 'is not ' + (J.d < 0 ? 'up' : 'down') + ` (${J.d < 0 ? 'SELL' : 'BUY'} needs a ${J.d < 0 ? 'rising' : 'falling'} trend)`}` }; }
     else { const up = I.e20[i - 1] > I.e50[i - 1]; const ok = J.d < 0 ? up : !up; J.m = { ok, txt: `Trend before the pin: ${up ? 'up' : 'down'} (EMA 20 ${up ? '>' : '<'} 50) · ${J.d < 0 ? 'SELL needs up' : 'BUY needs down'}` }; }
     J.base = J.ok && J.m.ok; J.sig = J.base && J.sc >= cfg.minS; J.rs = I.rsi[i];
-    J.why = `${J.d < 0 ? 'Pin bar with a long upper wick' : 'Pin bar with a long lower wick'} (${J.ratio >= 99 ? 'doji body' : J.ratio.toFixed(1) + '× the body'}), the wick ${J.x.toFixed(1)}× a normal candle${J.C[2] ? ', rejected at the round line ' + px(a, J.C[2].L) : ''}; closed at ${px(a, c)}. ${J.m.txt}.`;
+    J.why = `${J.d < 0 ? 'Pin bar with a long upper wick' : 'Pin bar with a long lower wick'} (${J.ratio >= 99 ? 'doji body' : J.ratio.toFixed(1) + '× the body'}), the wick across ${J.nl} round lines; closed at ${px(a, c)}, ${J.d > 0 ? 'above' : 'below'} the line ${px(a, J.Ln)}. ${J.m.txt}.`;
     return J;
   }
   // double rejection: a short trend, then two rejection candles (any colour) whose wick tips or body edges sit on one line
@@ -962,8 +970,9 @@
   function tgOnSig(s) {
     if (!tgLead || !cfg.tgChat || !cfg.tgSig || cfg.mode !== 'bot' || tgSent.has(s.id) || Date.now() / 1000 - (s.lt || 0) > 20) return;
     tgSent.add(s.id);
+    if (s.both) { const k = s.a + '|' + s.t + '|both'; if (tgSent.has(k)) return; tgSent.add(k); }   // 2.15.9: one special message when both fire
     const T = times(s), good = s.rate != null && s.rate > be(s.pay) && s.n >= 30;
-    tgSend(`<b>${s.dir > 0 ? '▲ BUY' : '▼ SELL'} ${esc(nice(s.a))}</b> · ${tfn(s.p)} trade · ${s.pay ? '<b>' + s.pay + '%</b>' : 'payout ?'}\nEnter by <b>${hms(T.entry)}</b> · ends ${hms(T.exp)}\n${SN[s.st || 'tb']}${RV(s)} · ${lab(s.st, s.sc)}${s.both ? ' · both strategies agree' : ''}\nTested ${pct(s.rate)} over ${s.n}${s.src === 'history' ? ' (history)' : ''} · breakeven ${pct(be(s.pay))}${good ? '' : ' · no measured edge'}\n${payTxt(s.pay)}${botTg(s)}\n<i>${esc(s.why || '')}</i>`);
+    tgSend(`${s.both ? '🔥🔥 <b>DOUBLE SIGNAL: long-wick pin bar AND double rejection agree</b>\n' : ''}<b>${s.dir > 0 ? '▲ BUY' : '▼ SELL'} ${esc(nice(s.a))}</b> · ${tfn(s.p)} trade · ${s.pay ? '<b>' + s.pay + '%</b>' : 'payout ?'}\nEnter by <b>${hms(T.entry)}</b> · ends ${hms(T.exp)}\n${SN[s.st || 'tb']}${RV(s)} · ${lab(s.st, s.sc)}${s.both ? ' · both strategies agree' : ''}\nTested ${pct(s.rate)} over ${s.n}${s.src === 'history' ? ' (history)' : ''} · breakeven ${pct(be(s.pay))}${good ? '' : ' · no measured edge'}\n${payTxt(s.pay)}${botTg(s)}\n<i>${esc(s.why || '')}</i>`);
   }
   function tgOnPre(pr) {
     if (!tgLead || !cfg.tgChat || !cfg.tgPre || cfg.mode !== 'bot' || tgPreSent.has(pr.id) || Date.now() / 1000 > pr.end) return;
@@ -1478,7 +1487,7 @@
     const s = alertSig, T = times(s), el = $('al');
     const full = cfg.alw === 'window';
     el.className = 'al on ' + (s.dir > 0 ? 'bu' : 'se') + (full ? ' full' : ''); $('p').classList.toggle('alerting', !full);
-    el.innerHTML = `<div class="box"><div class="ad">${s.dir > 0 ? '▲ BUY' : '▼ SELL'}</div><div class="ap">${nice(s.a)}</div><div>${s.both ? 'Both strategies agree · ' : ''}${SN[s.st || 'tb']}${RV(s)} · ${lab(s.st, s.sc)} · tested ${pct(s.rate)} over ${s.n}</div><div class="aw">${T.txt}</div>${botInfo(s)}<div class="m" style="color:#e6f4f8">Expires in ${Math.max(0, Math.ceil(T.exp - T.now))}s</div><div class="m">Tap to close</div></div>`;
+    el.innerHTML = `<div class="box"><div class="ad">${s.dir > 0 ? '▲ BUY' : '▼ SELL'}</div><div class="ap">${nice(s.a)}</div><div>${s.both ? '🔥🔥 DOUBLE SIGNAL: both strategies agree · ' : ''}${SN[s.st || 'tb']}${RV(s)} · ${lab(s.st, s.sc)} · tested ${pct(s.rate)} over ${s.n}</div><div class="aw">${T.txt}</div>${botInfo(s)}<div class="m" style="color:#e6f4f8">Expires in ${Math.max(0, Math.ceil(T.exp - T.now))}s</div><div class="m">Tap to close</div></div>`;
   }
   let titleTimer = null, baseTitle = null;
   function flashTitle(sig) {
