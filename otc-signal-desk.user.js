@@ -72,8 +72,8 @@
    2.14.5: the 5m candles are also built from the 1m history, so opening the 1m chart is enough for the 5m trend.
    2.14.6: a pattern AGAINST your signal gets a clear amber warning (manual box, TG banner and alert, Telegram); the
    round-number glance now looks at the rejection itself (wick on the line), without the round-number trend / RSI filters.
-   2.16.3: Glance mini chart: the two candles it reads (closed + forming) with the round lines across them, a touched
-           line lit amber. "Round lines every" now shows and applies in every mode (glance included). Round-number
+   2.16.3: Glance mini chart: the last 5 candles (4 closed + the forming one) with the round lines across them; a line
+           touched by the last 2 candles is lit amber. "Round lines every" now shows and applies in every mode (glance included). Round-number
            rejection allows the wick tip within 2 pts or 12% of a normal candle, whichever is larger.
    2.16.2: Bot double rejection: the rejection level itself (the matching wick tips or body edges) must be on a round
            line, within max(2 pts, 0.12 of a normal candle); crossing a line on the way no longer counts.
@@ -1461,18 +1461,18 @@
   function miniChart(n) {
     const a = A[n], k0 = a && a.k[60], I0 = a && a.I[60]; if (!k0 || k0.length < 3 || !I0) return '';
     const f = a.f[60], live = !!f && f.t > k0[k0.length - 1].t && qNow() - f.t >= GL_LIVE_S;
-    const C = live ? [k0[k0.length - 1], f] : [k0[k0.length - 2], k0[k0.length - 1]], i = I0.c.length - 1;
+    const C = live ? k0.slice(-4).concat([f]) : k0.slice(-5), i = I0.c.length - 1;   // 4 closed + the forming candle
     const { st, pt } = stepOf(a, I0, i), at = I0.at[i] || 0, tol = Math.max(Math.max(1, +cfg.rTol || 2) * pt, 0.12 * at);
-    let lo = Math.min(C[0].l, C[1].l), hi = Math.max(C[0].h, C[1].h);
-    let L0 = Math.floor(lo / st - 1e-9), L1 = Math.ceil(hi / st + 1e-9); if (L1 - L0 > 14) { L0 = Math.floor(lo / st); L1 = L0 + 14; }
+    let lo = Math.min(...C.map(c => c.l)), hi = Math.max(...C.map(c => c.h));
+    let L0 = Math.floor(lo / st - 1e-9), L1 = Math.ceil(hi / st + 1e-9); const every = Math.max(1, Math.ceil((L1 - L0) / 10));   // label at most ~10 lines
     const top = Math.max(hi, L1 * st), bot = Math.min(lo, L0 * st), W = 300, H = 150, pd = 8, y = v => pd + (top - v) / (top - bot || 1) * (H - 2 * pd);
     let g = '';
     for (let m = L0; m <= L1; m++) { const v = m * st, yy = y(v).toFixed(1);
-      const hitT = C.some(c => [c.h, c.l, Math.max(c.o, c.c), Math.min(c.o, c.c)].some(p => Math.abs(p - v) <= tol));
-      g += `<line x1="0" x2="${W - 70}" y1="${yy}" y2="${yy}" stroke="${hitT ? '#ffd84a' : '#2b5f74'}" stroke-width="${hitT ? 2 : 1}" ${hitT ? '' : 'stroke-dasharray="3 3"'}/><text x="${W - 66}" y="${(+yy + 4).toFixed(1)}" fill="${hitT ? '#ffd84a' : '#8fb3c2'}" font-size="11" font-family="monospace">${px(a, v)}</text>`; }
-    C.forEach((c, j) => { const x = 50 + j * 90, up = c.c >= c.o, col = up ? '#2fd3a0' : '#ff6b70', b1 = y(Math.max(c.o, c.c)), b2 = y(Math.min(c.o, c.c));
-      g += `<line x1="${x}" x2="${x}" y1="${y(c.h).toFixed(1)}" y2="${y(c.l).toFixed(1)}" stroke="${col}" stroke-width="2"/><rect x="${x - 16}" y="${b1.toFixed(1)}" width="32" height="${Math.max(1.5, b2 - b1).toFixed(1)}" fill="${col}" rx="2"/><text x="${x}" y="${H - 1}" fill="#8fb3c2" font-size="10" text-anchor="middle">${j ? (live ? 'forming' : 'just closed') : (live ? 'closed' : 'before')}</text>`; });
-    return `<div style="margin:4px 0"><svg viewBox="0 0 ${W} ${H + 4}" width="100%" style="max-width:${W}px;background:#071c26;border-radius:8px">${g}</svg><div class="m">Lines every ${Math.round(st / pt)} pts${+cfg.bStep || +cfg.rStep ? '' : ' (Auto: set "Round lines every" to match your chart)'} · amber = touched by a wick tip or body edge (±${Math.round(tol / pt)} pts)</div></div>`;
+      const hitT = C.slice(-2).some(c => [c.h, c.l, Math.max(c.o, c.c), Math.min(c.o, c.c)].some(p => Math.abs(p - v) <= tol));
+      g += `<line x1="0" x2="${W - 70}" y1="${yy}" y2="${yy}" stroke="${hitT ? '#ffd84a' : '#2b5f74'}" stroke-width="${hitT ? 2 : 1}" ${hitT ? '' : 'stroke-dasharray="3 3"'}/><text x="${W - 66}" y="${(+yy + 4).toFixed(1)}" fill="${hitT ? '#ffd84a' : '#8fb3c2'}" font-size="11" font-family="monospace">${hitT || (m - L0) % every === 0 ? px(a, v) : ''}</text>`; }
+    C.forEach((c, j) => { const x = 24 + j * 46, up = c.c >= c.o, col = up ? '#2fd3a0' : '#ff6b70', b1 = y(Math.max(c.o, c.c)), b2 = y(Math.min(c.o, c.c));
+      g += `<line x1="${x}" x2="${x}" y1="${y(c.h).toFixed(1)}" y2="${y(c.l).toFixed(1)}" stroke="${col}" stroke-width="2"/><rect x="${x - 11}" y="${b1.toFixed(1)}" width="22" height="${Math.max(1.5, b2 - b1).toFixed(1)}" fill="${col}" rx="2"/><text x="${x}" y="${H - 1}" fill="#8fb3c2" font-size="10" text-anchor="middle">${j === C.length - 1 ? (live ? 'forming' : 'last') : '−' + (C.length - 1 - j)}</text>`; });
+    return `<div style="margin:4px 0"><svg viewBox="0 0 ${W} ${H + 4}" width="100%" style="max-width:${W}px;background:#071c26;border-radius:8px">${g}</svg><div class="m">Lines every ${Math.round(st / pt)} pts${+cfg.bStep || +cfg.rStep ? '' : ' (Auto: set "Round lines every" to match your chart)'} · amber = touched by the last 2 candles' wick tips or body edges (±${Math.round(tol / pt)} pts)</div></div>`;
   }
   function glanceHTML(n, dir, saved) {
     const G = saved || glance(n);
