@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.16.3
+// @version      2.16.4
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -72,6 +72,8 @@
    2.14.5: the 5m candles are also built from the 1m history, so opening the 1m chart is enough for the 5m trend.
    2.14.6: a pattern AGAINST your signal gets a clear amber warning (manual box, TG banner and alert, Telegram); the
    round-number glance now looks at the rejection itself (wick on the line), without the round-number trend / RSI filters.
+   2.16.4: Quick point buttons (Auto, 10 to 100) under the glance mini chart replace the dropdown; the mini chart shows
+           the 2 candles again (closed + forming); the score card is smaller.
    2.16.3: Glance mini chart: the last 5 candles (4 closed + the forming one) with the round lines across them; a line
            touched by the last 2 candles is lit amber. "Round lines every" now shows and applies in every mode (glance included). Round-number
            rejection allows the wick tip within 2 pts or 12% of a normal candle, whichever is larger.
@@ -259,7 +261,7 @@
   // Quotex clock: tick times are server time; the largest (tick time - receive time) over the last minute is the best estimate of the offset
   let srvOff = null, offS = [];
   function noteSrv(t) { const d = t - Date.now() / 1000; if (!isFinite(d) || Math.abs(d) > 3600) return; offS.push([Date.now(), d]); while (offS.length && offS[0][0] < Date.now() - 60000) offS.shift(); srvOff = Math.max(...offS.map(x => x[1])); }
-  function drawMode() { if (!root) return; for (const x of root.querySelectorAll('[data-mode]')) x.className = x.dataset.mode === cfg.mode ? 'on ' + cfg.mode : ''; const b = $('md'); b.className = 'md ' + cfg.mode; b.textContent = cfg.mode === 'tg' ? '📡 TG trades' : cfg.mode === 'man' ? '✋ Manual' : cfg.mode === 'score' ? '📊 Score' : '🤖 Bot trades'; const mb = $('man'); if (mb) mb.style.display = cfg.mode === 'man' ? '' : 'none'; const bs = $('bst'); if (bs) { bs.style.display = ''; $('bStep').value = String(+cfg.bStep || 0); $('bstm').innerHTML = +cfg.bStep ? (cfg.mode === 'bot' ? 'Bot: pin bar wick across 2+ of these lines, closing beyond the nearest; double rejection on one of them; both with the 5m trend. ' : '') + 'The glance and its mini chart use these lines too. Change it when you switch pairs.' : '<span style="color:#ffd84a">Set this to the gap between your chart\'s price lines (e.g. 0.92000 → 0.92050 = 50 pts). Auto guesses from the candle size.</span>'; } const sg = $('sig'); if (sg) sg.style.display = cfg.mode === 'man' ? 'none' : ''; }
+  function drawMode() { if (!root) return; for (const x of root.querySelectorAll('[data-mode]')) x.className = x.dataset.mode === cfg.mode ? 'on ' + cfg.mode : ''; const b = $('md'); b.className = 'md ' + cfg.mode; b.textContent = cfg.mode === 'tg' ? '📡 TG trades' : cfg.mode === 'man' ? '✋ Manual' : cfg.mode === 'score' ? '📊 Score' : '🤖 Bot trades'; const mb = $('man'); if (mb) mb.style.display = cfg.mode === 'man' ? '' : 'none'; const bs = $('bst'); if (bs) { bs.style.display = 'none'; $('bStep').value = String(+cfg.bStep || 0); $('bstm').innerHTML = +cfg.bStep ? (cfg.mode === 'bot' ? 'Bot: pin bar wick across 2+ of these lines, closing beyond the nearest; double rejection on one of them; both with the 5m trend. ' : '') + 'The glance and its mini chart use these lines too. Change it when you switch pairs.' : '<span style="color:#ffd84a">Set this to the gap between your chart\'s price lines (e.g. 0.92000 → 0.92050 = 50 pts). Auto guesses from the candle size.</span>'; } const sg = $('sig'); if (sg) sg.style.display = cfg.mode === 'man' ? 'none' : ''; }
   function drawClock() {
     if (!root) return; const el = $('clk'); if (!el) return;
     const live = srvOff != null && offS.length && offS[offS.length - 1][0] > Date.now() - 20000, now = Date.now() / 1000 + (live ? srvOff : 0), d = new Date(now * 1000);
@@ -1431,7 +1433,7 @@
   function glance(n) {
     const a = A[n], I0 = a && a.I[60], k0 = a && a.k[60]; if (!I0 || !k0 || k0.length < 58) return { wait: k0 ? k0.length : 0 };
     const f = a.f[60], live = !!f && f.t > k0[k0.length - 1].t && qNow() - f.t >= GL_LIVE_S;
-    const key = n + ':' + k0.length + ':' + k0[k0.length - 1].c + (live ? ':' + f.t + ':' + f.h + ':' + f.l + ':' + f.c : ''); if (glC.k === key) return glC.v;
+    const key = n + ':' + (+cfg.bStep || 0) + ':' + k0.length + ':' + k0[k0.length - 1].c + (live ? ':' + f.t + ':' + f.h + ':' + f.l + ':' + f.c : ''); if (glC.k === key) return glC.v;
     const k = live ? k0.concat([{ t: f.t, o: f.o, h: f.h, l: f.l, c: f.c }]) : k0, I = live ? calc(k) : I0;
     const out = [];
     for (const [g, nm, fn] of GL) {
@@ -1461,23 +1463,23 @@
   function miniChart(n) {
     const a = A[n], k0 = a && a.k[60], I0 = a && a.I[60]; if (!k0 || k0.length < 3 || !I0) return '';
     const f = a.f[60], live = !!f && f.t > k0[k0.length - 1].t && qNow() - f.t >= GL_LIVE_S;
-    const C = live ? k0.slice(-4).concat([f]) : k0.slice(-5), i = I0.c.length - 1;   // 4 closed + the forming candle
+    const C = live ? [k0[k0.length - 1], f] : k0.slice(-2), i = I0.c.length - 1;   // 2.16.4: the closed + the forming candle
     const { st, pt } = stepOf(a, I0, i), at = I0.at[i] || 0, tol = Math.max(Math.max(1, +cfg.rTol || 2) * pt, 0.12 * at);
     let lo = Math.min(...C.map(c => c.l)), hi = Math.max(...C.map(c => c.h));
     let L0 = Math.floor(lo / st - 1e-9), L1 = Math.ceil(hi / st + 1e-9); const every = Math.max(1, Math.ceil((L1 - L0) / 10));   // label at most ~10 lines
-    const top = Math.max(hi, L1 * st), bot = Math.min(lo, L0 * st), W = 300, H = 150, pd = 8, y = v => pd + (top - v) / (top - bot || 1) * (H - 2 * pd);
+    const top = Math.max(hi, L1 * st), bot = Math.min(lo, L0 * st), W = 300, H = 110, pd = 6, y = v => pd + (top - v) / (top - bot || 1) * (H - 2 * pd);
     let g = '';
     for (let m = L0; m <= L1; m++) { const v = m * st, yy = y(v).toFixed(1);
-      const hitT = C.slice(-2).some(c => [c.h, c.l, Math.max(c.o, c.c), Math.min(c.o, c.c)].some(p => Math.abs(p - v) <= tol));
+      const hitT = C.some(c => [c.h, c.l, Math.max(c.o, c.c), Math.min(c.o, c.c)].some(p => Math.abs(p - v) <= tol));
       g += `<line x1="0" x2="${W - 70}" y1="${yy}" y2="${yy}" stroke="${hitT ? '#ffd84a' : '#2b5f74'}" stroke-width="${hitT ? 2 : 1}" ${hitT ? '' : 'stroke-dasharray="3 3"'}/><text x="${W - 66}" y="${(+yy + 4).toFixed(1)}" fill="${hitT ? '#ffd84a' : '#8fb3c2'}" font-size="11" font-family="monospace">${hitT || (m - L0) % every === 0 ? px(a, v) : ''}</text>`; }
-    C.forEach((c, j) => { const x = 24 + j * 46, up = c.c >= c.o, col = up ? '#2fd3a0' : '#ff6b70', b1 = y(Math.max(c.o, c.c)), b2 = y(Math.min(c.o, c.c));
-      g += `<line x1="${x}" x2="${x}" y1="${y(c.h).toFixed(1)}" y2="${y(c.l).toFixed(1)}" stroke="${col}" stroke-width="2"/><rect x="${x - 11}" y="${b1.toFixed(1)}" width="22" height="${Math.max(1.5, b2 - b1).toFixed(1)}" fill="${col}" rx="2"/><text x="${x}" y="${H - 1}" fill="#8fb3c2" font-size="10" text-anchor="middle">${j === C.length - 1 ? (live ? 'forming' : 'last') : '−' + (C.length - 1 - j)}</text>`; });
-    return `<div style="margin:4px 0"><svg viewBox="0 0 ${W} ${H + 4}" width="100%" style="max-width:${W}px;background:#071c26;border-radius:8px">${g}</svg><div class="m">Lines every ${Math.round(st / pt)} pts${+cfg.bStep || +cfg.rStep ? '' : ' (Auto: set "Round lines every" to match your chart)'} · amber = touched by the last 2 candles' wick tips or body edges (±${Math.round(tol / pt)} pts)</div></div>`;
+    C.forEach((c, j) => { const x = 70 + j * 90, up = c.c >= c.o, col = up ? '#2fd3a0' : '#ff6b70', b1 = y(Math.max(c.o, c.c)), b2 = y(Math.min(c.o, c.c));
+      g += `<line x1="${x}" x2="${x}" y1="${y(c.h).toFixed(1)}" y2="${y(c.l).toFixed(1)}" stroke="${col}" stroke-width="2"/><rect x="${x - 16}" y="${b1.toFixed(1)}" width="32" height="${Math.max(1.5, b2 - b1).toFixed(1)}" fill="${col}" rx="2"/><text x="${x}" y="${H - 1}" fill="#8fb3c2" font-size="10" text-anchor="middle">${j ? (live ? 'forming' : 'just closed') : (live ? 'closed' : 'before')}</text>`; });
+    return `<div style="margin:4px 0"><svg viewBox="0 0 ${W} ${H + 4}" width="100%" style="max-width:${W}px;background:#071c26;border-radius:8px">${g}</svg><div style="display:flex;flex-wrap:wrap;gap:2px;align-items:center;margin-top:3px"><span class="m" style="margin-right:2px">Lines</span>${[0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map(v => `<button data-pts="${v}" style="padding:0 4px;min-height:0;height:20px;line-height:18px;min-width:0;font-size:11px;border-radius:6px;border:1px solid ${(+cfg.bStep || 0) === v ? '#ffd84a' : '#2b5f74'};background:${(+cfg.bStep || 0) === v ? '#ffd84a' : '#0b3040'};color:${(+cfg.bStep || 0) === v ? '#1e1400' : '#cfe7ef'};font-weight:${(+cfg.bStep || 0) === v ? 800 : 500};cursor:pointer">${v || 'Auto'}</button>`).join('')}<span class="m">pts${+cfg.bStep ? '' : ' (Auto: ' + Math.round(st / pt) + ')'}</span></div></div>`;
   }
   function glanceHTML(n, dir, saved) {
     const G = saved || glance(n);
     if (G.wait != null) return `<div class="m">Chart glance: collecting 1m candles ${G.wait}/58</div>`;
-    return (saved ? '' : miniChart(n)) + `<div class="m" style="margin-top:4px"><b style="color:#e6f4f8">Chart glance</b> · same at any zoom · ${G.at ? 'as at FINAL ' + hms(G.at) + ' · ' : ''}${G.live ? 'forming candle (' + (G.sec != null ? G.sec : Math.floor(qNow() % 60)) + 's)' : 'the candle that just closed'}, with the one before it for double rejection and engulfing · information only, not part of ${dir ? 'GO / NO GO' : 'the check'}</div>` + G.out.map(x => !x.hit ? `<div class="m">· ${x.nm}: none</div>` :
+    return (saved ? '' : miniChart(n)) + `<div class="m" style="margin-top:4px"><b style="color:#e6f4f8">Chart glance</b> · ${G.at ? 'as at FINAL ' + hms(G.at) + ' · ' : ''}${G.live ? 'forming candle (' + (G.sec != null ? G.sec : Math.floor(qNow() % 60)) + 's)' : 'just-closed candle'} + the one before · info only</div>` + G.out.map(x => !x.hit ? `<div class="m">· ${x.nm}: none</div>` :
       `<div style="font-size:13px"><b class="${x.hit.d > 0 ? 'up' : 'dn'}">${x.hit.d > 0 ? '▲' : '▼'} ${x.nm}</b> ${x.hit.d > 0 ? 'CALL' : 'PUT'}${x.hit.strong ? ' · strong' : ''}${x.hit.ln ? ' · <span class="m">' + x.hit.ln + '</span>' : ''} · ${x.hit.live ? 'forming candle' : 'just-closed candle'}${dir ? (x.hit.d === dir ? ' · <span class="up">same as your signal</span>' : ' · <span class="dn">opposite to your signal</span>') : ''}</div>`).join('');
   }
   // what the glance says about one signal: patterns pointing the same way, and the opposite way (null = not enough candles)
@@ -1503,12 +1505,12 @@
   const scCol = p => p >= 80 ? '#2fd3a0' : p >= 60 ? '#ffd84a' : '#ff6b70';
   const scTxt = S => `checks ${S.pass}/${S.tot} · glance ${S.s} same way, ${S.o} against, ${S.none} none`;
   function scoreHTML(n, dir, saved) {
-    const box = (lab, S, big) => `<div style="flex:1;border-radius:10px;padding:6px 8px;background:#0b3040;border:2px solid ${S ? scCol(S.pct) : '#1b4a5c'};text-align:center">
-      <div class="m">${lab}</div><div style="font:800 ${big ? 40 : 30}px/1.05 ui-monospace,Menlo,Consolas,monospace;color:${S ? scCol(S.pct) : '#9cc0cc'}">${S ? S.pct + '%' : '--'}</div>${S ? `<div class="m">${big ? scTxt(S) : `checks ${S.pass}/${S.tot} · glance ${S.s} same, ${S.o} against`}</div>` : ''}</div>`;
-    const head = `<div style="margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><b style="color:#e6f4f8">Overall score</b> <span class="m">· 5 checks + 5 glance patterns · a glance only, not part of GO / NO GO</span>`;
-    if (dir) { const S = saved !== undefined ? saved : liveScore(n, dir); return head + `<div style="display:flex;gap:8px;margin-top:6px">${box((dir > 0 ? '▲ CALL' : '▼ PUT') + (saved !== undefined ? ' · as at FINAL' : ''), S, true)}</div></div>`; }
+    const box = (lab, S, big) => `<div style="flex:1;border-radius:8px;padding:3px 6px;background:#0b3040;border:2px solid ${S ? scCol(S.pct) : '#1b4a5c'};text-align:center">
+      <div class="m">${lab}</div><div style="font:800 ${big ? 26 : 20}px/1.05 ui-monospace,Menlo,Consolas,monospace;color:${S ? scCol(S.pct) : '#9cc0cc'}">${S ? S.pct + '%' : '--'}</div>${S ? `<div class="m">${big ? scTxt(S) : `checks ${S.pass}/${S.tot} · glance ${S.s} same, ${S.o} against`}</div>` : ''}</div>`;
+    const head = `<div style="margin-top:6px;padding-top:6px;border-top:1px solid #1b4a5c"><b style="color:#e6f4f8">Overall score</b> <span class="m">· a glance only</span>`;
+    if (dir) { const S = saved !== undefined ? saved : liveScore(n, dir); return head + `<div style="display:flex;gap:6px;margin-top:4px">${box((dir > 0 ? '▲ CALL' : '▼ PUT') + (saved !== undefined ? ' · as at FINAL' : ''), S, true)}</div></div>`; }
     const U = liveScore(n, 1), D = liveScore(n, -1);
-    return head + `<div style="display:flex;gap:8px;margin-top:6px">${box('if ▲ CALL', U)}${box('if ▼ PUT', D)}</div>${U || D ? '' : '<div class="m">Needs 52 1m candles.</div>'}</div>`;
+    return head + `<div style="display:flex;gap:6px;margin-top:4px">${box('if ▲ CALL', U)}${box('if ▼ PUT', D)}</div>${U || D ? '' : '<div class="m">Needs 52 1m candles.</div>'}</div>`;
   }
   // results by score: 80%+, 60–79%, under 60%
   function scStatsTxt(L) {
@@ -1780,6 +1782,7 @@
       if (id === 'pr' && $('pr').value === 'desk' && typeof Notification !== 'undefined' && Notification.permission === 'default') { try { await Notification.requestPermission(); } catch (e) {} }
       if (id === 'dn' && $('dn').checked && typeof Notification !== 'undefined' && Notification.permission !== 'granted') { try { await Notification.requestPermission(); } catch (e) {} if (Notification.permission !== 'granted') { $('dn').checked = false; $('dn').parentNode.lastChild.textContent = 'Desktop notification: blocked by Chrome. Allow notifications from the icon left of the address bar, then tick again.'; } } save(); for (const n in A) { backtest(A[n]); A[n].J = {}; for (const g of ACT()) { const k = A[n].k[SPg(g)]; if (k.length) A[n].J[g] = judge(A[n], k.length - 1, g); } } syncControls(); if (id === 'sn' && cfg.snd) { pinged.delete('test'); ping('test'); } render(); });
     $('bStep').addEventListener('change', () => { cfg.bStep = +$('bStep').value; put('cfg2', cfg); drawMode(); });
+    $('glp').addEventListener('click', e => { const b = e.target.closest('[data-pts]'); if (!b) return; e.stopPropagation(); cfg.bStep = +b.dataset.pts; put('cfg2', cfg); drawMode(); drawGlp(); });
     for (const id of ['tg1', 'tg2', 'tg3']) $(id).addEventListener('change', () => { cfg.tgSig = $('tg1').checked; cfg.tgPre = $('tg2').checked; cfg.tgRes = $('tg3').checked; put('cfg2', cfg); });
     $('tgc').addEventListener('click', async () => {
       const v = $('tgt').value.trim(); if (!v && !cfg.tgTok) { $('tgs').textContent = 'Paste the token first.'; return; }
