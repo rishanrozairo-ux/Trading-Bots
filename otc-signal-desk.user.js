@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.17.1
+// @version      2.17.3
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
@@ -72,6 +72,9 @@
    2.14.5: the 5m candles are also built from the 1m history, so opening the 1m chart is enough for the 5m trend.
    2.14.6: a pattern AGAINST your signal gets a clear amber warning (manual box, TG banner and alert, Telegram); the
    round-number glance now looks at the rejection itself (wick on the line), without the round-number trend / RSI filters.
+   2.17.3: Channel signals: a FINAL PROCEED / SKIP message 10 s before entry every time (before: only when it changed).
+   2.17.2: Posts passed on by the Channel relay page are deleted from your bot chat once the Desk has read them, so
+           the chat (and your phone) shows only the Desk's own messages. Forwarded posts and your own messages stay.
    2.17.1: Fix: the 📵 Phone off / 📱 Phone on button did not respond to a real tap (the header drag took it).
    2.17.0: 📵 Phone off / 📱 Phone on switch in the header (also /away and /home from Telegram). Off: no signal or result
            messages to Telegram. On: Manual sends only the Telegram channel signals whose pair is open in this tab (PROCEED /
@@ -1050,7 +1053,10 @@
     }
     const txt = (u.message.text || u.message.caption || '').trim();
     { const rl = txt.match(/⟦relay\|([^|⟧]*)\|(\d+)⟧\s*$/);     // a post passed on by the Channel relay page
-      if (rl) { chIngest(txt.slice(0, rl.index).trim(), +rl[2], 'rel', u.message.message_id, rl[1]); return; } }
+      if (rl) { chIngest(txt.slice(0, rl.index).trim(), +rl[2], 'rel', u.message.message_id, rl[1]);
+        // 2.17.2: once read, delete the relayed post so the bot chat shows only the Desk's own messages (bots may delete received messages in a private chat)
+        if (cfg.relDel !== false) tgCall('deleteMessage', { chat_id: chat, message_id: u.message.message_id }).catch(() => {});
+        return; } }
     { const fo = u.message.forward_origin, fd = (fo && fo.date) || u.message.forward_date;     // a channel signal you forwarded or pasted
       const fc = (fo && fo.chat) || u.message.forward_from_chat, fn = fc ? fc.username || fc.title || '' : '';
       if (chParse(txt)) { const before = chl.length; chIngest(txt, fd || u.message.date, 'fwd', u.message.message_id, fn); if (chl.length === before) tgSend('Got it, but I already have that signal.'); return; } }
@@ -1172,8 +1178,7 @@
     const m = { type: 'cr', id: x.id, a: n, r, pay: payOf(n), stage: 1, gl: glTag(n, x.dir) };
     delete chPend[x.id]; chDone[x.id] = m; bc(m); chGot(m); chShow(x, m);
     if (root && cfg.mode === 'man' && (!man || man.frozen || man.late || man.src) && x.T - qNow() >= 3) { manStart(n, x.dir, x.T, x.exp || 60, x.ch || 'channel'); chBeep(man.id + ':ch', 'open'); drawMan(); }
-    const wait = (x.T - 10) * 1000 - Date.now();
-    if (wait > 0) setTimeout(() => { if (!A[n]) return; const r2 = chJudge(A[n], x.dir); if (r2.wait) return; const m2 = { type: 'cr', id: x.id, a: n, r: r2, pay: payOf(n), stage: 2, gl: glTag(n, x.dir) }; bc(m2); chGot(m2); if (r2.ok !== r.ok) chShow(x, m2); }, wait);
+    // 2.17.3: the 10-s FINAL check runs in the 1-second loop below (a timer here was lost on a reload or pair switch)
     return true;
   }
   setInterval(() => {
@@ -1183,6 +1188,14 @@
       if (now > x.T - 3) { delete chPend[id]; if (chA && chA.x.id === id && chA.kind === 'open') chHide(); continue; }   // too late to check
       if (chCheckLocal(x)) continue;
       if (!x.asked && now - (x.seen || (x.seen = now)) > 3) { x.asked = true; chShow(x, null); }   // no window has it: ask to open it
+    }
+    // 2.17.3: FINAL check 10 s before entry (Quotex clock) for every channel signal checked here, also after a reload
+    const qn = qNow();
+    for (const x of chl) {
+      if (!x.chkd || x.sent2 || x.f2 || qn < x.T - 10 || qn > x.T - 2) continue;
+      const n = Object.keys(A).find(k => isLive(k) && chName(x) === k); if (!n) continue;
+      const r2 = chJudge(A[n], x.dir); if (r2.wait) continue;
+      x.f2 = true; const m2 = { type: 'cr', id: x.id, a: n, r: r2, pay: payOf(n), stage: 2, gl: glTag(n, x.dir) }; bc(m2); chGot(m2); if (r2.ok !== x.ok) chShow(x, m2);
     }
   }, 1000);
   // big panel alert: OPEN the pair (amber), then PROCEED (green) or SKIP (red)
@@ -1253,9 +1266,10 @@
       const left = x.T - Date.now() / 1000;
       chTg(`📥 <b>${esc(x.ch || 'Channel')}: ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${esc(chLabel(x))}</b> · ${tfn(x.exp)} · enter at <b>${hms(x.T)}</b>${left > 0 ? ` (in ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')})` : ' (time already passed)'}${x.pay ? ' · ' + x.pay + '%' : ''}\n` +
         (m.r.ok ? (x.dir > 0 ? '🟢⬆️' : '🔴⬇️') + ' <b>PROCEED</b>: your checks agree' : TG_NO + '<b>SKIP</b>: your checks do not agree') + '\n' + esc(x.chk.join('\n')) + (x.gl && x.gl.o.length ? `\n⚠ <b>Chart says the opposite</b>: ${esc(x.gl.o.map(g => GLN[g]).join(', '))}${x.gl.s.length ? ' (same way: ' + esc(x.gl.s.map(g => GLN[g]).join(', ')) + ')' : ''}` : `\n👁 Glance (info only): ${esc(glTxt(x.gl))}`) + ((S => S ? `\n📊 Overall score ${S.pct}% (${scTxt(S)}) · a glance only` : '')(scoreOf(x.chk, x.gl))) + (x.pay ? `\nBreak-even at ${x.pay}%: ${pct(be(x.pay))}` : '') + '\n' + chStatsTxt(x.ch), x);
-    } else if (m.stage === 2 && x.chkd && !x.sent2 && m.r.ok !== x.ok) {
+    } else if (m.stage === 2 && x.chkd && !x.sent2) {   // 2.17.3: a FINAL message 10 s before entry every time (before: only if it changed)
+      const chg = m.r.ok !== x.ok;
       x.sent2 = true; x.ok = m.r.ok; x.chk = m.r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k); chSave();
-      chTg(`⚠ <b>Changed before entry (${esc(x.ch || 'channel')}): ${esc(chLabel(x))} ${x.dir > 0 ? 'CALL' : 'PUT'} is now ${m.r.ok ? '✅ PROCEED' : '✖ SKIP'}</b>\n` + esc(x.chk.join('\n')), x);
+      chTg(`${m.r.ok ? (x.dir > 0 ? '🟢⬆️' : '🔴⬇️') : TG_NO}<b>FINAL: ${m.r.ok ? 'PROCEED' : 'SKIP'}</b>${chg ? ' ⚠ <b>changed</b>' : ' (same as before)'} · ${esc(x.ch || 'channel')} ${x.dir > 0 ? 'CALL' : 'PUT'} <b>${esc(chLabel(x))}</b> · enter at <b>${hms(x.T)}</b>\n` + esc(x.chk.join('\n')), x);
     }
   }
   function chGotRes(m) {
