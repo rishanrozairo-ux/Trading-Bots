@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.18.3
+// @version      2.18.4
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -270,6 +270,9 @@
   const PLAT = BDX ? 'Binodex' : 'Quotex';
   const bdxName = s => { s = String(s || '').toUpperCase().replace(/^I:/, ''); const otc = /-OTC$/.test(s); return s.replace(/-OTC$/, '').replace(/[^A-Z0-9]/g, '') + (otc ? '_otc' : ''); };
   const bdxDig = {}, bdxPay = {};
+  // 2.18.4: the pairs your chart(s) are connected to (from the chart worker's CONNECT / DISCONNECT). Binodex's pair list loads a
+  // 15-candle preview of many pairs; those are not your chart and are ignored (before 2.18.4 the panel jumped between them)
+  const bdxChart = new Set();
   const bdxRound = (n, v) => { v = +v; const d = bdxDig[n]; return d != null && isFinite(v) ? +v.toFixed(d) : v; };
   function bdxPairs(j) {
     const L = j && Array.isArray(j.data) ? j.data : Array.isArray(j) ? j : [];
@@ -280,9 +283,11 @@
     let u; try { u = new URL(url, location.href); } catch (e) { return; }
     const iv = u.searchParams.get('interval'), P = BIV[iv], sym = u.searchParams.get('symbol');
     if (!sym || !Array.isArray(j) || !j.length) return;
-    if (iv === '1s') return bdxSeed(bdxName(sym), j);
+    const n = bdxName(sym), lim = +u.searchParams.get('limit') || j.length;
+    if (!bdxChart.has(n) && lim < 500) return;              // a preview in the pair list, not your chart
+    if (iv === '1s') return bdxSeed(n, j);
     if (!P) return;
-    const n = bdxName(sym), rows = [];
+    const rows = [];
     for (const r of j) if (Array.isArray(r) && r.length >= 5) rows.push([r[0], bdxRound(n, r[1]), bdxRound(n, r[4]), bdxRound(n, r[2]), bdxRound(n, r[3])]);   // Desk order: time, open, close, high, low
     if (rows.length) history({ asset: n, period: P, candles: rows });
   }
@@ -324,9 +329,13 @@
       const WW = function (url, opts) {
         const w = opts !== undefined ? new W(url, opts) : new W(url);
         try {
-          if (/socketWorker/i.test(String(url instanceof URL ? url.href : url))) w.addEventListener('message', ev => {
+          if (/socketWorker/i.test(String(url instanceof URL ? url.href : url))) {
+            let mine = null; const pm = w.postMessage;
+            w.postMessage = function (d) { try { const q = d && d.payload; if (q && q.symbol) { const n = bdxName(q.symbol);
+              if (d.type === 'CONNECT') { if (mine) bdxChart.delete(mine); mine = n; bdxChart.add(n); } else if (d.type === 'DISCONNECT') { bdxChart.delete(n); if (mine === n) mine = null; } } } catch (e) {} return pm.apply(this, arguments); };
+            w.addEventListener('message', ev => {
             try { const d = ev.data; if (d && d.type === 'DATA' && d.payload) { const q = d.payload, n = bdxName(q.symbol), t = +q.timestamp, v = bdxRound(n, q.price); if (n && t > 1e12 && v > 0) { msgs++; tick(n, t / 1000, v); } } } catch (e) {}
-          });
+          }); }
         } catch (e) {}
         return w;
       };
