@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         OTC Signal Desk – Telegram helper
 // @namespace    otc-signal-desk
-// @version      1.1.0
+// @version      1.2.0
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk-telegram.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk-telegram.user.js
-// @description  Sends the OTC Signal Desk panel's Telegram requests to api.telegram.org (when Quotex's page blocks them), and reads a public channel's page t.me/s/NAME for Channel signals. Nothing else.
+// @description  Sends the OTC Signal Desk panel's Telegram requests to api.telegram.org (when the Quotex or Binodex page blocks them), and reads a public channel's page t.me/s/NAME for Channel signals. Nothing else.
 // @match        *://quotex.com/*
 // @match        *://*.quotex.com/*
 // @match        *://qxbroker.com/*
@@ -15,6 +15,8 @@
 // @match        *://*.market-qx.pro/*
 // @match        *://market-qx.trade/*
 // @match        *://*.market-qx.trade/*
+// @match        *://binodex.app/*
+// @match        *://*.binodex.app/*
 // @run-at       document-start
 // @grant        GM_xmlhttpRequest
 // @connect      api.telegram.org

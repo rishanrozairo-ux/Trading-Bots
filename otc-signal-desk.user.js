@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.17.3
+// @version      2.18.0
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
-// @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex tabs already receive. Signals only: it never places a trade.
+// @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
 // @match        *://quotex.com/*
 // @match        *://*.quotex.com/*
 // @match        *://qxbroker.com/*
@@ -15,6 +15,8 @@
 // @match        *://*.market-qx.pro/*
 // @match        *://market-qx.trade/*
 // @match        *://*.market-qx.trade/*
+// @match        *://binodex.app/*
+// @match        *://*.binodex.app/*
 // @run-at       document-start
 // @grant        none
 // ==/UserScript==
@@ -260,6 +262,78 @@
     for (const k in o) walk(o[k], depth + 1);
   }
 
+  /* ---------------- Binodex (2.18.0): same Desk, read from what the Binodex page already receives (nothing is sent) ----------------
+     live prices: the chart's background worker (socketWorker) passes {type:'DATA', payload:{symbol, timestamp, price}} to the page;
+     history: /v1/klines?symbol=GBP/USD-OTC&interval=1m answers [[ms, open, high, low, close], ...]; payouts: /v1/pairs.
+     Names become the Desk's usual ones: GBP/USD-OTC -> GBPUSD_otc, EUR/USD -> EURUSD, BTC-OTC -> BTC_otc, I:NDX-OTC -> NDX_otc. */
+  const BDX = /(^|\.)binodex\.app$/i.test(location.hostname);
+  const PLAT = BDX ? 'Binodex' : 'Quotex';
+  const bdxName = s => { s = String(s || '').toUpperCase().replace(/^I:/, ''); const otc = /-OTC$/.test(s); return s.replace(/-OTC$/, '').replace(/[^A-Z0-9]/g, '') + (otc ? '_otc' : ''); };
+  const bdxDig = {}, bdxPay = {};
+  const bdxRound = (n, v) => { v = +v; const d = bdxDig[n]; return d != null && isFinite(v) ? +v.toFixed(d) : v; };
+  function bdxPairs(j) {
+    const L = j && Array.isArray(j.data) ? j.data : Array.isArray(j) ? j : [];
+    for (const x of L) { if (!x || !x.symbol) continue; const n = bdxName(x.symbol); if (x.digits != null) bdxDig[n] = +x.digits; if (+x.payout) bdxPay[n] = +x.payout; }
+  }
+  const BIV = { '1m': 60, '5m': 300 };
+  function bdxKlines(url, j) {
+    let u; try { u = new URL(url, location.href); } catch (e) { return; }
+    const iv = u.searchParams.get('interval'), P = BIV[iv], sym = u.searchParams.get('symbol');
+    if (!sym || !Array.isArray(j) || !j.length) return;
+    if (iv === '1s') return bdxSeed(bdxName(sym), j);
+    if (!P) return;
+    const n = bdxName(sym), rows = [];
+    for (const r of j) if (Array.isArray(r) && r.length >= 5) rows.push([r[0], bdxRound(n, r[1]), bdxRound(n, r[4]), bdxRound(n, r[2]), bdxRound(n, r[3])]);   // Desk order: time, open, close, high, low
+    if (rows.length) history({ asset: n, period: P, candles: rows });
+  }
+  // the 1-second candles of the current minute (loaded when you open a pair): the forming candles get their real open, high and low
+  function bdxSeed(n, j) {
+    const rows = j.filter(r => Array.isArray(r) && r.length >= 5 && r[0] > 1e12).map(r => ({ t: r[0] / 1000, o: bdxRound(n, r[1]), h: bdxRound(n, r[2]), l: bdxRound(n, r[3]), c: bdxRound(n, r[4]) })).sort((x, y) => x.t - y.t);
+    if (!rows.length) return;
+    const a = asset(n), lastT = rows[rows.length - 1].t;
+    for (const P of PERIODS) {
+      const b = Math.floor(lastT / P) * P, k = a.k[P], lc = k[k.length - 1]; if (lc && b <= lc.t) continue;
+      const g = rows.filter(r => r.t >= b); if (!g.length) continue;
+      const h = Math.max(...g.map(r => r.h)), l = Math.min(...g.map(r => r.l)), f = a.f[P];
+      if (f && f.t === b) { if (g[0].t === b) f.o = g[0].o; f.h = Math.max(f.h, h); f.l = Math.min(f.l, l); }
+      else if (!f) a.f[P] = { t: b, o: g[0].o, h, l, c: g[g.length - 1].c };
+    }
+    if (a.px == null) { a.px = rows[rows.length - 1].c; decOf(a, a.px); }
+  }
+  function bdxHttp(url, text) {
+    if (!/\/v1\/(klines|pairs)/.test(url)) return;
+    let j; try { j = JSON.parse(text); } catch (e) { return; }
+    if (/\/v1\/pairs/.test(url)) bdxPairs(j); else bdxKlines(url, j);
+  }
+  if (BDX) {
+    const F = window.fetch;
+    if (F) window.fetch = function (input) {
+      const url = typeof input === 'string' ? input : input && input.url || String(input || '');
+      const p = F.apply(this, arguments);
+      if (/\/v1\/(klines|pairs)/.test(url)) p.then(r => r.clone().text()).then(t => bdxHttp(url, t)).catch(() => {});
+      return p;
+    };
+    const XO = XMLHttpRequest.prototype.open, XS = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function (m, url) { this.__bu = String(url); return XO.apply(this, arguments); };
+    XMLHttpRequest.prototype.send = function () {
+      if (/\/v1\/(klines|pairs)/.test(this.__bu || '')) this.addEventListener('load', () => { try { if (this.responseType === '' || this.responseType === 'text') bdxHttp(this.__bu, this.responseText); else if (this.responseType === 'json') bdxHttp(this.__bu, JSON.stringify(this.response)); } catch (e) {} });
+      return XS.apply(this, arguments);
+    };
+    const W = window.Worker;
+    if (W) {
+      const WW = function (url, opts) {
+        const w = opts !== undefined ? new W(url, opts) : new W(url);
+        try {
+          if (/socketWorker/i.test(String(url instanceof URL ? url.href : url))) w.addEventListener('message', ev => {
+            try { const d = ev.data; if (d && d.type === 'DATA' && d.payload) { const q = d.payload, n = bdxName(q.symbol), t = +q.timestamp, v = bdxRound(n, q.price); if (n && t > 1e12 && v > 0) { msgs++; tick(n, t / 1000, v); } } } catch (e) {}
+          });
+        } catch (e) {}
+        return w;
+      };
+      WW.prototype = W.prototype; window.Worker = WW;
+    }
+  }
+
   /* ---------------- candles: 15 s, 1 min and 5 min, from ticks, Quotex history and a local cache ---------------- */
   const PERIODS = [5, 15, 60, 300];
   const ckey = (n, P) => 'k_' + n + '_' + P;
@@ -294,7 +368,7 @@
     el.innerHTML = `${hms2}`;
     const cd = $('cd'); if (cd) { const fin = cfg.mode === 'man' && man && !man.late && !man.frozen && man.T - now > 0;
       cd.className = 'cd' + (left <= 10 ? ' now' : left <= 20 ? ' soon' : '');
-      cd.innerHTML = `<div class="t">Next candle opens in</div><div class="n">${left}s</div>` + (fin ? `<div class="t">final answer in ${Math.max(0, Math.ceil(man.T - FINAL_S - now))}s</div>` : ''); } el.title = (live ? 'Quotex time' : 'PC time (no prices yet)') + off + ' · the small number is seconds to the next 1-minute candle';
+      cd.innerHTML = `<div class="t">Next candle opens in</div><div class="n">${left}s</div>` + (fin ? `<div class="t">final answer in ${Math.max(0, Math.ceil(man.T - FINAL_S - now))}s</div>` : ''); } el.title = (live ? PLAT + ' time' : 'PC time (no prices yet)') + off + ' · the small number is seconds to the next 1-minute candle';
   }
   function tick(name, t, q) {
     ticks++; noteSrv(t);
@@ -385,6 +459,7 @@
   const normL = t => String(t).replace(/\s+/g, '').toUpperCase();
   function readPayouts() {
     const live = Object.keys(A).filter(isLive); if (!live.length || !document.body) return;
+    if (BDX) { for (const n of live) if (bdxPay[n]) { A[n].pay = bdxPay[n]; A[n].payT = Date.now(); } return; }
     const want = {}; for (const n of live) want[n] = normL(nice(n));
     const votes = {};
     const tw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, { acceptNode: x => /^\s*\+?\d{1,3}\s*%\s*$/.test(x.nodeValue) ? 1 : 3 });
