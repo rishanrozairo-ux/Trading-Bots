@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.18.6
+// @version      2.18.7
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -1111,9 +1111,24 @@
     rows.push([{ text: '↻ Pair list', callback_data: 'list' }]);
     return { inline_keyboard: rows };
   }
+  // 2.18.7: in 📊 Score mode the pair reading shows the 1m score (what the alerts use), not the bot strategies
+  function scoreReading(n) {
+    const a = A[n], pay = payOf(n), now = qNow(), lvl = +cfg.scAl || 0;
+    let t = `<b>${esc(nice(n))}</b> · ${a && a.px != null ? esc(px(a, a.px)) : "?"}${pay ? ' · payout ' + pay + '%' : ''}\n<i>📊 Score mode · 1m candles · 1m trades</i>\n`;
+    const r = a ? chJudge(a, 1) : { wait: true };
+    if (r.wait) return t + `\nStill collecting 1m candles${r.n1 != null ? ': ' + r.n1 + '/52' : ''}. Open this pair's chart for a minute or two.`;
+    const side = d => { const S = liveScore(n, d), J = chJudge(a, d); if (!S) return { S: null, txt: '' };
+      return { S, txt: `\n<b>${d > 0 ? '🟢⬆️ if CALL' : '🔴⬇️ if PUT'}: ${S.pct}%</b>${lvl && S.pct >= lvl ? ' · <b>at your level</b>' : ''}\n${esc(J.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k).join('\n'))}\nglance: ${S.s} same way, ${S.o} against\n` }; };
+    const up = side(1), dn = side(-1); t += up.txt + dn.txt;
+    const best = Math.max(up.S ? up.S.pct : 0, dn.S ? dn.S.pct : 0), left = 60 - Math.floor(now % 60);
+    t += `\nYour alert level: <b>${lvl ? lvl + '%' : 'Off'}</b> · next 1m candle in ${left}s · break-even ${pct(be(pay))}`;
+    t += !lvl ? '\nPick a Score level in the panel to get alerts.' : best >= lvl ? '\nAt your level now: the alert comes 10 s before the candle if it still holds.' : `\nBelow your level (best ${best}%). No trade: wait for a 📊 Score alert.`;
+    return t + '\n<i>A glance only, not a tested signal.</i>';
+  }
   function analysis(n) {
+    if (cfg.mode === 'score') return scoreReading(n);
     const P = pairs(), s = P[n], now = Date.now() / 1000;
-    if (!s) return `<b>${esc(nice(n))}</b>\nNot being scanned right now. Open it in a Quotex window.`;
+    if (!s) return `<b>${esc(nice(n))}</b>\nNot being scanned right now. Open it in a ${PLAT} window.`;
     let t = `<b>${esc(nice(n))}</b> · ${esc(s.px)} · ${payTxt(s.pay)}\n`;
     if (s.n < 56) return t + `Still collecting candles: ${s.nTxt || s.n + '/56'}. Switch this pair's chart to ${s.need || tfn(SP())} once.`;
     const open = log.find(x => !x.hid && x.a === n && !x.res && now < (x.lt || 0) + x.d + x.p + 1);
