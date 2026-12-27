@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Binodex data recorder (for the OTC Signal Desk)
 // @namespace    trading-bots
-// @version      1.2
+// @version      1.3
 // @description  Records a short sample of the MARKET DATA your Binodex page already receives (pairs, prices, candles, payouts), with login and account details removed, so the Signal Desk can learn Binodex's format. Read-only: it never sends anything and never trades.
 // @match        *://binodex.com/*
 // @match        *://*.binodex.com/*
@@ -32,7 +32,8 @@
 
   /* ---------- clean-up: keep market data, remove anything personal ---------- */
   const BADKEY = /token|auth|session|sess|passw|pwd|secret|cookie|email|e_mail|phone|mobile|balance|wallet|account|acct|user_?id|uid|login|jwt|bearer|signature|sign|hash|ip_?addr|device|fingerprint|kyc|first_?name|last_?name|full_?name|address|card|iban|deposit|withdraw/i;
-  const BADURL = /login|logout|auth|token|session|profile|user|account|balance|wallet|deposit|withdraw|payment|kyc|password|register|verify|captcha|support|chat/i;
+  const BADURL = /login|logout|auth|token|session|profile|user|account|balance|wallet|deposit|withdraw|payment|kyc|password|register|verify|captcha|support|chat|trade|order|position|notification|copy|ai-|contest|config|referr|affil|bonus|promo|history|transaction|my/i;
+  const GOODURL = /kline|candle|pair|asset|symbol|instrument|quote|tick|chart|graphic|market|price|payout/i;   // market data only
   const JWT = /^ey[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\./, EMAIL = /[^\s@"]+@[^\s@"]+\.[a-z]{2,}/i, PHONE = /\+\d{7,15}/;
   function cleanStr(s) {
     if (JWT.test(s) || EMAIL.test(s) || PHONE.test(s)) return '[removed]';
@@ -51,6 +52,13 @@
     if (SYM.test(s)) return true;
     const prices = s.match(/\b\d{1,5}\.\d{2,6}\b/g), ts = s.match(/\b1[6-9]\d{8}(?:\d{3})?\b/g);
     return !!(prices && prices.length >= 3) || !!(ts && prices && prices.length >= 1);
+  }
+  function qry(u) { const q = []; u.searchParams.forEach((v, k) => { if (!BADKEY.test(k) && v.length < 30) q.push(k + '=' + cleanStr(v)); }); return q.length ? '?' + q.join('&') : ''; }
+  function trimBig(j) {   // a long list (all pairs, 5000 candles): keep the first 8 and the last 3, say how many
+    const cut = a => a.length > 12 ? a.slice(0, 8).concat(['[' + (a.length - 11) + ' more]'], a.slice(-3)) : a;
+    if (Array.isArray(j)) return cut(j);
+    if (j && typeof j === 'object') { const o = {}; for (const k in j) o[k] = Array.isArray(j[k]) ? cut(j[k]) : j[k]; return o; }
+    return j;
   }
   function parse(text) {   // JSON, or Socket.IO style "42[...]" / "451-[...]"
     const s = String(text);
@@ -75,7 +83,7 @@
     if (!text || !marketish(text)) { dropped++; return; }
     const p = parse(text);
     const item = { t: Date.now() - t0, kind, src };
-    if (p) { item.pre = p.pre; item.json = clean(p.j); } else item.text = cleanStr(text.slice(0, 2000));
+    if (p) { item.pre = p.pre; item.json = clean(trimBig(p.j)); } else item.text = cleanStr(text.slice(0, 2000));
     const js = JSON.stringify(item); if (js.length > MAXLEN) { item.json = '[too big: ' + js.length + ' chars]'; item.head = cleanStr(text.slice(0, 3000)); }
     rec.push(item); kept++; draw();
   }
@@ -94,14 +102,36 @@
     Wrapped.prototype = WS.prototype; Object.assign(Wrapped, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 });
     window.WebSocket = Wrapped;
   }
+  const W = window.Worker;
+  if (W) {
+    const WW = function (url, opts) {
+      const w = opts !== undefined ? new W(url, opts) : new W(url);
+      let name = ''; try { name = String(url instanceof URL ? url.href : url).split('/').pop().split('?')[0]; } catch (e) {}
+      if (/market|graphic|quote|price|stream/i.test(name) && !/user/i.test(name)) {
+        nWs++; rec.push({ t: Date.now() - t0, kind: 'worker-open', src: name }); draw();
+        let nIn = 0;
+        w.addEventListener('message', ev => { try { if (nIn++ < 1500) addObj('worker-in', name, ev.data); } catch (e) {} });
+        const pm = w.postMessage; w.postMessage = function (d) { try { addObj('worker-out', name, d); } catch (e) {} return pm.apply(this, arguments); };
+      }
+      return w;
+    };
+    WW.prototype = W.prototype; window.Worker = WW;
+  }
+  function addObj(kind, src, d) {
+    if (rec.length >= MAX) { dropped++; return; }
+    if (typeof d === 'string') return add(kind, src, d);
+    let js; try { js = JSON.stringify(d); } catch (e) { return; }
+    if (!js || js.length > MAXLEN) { dropped++; return; }
+    rec.push({ t: Date.now() - t0, kind, src, json: clean(trimBig(d)) }); kept++; draw();
+  }
   const F = window.fetch;
   if (F) window.fetch = function (input, init) {
     const url = typeof input === 'string' ? input : input && input.url || '';
     return F.apply(this, arguments).then(res => {
       try {
         const u = new URL(url, location.href);
-        if (!BADURL.test(u.pathname) && /json|text/.test(res.headers.get('content-type') || '')) {
-          nHttp++; res.clone().text().then(t => add('http', u.host + u.pathname, t)).catch(() => {});
+        if (!BADURL.test(u.pathname) && GOODURL.test(u.pathname) && /json|text/.test(res.headers.get('content-type') || '')) {
+          nHttp++; res.clone().text().then(t => add('http', u.host + u.pathname + qry(u), t)).catch(() => {});
         }
       } catch (e) {}
       return res;
@@ -113,7 +143,7 @@
     this.addEventListener('load', () => {
       try {
         const u = new URL(this.__rurl, location.href);
-        if (!BADURL.test(u.pathname) && (this.responseType === '' || this.responseType === 'text')) { nHttp++; add('http', u.host + u.pathname, this.responseText); }
+        if (!BADURL.test(u.pathname) && GOODURL.test(u.pathname) && (this.responseType === '' || this.responseType === 'text')) { nHttp++; add('http', u.host + u.pathname + qry(u), this.responseText); }
       } catch (e) {}
     });
     return XS.apply(this, arguments);
@@ -127,7 +157,7 @@
     box.querySelector('#bdr-c').textContent = `${kept} market messages · ${nWs} live feed(s) · ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
   }
   function save() {
-    const out = { recorder: '1.0', saved: new Date().toISOString(), page: location.host + location.pathname, title: document.title.slice(0, 80),
+    const out = { recorder: '1.3', saved: new Date().toISOString(), page: location.host + location.pathname, title: document.title.slice(0, 80),
       ua: navigator.userAgent.replace(/\(.*?\)/, '()'), counts: { kept, dropped, ws: nWs, http: nHttp }, items: rec };
     const blob = new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' }), a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = 'binodex-sample-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.json';
