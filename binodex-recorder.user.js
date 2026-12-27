@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Binodex data recorder (for the OTC Signal Desk)
 // @namespace    trading-bots
-// @version      1.1
+// @version      1.2
 // @description  Records a short sample of the MARKET DATA your Binodex page already receives (pairs, prices, candles, payouts), with login and account details removed, so the Signal Desk can learn Binodex's format. Read-only: it never sends anything and never trades.
 // @match        *://binodex.com/*
 // @match        *://*.binodex.com/*
@@ -134,7 +134,9 @@
     document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
   }
   function mount() {
-    if (box || !document.body) return;
+    if (box && box.isConnected) return;
+    if (!document.body) return;
+    if (box) { document.body.appendChild(box); return; }   // the page replaced its content: put the box back
     box = document.createElement('div');
     box.style.cssText = 'position:fixed;left:10px;bottom:10px;z-index:2147483647;background:#0b2230;color:#e6f4f8;border:2px solid #ff6b70;border-radius:10px;padding:8px 10px;font:12px system-ui,sans-serif;box-shadow:0 4px 16px #0008;max-width:260px';
     box.innerHTML = '<b style="color:#ff6b70">● REC</b> Binodex data recorder<div id="bdr-c" style="margin:4px 0;color:#9cc0cc"></div><button id="bdr-s" style="background:#2fd3a0;color:#04211b;border:0;border-radius:8px;padding:6px 10px;font-weight:800;cursor:pointer">Save sample</button> <span style="color:#9cc0cc">open a 1m chart, switch pairs, wait ~2 min</span>';
@@ -143,5 +145,6 @@
     draw(); setInterval(draw, 1000);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
-  setInterval(mount, 2000);
+  setInterval(mount, 1000);
+  try { console.log('[Binodex recorder] running on', location.host); document.documentElement.setAttribute('data-bdr', '1'); } catch (e) {}
 })();
