@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.18.2
+// @version      2.18.3
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -367,8 +367,13 @@
     const off = live && Math.abs(srvOff) >= 1 ? ` · PC ${srvOff > 0 ? 'behind' : 'ahead'} ${Math.abs(srvOff).toFixed(1)}s` : '';
     el.innerHTML = `${hms2}`;
     const cd = $('cd'); if (cd) { const fin = cfg.mode === 'man' && man && !man.late && !man.frozen && man.T - now > 0;
+      // 2.18.3: with ⚡ Trend pause on (Binodex), the big countdown is the 15s candle; the 1m candle shows under it
+      if (BDX && +cfg.tp) { const l15 = 15 - Math.floor(now % 15);
+        cd.className = 'cd' + (l15 <= 3 ? ' now' : l15 <= 5 ? ' soon' : '');
+        cd.innerHTML = `<div class="t">Next 15s candle opens in</div><div class="n">${l15}s</div><div class="t">1m candle in ${left}s</div>`; }
+      else {
       cd.className = 'cd' + (left <= 10 ? ' now' : left <= 20 ? ' soon' : '');
-      cd.innerHTML = `<div class="t">Next candle opens in</div><div class="n">${left}s</div>` + (fin ? `<div class="t">final answer in ${Math.max(0, Math.ceil(man.T - FINAL_S - now))}s</div>` : ''); } el.title = (live ? PLAT + ' time' : 'PC time (no prices yet)') + off + ' · the small number is seconds to the next 1-minute candle';
+      cd.innerHTML = `<div class="t">Next candle opens in</div><div class="n">${left}s</div>` + (fin ? `<div class="t">final answer in ${Math.max(0, Math.ceil(man.T - FINAL_S - now))}s</div>` : ''); } } el.title = (live ? PLAT + ' time' : 'PC time (no prices yet)') + off + ' · the small number is seconds to the next 1-minute candle';
   }
   function tick(name, t, q) {
     ticks++; noteSrv(t);
