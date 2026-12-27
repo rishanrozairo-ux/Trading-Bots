@@ -1,12 +1,14 @@
 // ==UserScript==
 // @name         Binodex data recorder (for the OTC Signal Desk)
 // @namespace    trading-bots
-// @version      1.0
+// @version      1.1
 // @description  Records a short sample of the MARKET DATA your Binodex page already receives (pairs, prices, candles, payouts), with login and account details removed, so the Signal Desk can learn Binodex's format. Read-only: it never sends anything and never trades.
 // @match        *://binodex.com/*
 // @match        *://*.binodex.com/*
 // @match        *://binodex.io/*
 // @match        *://*.binodex.io/*
+// @match        *://binodex.app/*
+// @match        *://*.binodex.app/*
 // @run-at       document-start
 // @inject-into  page
 // @grant        none
