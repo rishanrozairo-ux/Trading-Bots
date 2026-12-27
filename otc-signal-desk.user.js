@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.18.8
+// @version      2.18.9
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -482,9 +482,10 @@
 
   /* ---------------- 🕯 Three wicks (Quotex only, 2.18.8): automatic paper test, no trades, no alerts, no Telegram ---------------- */
   // 3 closed 1m candles in a row, any colour, each with its upper wick longer than its lower wick -> SELL candle 4; mirror -> BUY
-  let w3l = get('w3l', []); const w3Hc = {};
+  let w3l = get('w3l2', []); const w3Hc = {};   // 2.18.9: strong wicks only, a fresh log (the 2.18.8 one stays saved as w3l)
   const w3On = () => !BDX && cfg.w3 !== 0;
-  const w3Side = c => { const uw = c.h - Math.max(c.o, c.c), lw = Math.min(c.o, c.c) - c.l; return uw > lw ? -1 : lw > uw ? 1 : 0; };
+  // 2.18.9: only strong wicks count: the longer wick must also be at least as long as the body; any other candle starts the count again
+  const w3Side = c => { const uw = c.h - Math.max(c.o, c.c), lw = Math.min(c.o, c.c) - c.l, b = Math.abs(c.c - c.o); return uw > lw && uw >= b ? -1 : lw > uw && lw >= b ? 1 : 0; };
   const w3Strong = (c, d) => (d < 0 ? c.h - Math.max(c.o, c.c) : Math.min(c.o, c.c) - c.l) >= Math.abs(c.c - c.o);   // that wick at least the body
   // the count starts again when the long-wick side changes (or both wicks are equal, or a candle is missing), and after each signal:
   // a run of 3 = signal, 6 = second signal, ...
@@ -503,7 +504,7 @@
       else if (c.t > x.T) { x.res = 'none'; ch = true; }   // entry candle missed (tab asleep, pair closed)
     }
     if (isLive(n)) { const m = w3Dir(k, i); if (m && !w3l.some(x => x.a === n && x.T === c.t + 60)) { w3l.push({ id: n + ':' + (c.t + 60), a: n, dir: m.d, st: m.st, T: c.t + 60, pay: payOf(n) || null, res: null }); ch = true; } }
-    if (ch) { if (w3l.length > 3000) w3l = w3l.slice(-3000); put('w3l', w3l); }
+    if (ch) { if (w3l.length > 3000) w3l = w3l.slice(-3000); put('w3l2', w3l); }
   }
   function w3Hist(n) {   // the same rule over the pair's 1m history in this tab
     const k = A[n] && A[n].k[60]; if (!k || k.length < 10) return null;
@@ -514,18 +515,18 @@
   }
   function w3StatsHTML() {
     if (!w3On()) return 'Off.';
-    const pn = sel && A[sel] ? sel : Object.keys(A).find(isLive) || sel, pay = payOf(pn), H = pn ? w3Hist(pn) : null, now = qNow();
+    const pn = sel && A[sel] ? sel : Object.keys(A).sort((x, y) => (A[y].last || 0) - (A[x].last || 0))[0] || sel, pay = payOf(pn), H = pn ? w3Hist(pn) : null, now = qNow();
     const B = r => { const L = r.filter(x => x.res === 'win' || x.res === 'loss'), w = L.filter(x => x.res === 'win').length, p = L.length ? w / L.length : null;
       return L.length ? `<b class="${p > be(pay) ? 'up' : 'dn'}">${pct(p)}</b> over ${L.length} (${w}–${L.length - w})` : 'no results yet'; };
     const live = w3l.filter(x => x.res === 'win' || x.res === 'loss'), open = w3l.find(x => !x.res && x.T + 60 > now);
     const per = {}; for (const x of live) (per[x.a] = per[x.a] || []).push(x);
     const last = w3l.filter(x => x.res && x.res !== 'none').slice(-5).reverse();
-    return (H ? `<div><b>History</b> ${esc(nice(pn))} (${H.n} candles in this tab): ${B(H.all)} · strong wicks ${B(H.st)}</div>` : `<div>History: open a pair's 1m chart.</div>`) +
-      `<div><b>Live paper trades</b>: ${B(live)} · strong wicks ${B(live.filter(x => x.st))}${Object.keys(per).length > 1 ? '<br>' + Object.keys(per).map(a => `${esc(nice(a))} ${B(per[a])}`).join(' · ') : ''}</div>` +
+    return (H ? `<div><b>History</b> ${esc(nice(pn))} (${H.n} candles in this tab): ${B(H.all)}</div>` : `<div>History: open a pair's 1m chart.</div>`) +
+      `<div><b>Live paper trades</b>: ${B(live)}${Object.keys(per).length > 1 ? '<br>' + Object.keys(per).map(a => `${esc(nice(a))} ${B(per[a])}`).join(' · ') : ''}</div>` +
       `<div>Break-even ${pct(be(pay))}${pay ? ' at ' + pay + '%' : ''}</div>` +
       (open ? `<div style="color:#ffd84a">Now: ${open.dir > 0 ? '▲ BUY' : '▼ SELL'} ${esc(nice(open.a))} · candle ${hm(open.T)} ${now < open.T ? `opens in ${Math.ceil(open.T - now)}s` : `ends in ${Math.ceil(open.T + 60 - now)}s`}</div>` : '') +
       (last.length ? `<div>Last: ${last.map(x => `${x.dir > 0 ? '▲' : '▼'} ${esc(nice(x.a))} ${hm(x.T)} ${x.res === 'win' ? '✅' : x.res === 'loss' ? '❌' : '➖'}`).join(' · ')}</div>` : '') +
-      `<div>Judge it after 100+ live results. Real-market test (USD/CAD, 4 years): 50.1%.</div>`;
+      `<div>Judge it after 100+ live results. Real-market test (USD/CAD, 4 years, strong wicks): 49.2% over 10,169.</div>`;
   }
 
   /* ---------------- payout: read from Quotex's page (the % shown next to the pair's name) ---------------- */
@@ -2004,7 +2005,7 @@
       <div id="tpw" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">⚡ Trend pause · 15s (Binodex)<select id="tpS" style="width:auto"><option value="0">Off</option><option value="30">On · 30s trades</option><option value="15">On · 15s trades</option></select></label>
       <div class="m">Quick trend, then one candle against it with a wick on the trend side: signal at its close, trade the trend. 1m trend must agree. Open the pair on Binodex's <b>15s</b> chart. Demo first.</div><div class="m" id="tpst"></div></div>
       <div id="w3w" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">🕯 Three wicks · paper test<select id="w3S" style="width:auto"><option value="1">On</option><option value="0">Off</option></select></label>
-      <div class="m">3 closed 1m candles in a row, any colour, each with a longer wick on top → <b>▼ SELL</b> candle 4; longer wick below → <b>▲ BUY</b>. The count starts again when the wick side changes and after each signal. No other filters. Recorded by itself for the pairs open in this tab: <b>no trades placed, no alerts, no Telegram</b>.</div><div class="m" id="w3st" style="color:#e6f4f8"></div></div></div>
+      <div class="m">3 closed 1m candles in a row, any colour, each with a <b>strong</b> wick on top (longer than the lower wick and at least as long as the body) → <b>▼ SELL</b> candle 4; strong wick below → <b>▲ BUY</b>. The count starts again on any candle that is not a strong wick the same way, and after each signal. No other filters. Recorded by itself for the pairs open in this tab: <b>no trades placed, no alerts, no Telegram</b>.</div><div class="m" id="w3st" style="color:#e6f4f8"></div></div></div>
     <div class="rc">
     <div class="cd" id="cd"></div>
     <div id="tpa" style="display:none;border:3px solid #ffd84a;border-radius:12px;padding:8px 10px;cursor:pointer;background:#0b3040"></div>
