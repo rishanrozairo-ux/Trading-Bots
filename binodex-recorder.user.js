@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Binodex data recorder (for the OTC Signal Desk)
 // @namespace    trading-bots
-// @version      1.3
+// @version      1.4
 // @description  Records a short sample of the MARKET DATA your Binodex page already receives (pairs, prices, candles, payouts), with login and account details removed, so the Signal Desk can learn Binodex's format. Read-only: it never sends anything and never trades.
 // @match        *://binodex.com/*
 // @match        *://*.binodex.com/*
@@ -107,7 +107,7 @@
     const WW = function (url, opts) {
       const w = opts !== undefined ? new W(url, opts) : new W(url);
       let name = ''; try { name = String(url instanceof URL ? url.href : url).split('/').pop().split('?')[0]; } catch (e) {}
-      if (/market|graphic|quote|price|stream/i.test(name) && !/user/i.test(name)) {
+      if (/market|graphic|quote|price|stream|socket/i.test(name) && !/user/i.test(name)) {   // chart: socketWorker; price bar: marketStream (not the account worker)
         nWs++; rec.push({ t: Date.now() - t0, kind: 'worker-open', src: name }); draw();
         let nIn = 0;
         w.addEventListener('message', ev => { try { if (nIn++ < 1500) addObj('worker-in', name, ev.data); } catch (e) {} });
@@ -157,7 +157,7 @@
     box.querySelector('#bdr-c').textContent = `${kept} market messages · ${nWs} live feed(s) · ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
   }
   function save() {
-    const out = { recorder: '1.3', saved: new Date().toISOString(), page: location.host + location.pathname, title: document.title.slice(0, 80),
+    const out = { recorder: '1.4', saved: new Date().toISOString(), page: location.host + location.pathname, title: document.title.slice(0, 80),
       ua: navigator.userAgent.replace(/\(.*?\)/, '()'), counts: { kept, dropped, ws: nWs, http: nHttp }, items: rec };
     const blob = new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' }), a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = 'binodex-sample-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.json';
