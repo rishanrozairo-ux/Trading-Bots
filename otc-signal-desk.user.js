@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.18.3
+// @version      2.18.5
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -270,6 +270,12 @@
   const PLAT = BDX ? 'Binodex' : 'Quotex';
   const bdxName = s => { s = String(s || '').toUpperCase().replace(/^I:/, ''); const otc = /-OTC$/.test(s); return s.replace(/-OTC$/, '').replace(/[^A-Z0-9]/g, '') + (otc ? '_otc' : ''); };
   const bdxDig = {}, bdxPay = {};
+  // 2.18.4: the pairs your chart(s) are connected to (from the chart worker's CONNECT / DISCONNECT). Binodex's pair list loads a
+  // 15-candle preview of many pairs; those are not your chart and are ignored (before 2.18.4 the panel jumped between them)
+  const bdxChart = new Set();
+  // 2.18.5: the chart's timeframe (from CONNECT's interval and CHANGE_INTERVAL's newInterval): the countdown follows it
+  let bdxIv = 0;
+  const ivSec = v => { const m = String(v || '').match(/^(\d+)\s*(s|m|h|d)$/i); return m ? +m[1] * { s: 1, m: 60, h: 3600, d: 86400 }[m[2].toLowerCase()] : 0; };
   const bdxRound = (n, v) => { v = +v; const d = bdxDig[n]; return d != null && isFinite(v) ? +v.toFixed(d) : v; };
   function bdxPairs(j) {
     const L = j && Array.isArray(j.data) ? j.data : Array.isArray(j) ? j : [];
@@ -280,9 +286,11 @@
     let u; try { u = new URL(url, location.href); } catch (e) { return; }
     const iv = u.searchParams.get('interval'), P = BIV[iv], sym = u.searchParams.get('symbol');
     if (!sym || !Array.isArray(j) || !j.length) return;
-    if (iv === '1s') return bdxSeed(bdxName(sym), j);
+    const n = bdxName(sym), lim = +u.searchParams.get('limit') || j.length;
+    if (!bdxChart.has(n) && lim < 500) return;              // a preview in the pair list, not your chart
+    if (iv === '1s') return bdxSeed(n, j);
     if (!P) return;
-    const n = bdxName(sym), rows = [];
+    const rows = [];
     for (const r of j) if (Array.isArray(r) && r.length >= 5) rows.push([r[0], bdxRound(n, r[1]), bdxRound(n, r[4]), bdxRound(n, r[2]), bdxRound(n, r[3])]);   // Desk order: time, open, close, high, low
     if (rows.length) history({ asset: n, period: P, candles: rows });
   }
@@ -324,9 +332,15 @@
       const WW = function (url, opts) {
         const w = opts !== undefined ? new W(url, opts) : new W(url);
         try {
-          if (/socketWorker/i.test(String(url instanceof URL ? url.href : url))) w.addEventListener('message', ev => {
+          if (/socketWorker/i.test(String(url instanceof URL ? url.href : url))) {
+            let mine = null; const pm = w.postMessage;
+            w.postMessage = function (d) { try { const q = d && d.payload;
+              if (q && (d.type === 'CONNECT' || d.type === 'CHANGE_INTERVAL')) { const v = ivSec(d.type === 'CONNECT' ? q.interval : q.newInterval); if (v) bdxIv = v; }
+              if (q && q.symbol) { const n = bdxName(q.symbol);
+              if (d.type === 'CONNECT') { if (mine) bdxChart.delete(mine); mine = n; bdxChart.add(n); } else if (d.type === 'DISCONNECT') { bdxChart.delete(n); if (mine === n) mine = null; } } } catch (e) {} return pm.apply(this, arguments); };
+            w.addEventListener('message', ev => {
             try { const d = ev.data; if (d && d.type === 'DATA' && d.payload) { const q = d.payload, n = bdxName(q.symbol), t = +q.timestamp, v = bdxRound(n, q.price); if (n && t > 1e12 && v > 0) { msgs++; tick(n, t / 1000, v); } } } catch (e) {}
-          });
+          }); }
         } catch (e) {}
         return w;
       };
@@ -368,9 +382,13 @@
     el.innerHTML = `${hms2}`;
     const cd = $('cd'); if (cd) { const fin = cfg.mode === 'man' && man && !man.late && !man.frozen && man.T - now > 0;
       // 2.18.3: with ⚡ Trend pause on (Binodex), the big countdown is the 15s candle; the 1m candle shows under it
-      if (BDX && +cfg.tp) { const l15 = 15 - Math.floor(now % 15);
-        cd.className = 'cd' + (l15 <= 3 ? ' now' : l15 <= 5 ? ' soon' : '');
-        cd.innerHTML = `<div class="t">Next 15s candle opens in</div><div class="n">${l15}s</div><div class="t">1m candle in ${left}s</div>`; }
+      // 2.18.5: otherwise on Binodex it follows the timeframe you picked on the chart (15s, 1m, 5m ...)
+      const TF = BDX ? (+cfg.tp ? 15 : bdxIv) : 0;
+      if (TF && TF !== 60 && TF <= 86400) { const lt = TF - Math.floor(now % TF), tn = TF < 60 ? TF + 's' : TF < 3600 ? TF / 60 + 'm' : TF / 3600 + 'h';
+        const fmt = x => x >= 3600 ? Math.floor(x / 3600) + 'h ' + String(Math.floor(x % 3600 / 60)).padStart(2, '0') + 'm' : x >= 60 ? Math.floor(x / 60) + ':' + String(x % 60).padStart(2, '0') : x + 's';
+        const now1 = TF <= 15 ? 3 : TF <= 60 ? 10 : 30, soon1 = TF <= 15 ? 5 : TF <= 60 ? 20 : 60;
+        cd.className = 'cd' + (lt <= now1 ? ' now' : lt <= soon1 ? ' soon' : '');
+        cd.innerHTML = `<div class="t">Next ${tn} candle opens in</div><div class="n">${fmt(lt)}</div><div class="t">1m candle in ${left}s${+cfg.tp && bdxIv && bdxIv !== 15 ? ' · ⚡ Trend pause: open the 15s chart' : ''}</div>`; }
       else {
       cd.className = 'cd' + (left <= 10 ? ' now' : left <= 20 ? ' soon' : '');
       cd.innerHTML = `<div class="t">Next candle opens in</div><div class="n">${left}s</div>` + (fin ? `<div class="t">final answer in ${Math.max(0, Math.ceil(man.T - FINAL_S - now))}s</div>` : ''); } } el.title = (live ? PLAT + ' time' : 'PC time (no prices yet)') + off + ' · the small number is seconds to the next 1-minute candle';
