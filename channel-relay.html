@@ -2351,13 +2351,16 @@ function hParse(t){   // a signal: pair, time, direction (+ the channel's succes
  if(/\bRESULT\b/i.test(t)||/\b(win|loss)\b/i.test(t.replace(/\b(win|success|loss|lose)\s*(rate|ratio|%)[^\n]*/gi,'')))return null;
  const rt=t.match(/success\s*rate\s*:?\s*([\d.]+)\s*%/i);
  return{key:(pm[1]+pm[2]).toUpperCase(),otc:!!pm[3],hh:+tm[1],mm:+tm[2],ss:+(tm[3]||0),dir:up?1:-1,rate:rt?+rt[1]:null}}
-function hRes(t){   // a result post: win / loss / draw, the martingale step, and the pair+time if it names them
+function hRes(t0){   // a result post: win / loss / draw, the martingale step, and the pair+time if it names them
+ // reader v2: drop hidden direction marks, Arabic vowel marks and tatweel, which sit inside words in right-to-left posts
+ const t=String(t0).replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF\u0640\u064B-\u065F\u0670]/g,'').normalize('NFKC').replace(/\b(win|won|profit)\s*\(?\s*([1-4])\s*\)?(?![:.]?\d)/gi,'$1 $2'),raw=String(t0).replace(/\s+/g,' ').trim().slice(0,90);
  const c=t.replace(/\b(win|success|loss|lose)\s*(rate|ratio|%)[^\n]*/gi,'');const w=c.match(/\b(win|won|profit|loss|lose|lost|doji|draw|refund)\b|✅|❌|☑|ربح|خسارة|خسر|تعادل/i);if(!w)return null;
+ if(/✅|☑/.test(c)&&/❌/.test(c))return null;   // a daily summary (wins and losses counted together), not one result
  const r=/doji|draw|refund|تعادل/i.test(w[0])?'D':/loss|lose|lost|❌|خسارة|خسر/i.test(w[0])?'L':'W';
  // martingale step: "gale 1", "1st MTG", "✅¹", and (2.18 relay fix) "Win¹" / "Win 2" / Arabic "بالمضاعفة" (with martingale: step 1 unless a number is given)
  const g=c.match(/\b(\d)\s*(?:st|nd|rd|th)?\s*(?:mtg|gale|martingale|mg)\b|\b(?:mtg|gale|martingale|mg)\s*-?\s*(\d)\b/i),sp=c.match(/[✅☑]\s*([¹²³⁴])/)||c.match(/\b(?:win|won|profit)\s*([¹²³⁴])/i)||c.match(/\b(?:win|won)\s*[\^]?\s*([1-4])\b(?![:.]?\d)/i),ar=/مضاعف/.test(c)&&r==='W';
  const pm=c.match(/\b([A-Z]{3})\s*\/?\s*([A-Z]{3})(?![A-Z])/i),tm=c.match(/\b(\d{1,2}):(\d{2})\b/);
- return{r,g:g?+(g[1]||g[2]):sp?(SUP[sp[1]]||+sp[1]):ar?1:0,label:c.replace(/\s+/g,' ').trim().slice(0,40),key:pm&&CURS.has(pm[1].toUpperCase())?(pm[1]+pm[2]).toUpperCase():null,hh:tm?+tm[1]:null,mm:tm?+tm[2]:null}}
+ return{r,raw,g:g?+(g[1]||g[2]):sp?(SUP[sp[1]]||+sp[1]):ar?1:0,label:c.replace(/\s+/g,' ').trim().slice(0,40),key:pm&&CURS.has(pm[1].toUpperCase())?(pm[1]+pm[2]).toUpperCase():null,hh:tm?+tm[1]:null,mm:tm?+tm[2]:null}}
 function hTime(p,post){let best=null;   // entry time: the channel's clock can be any time zone, the post comes before the entry
  for(let o=-12;o<=14;o+=0.5){const day=Math.floor((post+o*3600)/86400)*86400;for(const dd of [-86400,0,86400]){const T=day+dd+p.hh*3600+p.mm*60+p.ss-o*3600,g=T-post;if(g>=-120&&g<=3600&&(!best||Math.abs(g-120)<Math.abs(best.g-120)))best={T,g}}}return best}
 async function hFetch(c,since,prog){const out=[];let off=0;
@@ -2397,8 +2400,9 @@ function hReport(c,sig,o){const p=o.pay/100,be=100/(1+p),inH=s=>{const h=new Dat
     L.slice(0,15).map(x=>`<tr><td>${nm(x.k)}</td><td>${x.n} <span style="color:var(--mut)">(${(x.n/Math.max(1,o.days)).toFixed(1)})</span></td><td>${x.mx}</td><td>${x.top}/${allD.length}</td><td>${x.w}–${x.l}${x.u?` <span style="color:var(--mut)">+${x.u}?</span>`:''}</td><td class="${x.w+x.l&&x.w/(x.w+x.l)*100>=be?'ok':'bad'}">${pc(x.w,x.w+x.l)}</td><td class="${x.pl>=0?'ok':'bad'}">${(x.pl>=0?'+':'')+x.pl.toFixed(1)}</td></tr>`).join('')+`</table></div>`+
     `<div>Win rate = first trade, no gale (break-even ${be.toFixed(1)}% at ${o.pay}%). "Max a day" = the most signals for that pair on one day; "Top pair" = days it was the channel's most-posted pair; "+3?" = 3 signals with no result post.${L.length>15?' Showing the 15 most posted of '+L.length+' pairs.':''} `+
     (best?`<b>To leave one pair open:</b> ${nm(best.k)} (${(best.n/Math.max(1,o.days)).toFixed(1)} a day, ${pc(best.w,best.w+best.l)} over ${best.w+best.l} results) is the most posted pair above break-even with 10+ results.`:'No pair is above break-even with 10+ results yet.')+` Small numbers are luck as much as skill: trust a pair only after 30+ results.</div>`}}
- const labs={};for(const s of sig)if(s.res){const k=s.res.r==='W'?(s.res.g?'win at gale '+s.res.g:'win, no gale'):s.res.r==='L'?'loss':'draw';labs[k]=(labs[k]||0)+1}
- h+=`<div style="margin-top:6px">Result posts read as: ${Object.entries(labs).map(([k,v])=>k+' '+v).join(' · ')||'none'} · signals with no result post ${sig.filter(s=>!s.res).length}</div>`;
+ const labs={},ex={};for(const s of sig)if(s.res){const k=s.res.r==='W'?(s.res.g?'win at gale '+s.res.g:'win, no gale'):s.res.r==='L'?'loss':'draw';labs[k]=(labs[k]||0)+1;(ex[k]=ex[k]||[]).length<3&&ex[k].push(s.res.raw||s.res.label)}
+ h+=`<div style="margin-top:6px">Result posts read as: ${Object.entries(labs).map(([k,v])=>k+' '+v).join(' · ')||'none'} · signals with no result post ${sig.filter(s=>!s.res).length}</div>`+
+  `<details style="margin-top:4px"><summary style="color:var(--mut)">How result posts were read (reader v2): examples</summary>${Object.entries(ex).map(([k,L])=>`<div style="margin-top:4px"><b>${k}</b>${L.map(x=>`<div style="color:var(--mut);font-size:12px" dir="auto">${esc(x)}</div>`).join('')}</div>`).join('')}</details>`;
  return h}
 $('ha').onclick=async()=>{if(!client||!client.connected||!CH.length)return alert('Log in and find the channels first.');
  const o={days:+$('hd').value,hf:+$('hf').value,ht:+$('ht').value,pay:Math.min(100,Math.max(1,+$('hp').value||85)),m:Math.max(1,+$('hm').value||2.2),rate:+$('hr').value||80};['hd','hf','ht','hp','hm','hr'].forEach(k=>LS[K(k)]=$(k).value);
