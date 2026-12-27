@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.18.0
+// @version      2.18.1
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -1290,7 +1290,7 @@
     if (!cfg.snd) return;
     try {
       chAC = chAC || new (window.AudioContext || window.webkitAudioContext)(); if (chAC.state === 'suspended') chAC.resume();
-      const seq = kind === 'sc' ? [[880, 0], [880, .16], [1320, .32]] : kind === 'open' ? [[740, 0], [740, .3]] : kind === 'ok' ? [[660, 0], [880, .22], [1100, .44]] : [[330, 0]];
+      const seq = kind === 'sc' ? [[523, 0], [659, .14], [784, .28], [1047, .42], [523, .9], [659, 1.04], [784, 1.18], [1047, 1.32]] : kind === 'open' ? [[740, 0], [740, .3]] : kind === 'ok' ? [[660, 0], [880, .22], [1100, .44]] : [[330, 0]];
       for (const [fq, at] of seq) { const o = chAC.createOscillator(), g = chAC.createGain(), t0 = chAC.currentTime + at; o.frequency.value = fq; g.gain.setValueAtTime(.2, t0); g.gain.exponentialRampToValueAtTime(.001, t0 + .2); o.connect(g).connect(chAC.destination); o.start(t0); o.stop(t0 + .22); }
       navigator.vibrate && navigator.vibrate(kind === 'ok' ? [120, 60, 120, 60, 120] : [150]);
     } catch (e) {}
@@ -1489,7 +1489,7 @@
       const r = chJudge(A[n], d);
       const rec = { id: 'sc:' + n + ':' + T, a: n, dir: d, T, exp: 60, pay: payOf(n), pct: S.pct, lvl: +cfg.scAl, chk: r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k), gl: glTag(n, d) };
       scl.push(rec); scSave(); chTrack[rec.id] = { x: { id: rec.id, T, exp: 60, dir: d }, n, lastQ: A[n].px, sc: true };
-      scA = rec; chBeep(rec.id, 'sc'); drawSc();
+      scA = rec; chBeep(rec.id, 'sc'); drawSc(); scNote(rec);
       if (tgLead && cfg.tgChat && cfg.tgSig) tgA(`${tgC(d)} 📊 <b>Score alert ${S.pct}%: ${d > 0 ? 'CALL' : 'PUT'} ${esc(nice(n))}</b> · 1m · enter at <b>${hms(T)}</b>${rec.pay ? ' · ' + rec.pay + '%' : ''}\n${esc(scTxt(S))}\n<i>A glance only, not a tested signal. ${esc(scAlStats())}</i>`);
     }
   }
@@ -1522,6 +1522,15 @@
     const w = d.filter(x => x.res === 'win').length, pays = d.filter(x => x.pay).map(x => x.pay), av = pays.length ? pays.reduce((a, b) => a + b, 0) / pays.length : null;
     return `Score alerts: ${w}/${d.length} won (${pct(w / d.length)})${av ? ' · break-even ' + pct(be(av)) : ''}`;
   }
+  // 2.18.1: score level reached: tab title flashes and a system notification (if allowed in Settings) shows over other windows
+  function scNote(x) {
+    const t = `📊 ${x.pct}% ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${nice(x.a)}`;
+    flashTitle(x, t);
+    if (cfg.dn && typeof Notification !== 'undefined' && Notification.permission === 'granted') try {
+      const nt = new Notification(t + ' · score level reached', { body: `Enter at ${hms(x.T)} · 1m trade${x.pay ? ' · ' + x.pay + '%' : ''}\n${x.chk.map(c => c.replace(/^· /, '– ')).join('\n')}`, tag: x.id, requireInteraction: false });
+      nt.onclick = () => { try { window.focus(); } catch (e) {} nt.close(); }; setTimeout(() => nt.close(), 20000);
+    } catch (e) {}
+  }
   function drawSc() {
     if (!root) return; const el = $('sca'); if (!el) return; const now = qNow();
     if (!scA || now > scA.T + scA.exp + 20) { el.style.display = 'none'; return; }
@@ -1529,7 +1538,8 @@
     el.style.display = ''; el.style.borderColor = up ? '#2fd3a0' : '#ff6b70';
     el.innerHTML = `<div class="m">📊 Score alert · a glance only, not a tested signal · tap to close</div><div style="font-size:24px;font-weight:900;color:${up ? '#2fd3a0' : '#ff6b70'}">${x.pct}% ${up ? '▲ CALL' : '▼ PUT'} <span style="color:#e6f4f8;font-size:18px">${nice(x.a)}</span></div>` +
       `<div>${now < x.T ? `enter at <b>${hms(x.T)}</b> · in ${Math.max(0, Math.ceil(x.T - now))}s · 1m trade` : x.res ? `${x.res === 'win' ? '✅ WIN' : x.res === 'loss' ? '❌ LOSS' : '➖ DRAW'} · ${px(A[x.a], x.en)} → ${px(A[x.a], x.ex)}` : `in the trade · ends in ${Math.max(0, Math.ceil(x.T + x.exp - now))}s`}</div>` +
-      (S ? `<div class="m">${scTxt(S)}</div>` : '') + glWarn(x.gl, x.dir);
+      (S ? `<div class="m">${scTxt(S)}</div>` : '') + `<div style="text-align:left;font-size:12px;margin-top:3px">${x.chk.map(c => `<div style="color:${c[0] === '✓' ? '#2fd3a0' : c[0] === '✗' ? '#ff6b70' : '#9cc0cc'}">${esc(c)}</div>`).join('')}</div>` + glWarn(x.gl, x.dir);
+    el.classList.toggle('scgo', now < x.T);
   }
   function manRes(m) {
     manl = get('manl', manl); const x = manl.find(y => y.id === m.id); if (x) { x.en = m.en; x.ex = m.ex; x.res = m.res; manSave(); }
@@ -1659,7 +1669,20 @@
     const head = `<div style="margin-top:6px;padding-top:6px;border-top:1px solid #1b4a5c"><b style="color:#e6f4f8">Overall score</b> <span class="m">· a glance only</span>`;
     if (dir) { const S = saved !== undefined ? saved : liveScore(n, dir); return head + `<div style="display:flex;gap:6px;margin-top:4px">${box((dir > 0 ? '▲ CALL' : '▼ PUT') + (saved !== undefined ? ' · as at FINAL' : ''), S, true)}</div></div>`; }
     const U = liveScore(n, 1), D = liveScore(n, -1);
-    return head + `<div style="display:flex;gap:6px;margin-top:4px">${box('if ▲ CALL', U)}${box('if ▼ PUT', D)}</div>${U || D ? '' : '<div class="m">Needs 52 1m candles.</div>'}</div>`;
+    return head + `<div style="display:flex;gap:6px;margin-top:4px">${box('if ▲ CALL', U)}${box('if ▼ PUT', D)}</div>${U || D ? '' : '<div class="m">Needs 52 1m candles.</div>'}${cfg.mode === 'score' ? chkTable(n) : ''}</div>`;
+  }
+  // 2.18.1: Score mode shows your 5 checks for both ways: what passed for CALL and for PUT
+  function chkTable(n) {
+    const a = A[n]; if (!a) return ''; const U = chJudge(a, 1), D = chJudge(a, -1); if (U.wait || D.wait) return '';
+    const NM = ['1m trend', '5m trend', 'RSI', 'MACD', 'Strategy'];
+    const mk = c => c.opt ? '<span style="color:#9cc0cc">skip</span>' : c.ok ? '<b style="color:#2fd3a0">✓</b>' : '<b style="color:#ff6b70">✗</b>';
+    const det = i => { const u = U.C[i], d = D.C[i]; if (!u) return '';
+      if (i === 2) return u.k.replace(/\s*\(.*\)/, '').replace(/^RSI /, '');
+      if (i === 3) return u.k.replace(/^MACD /, '').replace(/its signal line/, 'signal');
+      if (i === 4) return u.ok && d.ok ? 'no setup against' : (u.ok ? d.k : u.k).replace(/^Your strategy (shows the )?/i, '');
+      return u.k.replace(/^(1m|5m) trend:? ?/, '').replace(/\s*\(EMA.*\)/, '').replace(/its signal line/, 'signal'); };
+    return `<table style="width:100%;border-collapse:collapse;margin-top:5px;font-size:12px"><tr class="m"><td style="text-align:left">Your 5 checks</td><td style="text-align:center;color:#2fd3a0">▲ CALL</td><td style="text-align:center;color:#ff6b70">▼ PUT</td></tr>` +
+      NM.map((nm, i) => U.C[i] ? `<tr style="border-top:1px solid #1b4a5c"><td style="text-align:left;padding:2px 0">${nm} <span class="m">${esc(det(i))}</span></td><td style="text-align:center">${mk(U.C[i])}</td><td style="text-align:center">${mk(D.C[i])}</td></tr>` : '').join('') + '</table>';
   }
   // results by score: 80%+, 60–79%, under 60%
   function scStatsTxt(L) {
@@ -1738,9 +1761,9 @@
     el.innerHTML = `<div class="box"><div class="ad">${s.dir > 0 ? '▲ BUY' : '▼ SELL'}</div><div class="ap">${nice(s.a)}</div><div>${s.both ? '🔥🔥 DOUBLE SIGNAL: both strategies agree · ' : ''}${SN[s.st || 'tb']}${RV(s)} · ${lab(s.st, s.sc)} · tested ${pct(s.rate)} over ${s.n}</div><div class="aw">${T.txt}</div>${botInfo(s)}<div class="m" style="color:#e6f4f8">Expires in ${Math.max(0, Math.ceil(T.exp - T.now))}s</div><div class="m">Tap to close</div></div>`;
   }
   let titleTimer = null, baseTitle = null;
-  function flashTitle(sig) {
+  function flashTitle(sig, txt) {
     if (baseTitle == null) baseTitle = document.title;
-    const t = `${sig.dir > 0 ? '▲ BUY' : '▼ SELL'} ${nice(sig.a)}`, end = Date.now() + 20000; let on = true;
+    const t = txt || `${sig.dir > 0 ? '▲ BUY' : '▼ SELL'} ${nice(sig.a)}`, end = Date.now() + 20000; let on = true;
     clearInterval(titleTimer);
     titleTimer = setInterval(() => { if (Date.now() > end) { clearInterval(titleTimer); document.title = baseTitle; baseTitle = null; return; } document.title = on ? t : baseTitle; on = !on; }, 800);
   }
@@ -1798,6 +1821,7 @@
   .chb{position:fixed;top:0;left:50%;transform:translateX(-50%);z-index:2147483647;display:none;max-width:min(900px,96vw);box-sizing:border-box;padding:10px 16px;border-radius:0 0 12px 12px;background:#06222e;color:#fff;font:15px/1.35 system-ui,sans-serif;border:3px solid #ffd84a;border-top:0;cursor:pointer;box-shadow:0 4px 16px #0008}
   .chb.on{display:block}.chb b{font-size:17px}.chb .x{opacity:.7;margin-left:8px}
   .chb.op{border-color:#ffd84a}.chb.op b{color:#ffd84a}.chb.bu{border-color:#2fd3a0}.chb.bu b{color:#2fd3a0}.chb.se{border-color:#ff6b70}.chb.se b{color:#ff6b70}
+  #sca.scgo{animation:scgo .7s ease-in-out infinite alternate}@keyframes scgo{from{box-shadow:0 0 0 0 #ffd84a00}to{box-shadow:0 0 0 5px #ffd84acc}}
   @media (prefers-reduced-motion:no-preference){.al.on .box{animation:pop .25s ease-out}@keyframes pop{from{transform:scale(.85)}to{transform:scale(1)}}}
   `;
   const HTML = `<div class="p" id="p"><div class="h" id="h"><span class="dot" id="dot"></span><b title="OTC signal desk">Desk</b><span class="mds" id="mds"><button data-mode="bot" title="The bot's own signals">🤖 Bot</button><button data-mode="man" title="You press UP or DOWN, the bot checks it">✋ Manual</button><button data-mode="score" title="Alerts (and Telegram) only when a pair open in this tab reaches your score level">📊 Score</button></span><span class="mds"><button id="awy" title="Telegram alerts to your phone: off at the laptop, on when you are away (then only Telegram channel signals for pairs open in this tab, and their results)">📵 Phone off</button></span><button id="md" class="md" style="display:none"></button><span id="clk" class="clk" title="Quotex time (from its price ticks), and seconds to the next 1-minute candle"></span><button id="mn">–</button></div>
