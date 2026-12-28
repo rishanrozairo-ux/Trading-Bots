@@ -2000,12 +2000,16 @@
   const scTxt = S => `checks ${S.pass}/${S.tot} · support ${S.s} same way, ${S.o} against, ${S.none} none` + (S.warn && S.warn.length ? ` · ⚠ warn: ${S.warn.map(g => GLN[g] || g).join(', ')}` : '');
   function scoreHTML(n, dir, saved) {
     // 2.19.9: bigger, brighter score boxes; the one at your score level glows
-    const box = (lab, S, big) => { const at = S && +cfg.scAl && S.pct >= +cfg.scAl, c = S ? scCol(S.pct) : '#1b4a5c'; return `<div style="flex:1;border-radius:10px;padding:6px 8px;background:${S ? c + '1f' : '#0b3040'};border:3px solid ${c};text-align:center${at ? ';box-shadow:0 0 14px ' + c : ''}">
-      <div style="font-size:14px;font-weight:800;color:#e6f4f8">${lab}${at ? ' · at your level' : ''}</div><div style="font:900 ${big ? 46 : 40}px/1.05 ui-monospace,Menlo,Consolas,monospace;color:${S ? c : '#9cc0cc'}">${S ? S.pct + '%' : '--'}</div>${S ? `<div class="m">${big ? scTxt(S) : `checks ${S.pass}/${S.tot} · support ${S.s} same, ${S.o} against`}</div>` : ''}</div>`; };
+    const box = (lab, S, big, note) => { const at = S && +cfg.scAl && S.pct >= +cfg.scAl, c = S ? scCol(S.pct) : '#1b4a5c'; return `<div style="flex:1;border-radius:10px;padding:6px 8px;background:${S ? c + '1f' : '#0b3040'};border:3px solid ${c};text-align:center${at ? ';box-shadow:0 0 14px ' + c : ''}">
+      <div style="font-size:14px;font-weight:800;color:#e6f4f8">${lab}${at ? ' · at your level' : ''}</div><div style="font:900 ${big ? 46 : 40}px/1.05 ui-monospace,Menlo,Consolas,monospace;color:${S ? c : '#9cc0cc'}">${S ? S.pct + '%' : '--'}</div>${S ? `<div class="m">${big ? scTxt(S) : `checks ${S.pass}/${S.tot} · support ${S.s} same, ${S.o} against`}</div>` : ''}${note || ''}</div>`; };
     const head = `<div style="margin-top:6px;padding-top:6px;border-top:1px solid #1b4a5c"><b style="color:#e6f4f8;font-size:16px">Overall score</b> <span class="m">· a glance only</span>`;
     if (dir) { const S = saved !== undefined ? saved : liveScore(n, dir); return head + `<div style="display:flex;gap:6px;margin-top:4px">${box((dir > 0 ? '▲ CALL' : '▼ PUT') + (saved !== undefined ? ' · as at FINAL' : ''), S, true)}</div></div>`; }
     const U = liveScore(n, 1), D = liveScore(n, -1);
-    return head + `<div style="display:flex;gap:6px;margin-top:4px">${box('if ▲ CALL', U)}${box('if ▼ PUT', D)}</div>${U || D ? '' : '<div class="m">Needs 52 1m candles.</div>'}${cfg.mode === 'score' ? chkTable(n) : ''}</div>`;
+    // 2.19.9: the score stays live (decide at the last second); during a score alert on this pair its side also shows
+    // the score the alert was sent at, with an arrow if the live score is now lower or higher
+    const L = cfg.mode === 'score' && scA && scA.a === n && qNow() < scA.T + scA.exp ? scA : null;
+    const lk = (d, lab, S) => L && L.dir === d ? box(lab + ' · live', S, false, `<div style="font-size:13px;font-weight:800;color:${scCol(L.pct)}">alert was ${L.pct}%${S && S.pct < L.pct ? ' · now lower ↓' : S && S.pct > L.pct ? ' · now higher ↑' : ''}</div>`) : box(lab, S);
+    return head + `<div style="display:flex;gap:6px;margin-top:4px">${lk(1, 'if ▲ CALL', U)}${lk(-1, 'if ▼ PUT', D)}</div>${U || D ? '' : '<div class="m">Needs 52 1m candles.</div>'}${cfg.mode === 'score' ? chkTable(n) : ''}</div>`;
   }
   // 2.18.1: Score mode shows your 5 checks for both ways: what passed for CALL and for PUT
   function chkTable(n) {
