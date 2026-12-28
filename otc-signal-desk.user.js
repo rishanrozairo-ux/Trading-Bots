@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.19.0
+// @version      2.19.1
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -1283,6 +1283,7 @@
     if (/^\/(start|pairs|list)/i.test(txt) || /^📋\s*Pair list$/i.test(txt)) return tgSend('Pairs being scanned:', pairsKb(Object.keys(pairs()).sort()));
     if (/^\/away/i.test(txt)) { setAway(true); return tgSend('📱 <b>Phone on</b>: I will send the Telegram channel signals for the pairs open on the laptop (Manual mode), with PROCEED / SKIP and the result. Send /home to stop.'); }
     if (/^\/home/i.test(txt)) { setAway(false); return tgSend('📵 <b>Phone off</b>: no signal or result messages until you send /away (or tap 📵 on the laptop).'); }
+    if (/^\/glance/i.test(txt)) return tgSend(glReport());
     if (/^\/help/i.test(txt)) return tgSend('Send a pair name (<code>usdbrl</code>, <code>eurusd otc</code>) or tap a pair. I answer with what the scanner sees right now. Alerts arrive by themselves.\n/channels: how channel signals did, PROCEED vs SKIP\n/pairs: pair buttons');
     const q = txt.replace(/[^A-Z0-9]/gi, '').toUpperCase(); if (!q) return;
     const names = Object.keys(pairs()).sort(), hit = names.filter(n => pairKey(n).startsWith(q) || pairKey(n).replace(/OTC$/, '') === q || pairKey(n).includes(q));
@@ -1633,7 +1634,7 @@
       const rec = { id: 'sc:' + n + ':' + T, a: n, dir: d, T, exp: 60, pay: payOf(n), pct: S.pct, lvl: +cfg.scAl, chk: r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k), gl: glTag(n, d) };
       scl.push(rec); scSave(); chTrack[rec.id] = { x: { id: rec.id, T, exp: 60, dir: d }, n, lastQ: A[n].px, sc: true };
       scA = rec; chBeep(rec.id, 'sc'); drawSc(); scNote(rec); bigShow(rec, 'sc');
-      if (tgLead && cfg.tgChat && cfg.tgSig) tgA(`${tgC(d)} 📊 <b>Score alert ${S.pct}%: ${d > 0 ? 'CALL' : 'PUT'} ${esc(nice(n))}</b> · 1m · enter at <b>${hms(T)}</b>${rec.pay ? ' · ' + rec.pay + '%' : ''}\n${esc(scTxt(S))}\n<i>A glance only, not a tested signal. ${esc(scAlStats())}</i>`);
+      if (tgLead && cfg.tgChat && cfg.tgSig) tgA(`${tgC(d)} 📊 <b>Score alert ${S.pct}%: ${d > 0 ? 'CALL' : 'PUT'} ${esc(nice(n))}</b> · 1m · enter at <b>${hms(T)}</b>${rec.pay ? ' · ' + rec.pay + '%' : ''}\n${esc(scTxt(S))}\n${esc(glLines(rec.gl))}\n${esc(ckLine(rec.chk))}\n<i>A glance only, not a tested signal. ${esc(scAlStats())}</i>`);
     }
   }
   // 2.15.7: every score alert gets a result: from live prices, or else from the candle history (entry = that candle's open,
@@ -1644,7 +1645,7 @@
     if (scA && scA.id === m.id) Object.assign(scA, { res: m.res, en: m.en, ex: m.ex });
     drawSc();
     if (tgLead && cfg.tgChat && cfg.tgRes) { const a = A[x.a];
-      tgA(`${x.res === 'win' ? '✅ WIN' : x.res === 'loss' ? '❌ LOSS' : '➖ DRAW'} · 📊 Score alert ${x.pct}% ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${esc(nice(x.a))} · entry ${hms(x.T)}\n${a ? px(a, x.en) + ' → ' + px(a, x.ex) : ''}${m.src ? ' (from the candle, live prices were missed)' : ''}\n${esc(scAlStats())}`); }
+      tgA(`${x.res === 'win' ? '✅ WIN' : x.res === 'loss' ? '❌ LOSS' : '➖ DRAW'} · 📊 Score alert ${x.pct}% ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${esc(nice(x.a))} · entry ${hms(x.T)}\n${a ? px(a, x.en) + ' → ' + px(a, x.ex) : ''}${m.src ? ' (from the candle, live prices were missed)' : ''}\n${esc(glLines(x.gl))}\n${esc(glRecLine(x))}\n${esc(scAlStats())} · /glance for all patterns`); }
   }
   function scFill() {
     const now = qNow();
@@ -1664,6 +1665,26 @@
     const d = scl.filter(x => x.res === 'win' || x.res === 'loss'); if (!d.length) return 'Score alerts: none measured yet';
     const w = d.filter(x => x.res === 'win').length, pays = d.filter(x => x.pay).map(x => x.pay), av = pays.length ? pays.reduce((a, b) => a + b, 0) / pays.length : null;
     return `Score alerts: ${w}/${d.length} won (${pct(w / d.length)})${av ? ' · break-even ' + pct(be(av)) : ''}`;
+  }
+  // 2.19.1: name the glance patterns and checks in the Telegram score messages, and keep a record of each
+  const glLines = gl => !gl ? 'Glance: not enough 1m candles' : (gl.s.length ? '✅ Same way: ' + gl.s.map(g => GLN[g] || g).join(', ') : '') + (gl.s.length && gl.o.length ? '\n' : '') + (gl.o.length ? '⛔ Against: ' + gl.o.map(g => GLN[g] || g).join(', ') : '') || 'Glance: no pattern';
+  const ckLine = chk => chk && chk.length ? 'Checks: ' + chk.filter(c => !c.startsWith('·')).map(c => (c.startsWith('✓') ? '✓' : '✗') + ' ' + c.slice(2)).join('  ') : '';
+  const wl = L => { const w = L.filter(x => x.res === 'win').length; return L.length ? `${w}W ${L.length - w}L (${pct(w / L.length)})` : 'none yet'; };
+  // this alert's patterns, with each one's record so far
+  function glRecLine(x) {
+    const d = scl.filter(y => (y.res === 'win' || y.res === 'loss') && y.gl); if (!x.gl) return '';
+    const parts = x.gl.s.map(g => (GLN[g] || g) + ' same way ' + wl(d.filter(y => y.gl.s.includes(g)))).concat(x.gl.o.map(g => (GLN[g] || g) + ' against ' + wl(d.filter(y => y.gl.o.includes(g)))));
+    return parts.length ? 'So far: ' + parts.join(' · ') : 'So far, no pattern: ' + wl(d.filter(y => !y.gl.s.length && !y.gl.o.length));
+  }
+  // /glance: every pattern and check, won/lost so far
+  function glReport() {
+    const d = scl.filter(y => (y.res === 'win' || y.res === 'loss') && y.gl); if (!d.length) return '📊 <b>Score alerts by pattern</b>\nNo results yet.';
+    const row = (lab, L) => L.length ? `${lab}: ${wl(L)}` : '';
+    const pays = d.filter(x => x.pay).map(x => x.pay), av = pays.length ? pays.reduce((a, b) => a + b, 0) / pays.length : null;
+    const g1 = GL.map(([g]) => row(esc(GLN[g] || g) + ' same way', d.filter(y => y.gl.s.includes(g)))).filter(Boolean);
+    const g2 = GL.map(([g]) => row(esc(GLN[g] || g) + ' against', d.filter(y => y.gl.o.includes(g)))).filter(Boolean);
+    const ck = {}; for (const y of d) for (const c of y.chk || []) { if (c.startsWith('·')) continue; const k = c.slice(2) + (c.startsWith('✓') ? ' ✓' : ' ✗'); (ck[k] = ck[k] || []).push(y); }
+    return `📊 <b>Score alerts by pattern</b> (${d.length} results${av ? ', break-even ' + pct(be(av)) : ''})\n<b>Glance, same way</b>\n${g1.join('\n') || 'none yet'}\n<b>Glance, against</b>\n${g2.join('\n') || 'none yet'}\n${row('No pattern', d.filter(y => !y.gl.s.length && !y.gl.o.length))}\n<b>Checks</b> (✓ passed, ✗ failed)\n${Object.keys(ck).sort().map(k => row(esc(k), ck[k])).join('\n')}\n<i>Small numbers mean little: wait for 30+ results on a pattern before trusting it.</i>`;
   }
   /* ---- ⚡ Trend pause, 15 s candles (2.18.2, Binodex only, its own switch) ----
      quick trend: 3+ of the last 4 closed 15s candles go the trend's way, rising (falling) 2+ normal candles in total, the last one
