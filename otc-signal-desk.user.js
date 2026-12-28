@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.19.8
+// @version      2.19.9
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -1670,7 +1670,7 @@
       scl.push(rec); scSave(); chTrack[rec.id] = { x: { id: rec.id, T, exp: 60, dir: d }, n, lastQ: A[n].px, sc: true };
       if (skip) { if (tgLead && cfg.tgChat && cfg.tgSig) { const G = rec.gl, wa = G ? G.o.filter(g => glRole(g) === 'w').map(g => GLN[g]) : [];
         tgA(`🟡✖️ <b>NO SIGNAL: ${d > 0 ? 'CALL' : 'PUT'} ${esc(nice(n))}</b> · score ${S.pct}% · do not enter at ${hms(T)}\nVetoed: ${esc(fb.filter(k => scOn(k)).map(k => k === 'ga' && wa.length ? SCF[k] + ' (' + wa.join(', ') + ')' : SCF[k]).join(', '))}${pr ? '' : '\n<i>Measured anyway, to check the veto.</i>'}`); } drawSc(); continue; }   // stopped by a filter you switched on: measured, not alerted
-      scA = rec; chBeep(rec.id, 'sc'); drawSc(); scNote(rec); bigShow(rec, 'sc');
+      scA = rec; chBeep(rec.id, 'sc'); drawSc(); scNote(rec);   // 2.19.9: in the Desk panel only, no full-screen alert
       if (tgLead && cfg.tgChat && cfg.tgSig) tgA(`${tgC(d)} 📊 <b>Score alert ${S.pct}%: ${d > 0 ? 'CALL' : 'PUT'} ${esc(nice(n))}</b> · 1m · enter at <b>${hms(T)}</b>${rec.pay ? ' · ' + rec.pay + '%' : ''}\n${esc(scTxt(S))}\n${esc(glLines(rec.gl))}\n${esc(ckLine(rec.chk))}${fb.length ? '\n⚠ Filters warn: ' + esc(fb.map(k => SCF[k]).join(', ')) : ''}\n<i>A glance only, not a tested signal. ${esc(scAlStats())}</i>`);
     }
   }
@@ -1999,9 +1999,10 @@
   const scCol = p => p >= 80 ? '#2fd3a0' : p >= 60 ? '#ffd84a' : '#ff6b70';
   const scTxt = S => `checks ${S.pass}/${S.tot} · support ${S.s} same way, ${S.o} against, ${S.none} none` + (S.warn && S.warn.length ? ` · ⚠ warn: ${S.warn.map(g => GLN[g] || g).join(', ')}` : '');
   function scoreHTML(n, dir, saved) {
-    const box = (lab, S, big) => `<div style="flex:1;border-radius:8px;padding:3px 6px;background:#0b3040;border:2px solid ${S ? scCol(S.pct) : '#1b4a5c'};text-align:center">
-      <div class="m">${lab}</div><div style="font:800 ${big ? 26 : 20}px/1.05 ui-monospace,Menlo,Consolas,monospace;color:${S ? scCol(S.pct) : '#9cc0cc'}">${S ? S.pct + '%' : '--'}</div>${S ? `<div class="m">${big ? scTxt(S) : `checks ${S.pass}/${S.tot} · glance ${S.s} same, ${S.o} against`}</div>` : ''}</div>`;
-    const head = `<div style="margin-top:6px;padding-top:6px;border-top:1px solid #1b4a5c"><b style="color:#e6f4f8">Overall score</b> <span class="m">· a glance only</span>`;
+    // 2.19.9: bigger, brighter score boxes; the one at your score level glows
+    const box = (lab, S, big) => { const at = S && +cfg.scAl && S.pct >= +cfg.scAl, c = S ? scCol(S.pct) : '#1b4a5c'; return `<div style="flex:1;border-radius:10px;padding:6px 8px;background:${S ? c + '1f' : '#0b3040'};border:3px solid ${c};text-align:center${at ? ';box-shadow:0 0 14px ' + c : ''}">
+      <div style="font-size:14px;font-weight:800;color:#e6f4f8">${lab}${at ? ' · at your level' : ''}</div><div style="font:900 ${big ? 46 : 40}px/1.05 ui-monospace,Menlo,Consolas,monospace;color:${S ? c : '#9cc0cc'}">${S ? S.pct + '%' : '--'}</div>${S ? `<div class="m">${big ? scTxt(S) : `checks ${S.pass}/${S.tot} · support ${S.s} same, ${S.o} against`}</div>` : ''}</div>`; };
+    const head = `<div style="margin-top:6px;padding-top:6px;border-top:1px solid #1b4a5c"><b style="color:#e6f4f8;font-size:16px">Overall score</b> <span class="m">· a glance only</span>`;
     if (dir) { const S = saved !== undefined ? saved : liveScore(n, dir); return head + `<div style="display:flex;gap:6px;margin-top:4px">${box((dir > 0 ? '▲ CALL' : '▼ PUT') + (saved !== undefined ? ' · as at FINAL' : ''), S, true)}</div></div>`; }
     const U = liveScore(n, 1), D = liveScore(n, -1);
     return head + `<div style="display:flex;gap:6px;margin-top:4px">${box('if ▲ CALL', U)}${box('if ▼ PUT', D)}</div>${U || D ? '' : '<div class="m">Needs 52 1m candles.</div>'}${cfg.mode === 'score' ? chkTable(n) : ''}</div>`;
@@ -2063,7 +2064,7 @@
     const head = n => `<div style="font-size:16px;font-weight:800;margin-bottom:4px">${n ? nice(n) : 'No pair yet'}${n && payOf(n) ? ` <span class="m">${payOf(n)}%</span>` : ''}</div>`;
     if (cfg.mode === 'man' && man && man.a === sel && !manNote && A[man.a]) { const rec = man.frozen ? manl.find(y => y.id === man.id) || {} : null;
       g.innerHTML = head(man.a) + glanceHTML(man.a, man.dir, rec ? rec.glv : null) + scoreHTML(man.a, man.dir, rec ? scoreOf(rec.chk, rec.gl) : undefined); }
-    else if (sel && isLive(sel)) g.innerHTML = head(sel) + glanceHTML(sel, 0) + scoreHTML(sel, 0);
+    else if (sel && isLive(sel)) g.innerHTML = head(sel) + (cfg.mode === 'score' ? scoreHTML(sel, 0) + glanceHTML(sel, 0) : glanceHTML(sel, 0) + scoreHTML(sel, 0));
     else g.innerHTML = head(sel) + `<div class="m">Open a pair's chart in Quotex (1m) to see the chart glance here.</div>`;
   }
 
