@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.19.4
+// @version      2.19.5
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -1624,7 +1624,7 @@
   const SC_S = 10;   // 2.15.7: score alerts 10 s before the candle (5 s left too little time to place the trade)
   // 2.19.4 bad-signal filters for score alerts. Each alert records which filters would block it, so each filter is measured
   // on every alert (/glance); a filter you switch on also stops the alert (it is still measured, marked "skipped").
-  const SCF = { ga: 'Glance against', pa: 'Pause after 2 losses', nw: 'Price disagrees now', cr: 'Back across EMA 20' };
+  const SCF = { ga: 'Warn pattern against', pa: 'Pause after 2 losses', nw: 'Price disagrees now', cr: 'Back across EMA 20' };
   function scFilters(n, d, T) {
     const a = A[n], I = a.I[60], k = a.k[60], i = I ? I.c.length - 1 : -1, f = a.f[60], out = []; if (i < 4) return out;
     // pa: the last 2 measured alerts on this pair in the last 20 minutes both lost (the market turned against the checks)
@@ -1637,7 +1637,7 @@
     const e = I.e20[i], cl = [I.c[i], I.c[i - 1], I.c[i - 2], c0.c];
     if (cl.some(c => d > 0 ? c < e : c > e)) out.push('cr');
     // ga: any glance pattern points the other way (the glance as a veto, not a vote)
-    const g = glTag(n, d); if (g && g.o.length) out.push('ga');
+    const g = glTag(n, d); if (g && g.o.some(x => glRole(x) === 'w')) out.push('ga');
     return out;
   }
   // each filter: what it would have blocked and what it let through, this setup only
@@ -1689,7 +1689,7 @@
     return `<div class="m" style="margin-top:8px;color:#e6f4f8"><b>📊 Score alerts</b> · ${esc(scAlStats().replace(/^Score alerts,?\s*/, ''))}</div><table>${scl.slice(-10).reverse().map(x => `<tr><td>${hm(x.T)}</td><td>${nice(x.a)}</td><td>${x.pct}%</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? 'CALL' : 'PUT'}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${x.skip ? 'skipped · ' : ''}${x.res || (qNow() > x.T + x.exp + 30 ? 'open the pair to measure' : 'running')}${x.src ? ' ·c' : ''}</td></tr>`).join('')}</table>${scl.some(x => x.src) ? '<div class="m">·c = measured from the candle (live prices were missed)</div>' : ''}`;
   }
   // 2.19.3: totals count this setup only (the glance patterns in use when the alert was sent); all time beside it
-  const GVc = () => GL.map(x => x[0]).join();
+  const GVc = () => GL.map(x => x[0] + ':' + glRole(x[0])).join();
   // alerts sent by 2.19.2 have no tag: they start at the first alert whose glance used swing-level touch or RSI hook
   setTimeout(() => { try { if (scl.some(x => x.gv)) return; const g2 = scl.filter(x => x.gl && [...x.gl.s, ...x.gl.o].some(g => g === 'sw' || g === 'rh')); if (!g2.length) return;
     const T0 = Math.min(...g2.map(x => x.T)); for (const x of scl) if (x.T >= T0) x.gv = GVc(); scSave(); } catch (e) {} }, 0);
@@ -1718,7 +1718,7 @@
     const KS = Object.keys(GLN), g1 = KS.map(g => row(esc(GLN[g] || g) + ' same way', d.filter(y => y.gl.s.includes(g)))).filter(Boolean);
     const g2 = KS.map(g => row(esc(GLN[g] || g) + ' against', d.filter(y => y.gl.o.includes(g)))).filter(Boolean);
     const ck = {}; for (const y of d) for (const c of y.chk || []) { if (c.startsWith('·')) continue; const k = c.slice(2) + (c.startsWith('✓') ? ' ✓' : ' ✗'); (ck[k] = ck[k] || []).push(y); }
-    return `📊 <b>Score alerts by pattern</b> (${d.length} results${av ? ', break-even ' + pct(be(av)) : ''})\n<b>Glance, same way</b>\n${g1.join('\n') || 'none yet'}\n<b>Glance, against</b>\n${g2.join('\n') || 'none yet'}\n${row('No pattern', d.filter(y => !y.gl.s.length && !y.gl.o.length))}\n<b>Checks</b> (✓ passed, ✗ failed)\n${Object.keys(ck).sort().map(k => row(esc(k), ck[k])).join('\n')}\n<b>Glance as a veto</b> (all results)\nAny pattern against: ${wl(d.filter(y => y.gl.o.length))}\nNone against: ${wl(d.filter(y => !y.gl.o.length))}\n${fr ? '<b>Filters</b> (this setup, sent and skipped)\n' + esc(fr) + '\n' : ''}<i>Small numbers mean little: wait for 30+ results on a pattern before trusting it.</i>`;
+    return `📊 <b>Score alerts by pattern</b> (${d.length} results${av ? ', break-even ' + pct(be(av)) : ''})\n<b>Glance, same way</b>\n${g1.join('\n') || 'none yet'}\n<b>Glance, against</b>\n${g2.join('\n') || 'none yet'}\n${row('No pattern', d.filter(y => !y.gl.s.length && !y.gl.o.length))}\n<b>Checks</b> (✓ passed, ✗ failed)\n${Object.keys(ck).sort().map(k => row(esc(k), ck[k])).join('\n')}\n<b>Warn patterns as a veto</b> (${esc(GL.filter(x => glRole(x[0]) === 'w').map(x => GLN[x[0]]).join(', ') || 'none set')}, all results)\nA warn pattern against: ${wl(d.filter(y => y.gl.o.some(g => glRole(g) === 'w')))}\nNone against: ${wl(d.filter(y => !y.gl.o.some(g => glRole(g) === 'w')))}\n${fr ? '<b>Filters</b> (this setup, sent and skipped)\n' + esc(fr) + '\n' : ''}<i>Small numbers mean little: wait for 30+ results on a pattern before trusting it.</i>`;
   }
   /* ---- ⚡ Trend pause, 15 s candles (2.18.2, Binodex only, its own switch) ----
      quick trend: 3+ of the last 4 closed 15s candles go the trend's way, rising (falling) 2+ normal candles in total, the last one
@@ -1935,17 +1935,22 @@
     return { same: f('same'), opp: f('opp'), mixed: f('mixed'), none: f('none'), un: f('un') }; }
   // overall score (2.15.1, a glance only): your 5 checks (a skipped one does not count) + the 5 glance patterns.
   // check passed = 1 point; pattern the same way = 1, no pattern = ½, pattern against = 0. As a % of the points possible.
+  // 2.19.4 glance roles: a SUPPORT pattern counts in the score (same way 1, none ½, against 0); a WARN pattern adds no
+  // points, it only warns (and vetoes, with the "Warn pattern against" filter on) when it points the other way
+  const GLR0 = { pw: 'w', dr: 'w', rn: 's', sw: 's', rh: 'w' };
+  const glRole = g => ((cfg.glRole || {})[g] || GLR0[g] || 's');
   function scoreOf(chk, gl) {
     if (!chk || !chk.length || !gl) return null;
-    const pass = chk.filter(c => c.startsWith('✓')).length, tot = chk.filter(c => !c.startsWith('·')).length, none = GL.length - gl.s.length - gl.o.length;
-    return { pct: Math.round(100 * (pass + gl.s.length + 0.5 * none) / (tot + GL.length)), pass, tot, s: gl.s.length, o: gl.o.length, none };
+    const sup = GL.map(x => x[0]).filter(g => glRole(g) === 's'), s = gl.s.filter(g => sup.includes(g)).length, o = gl.o.filter(g => sup.includes(g)).length, none = sup.length - s - o;
+    const pass = chk.filter(c => c.startsWith('✓')).length, tot = chk.filter(c => !c.startsWith('·')).length, warn = gl.o.filter(g => !sup.includes(g) && GL.some(x => x[0] === g));
+    return { pct: Math.round(100 * (pass + s + 0.5 * none) / (tot + sup.length)), pass, tot, s, o, none, warn };
   }
   function liveScore(n, d) {
     const a = A[n]; if (!a) return null; const r = chJudge(a, d); if (r.wait) return null;
     return scoreOf(r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k), glTag(n, d));
   }
   const scCol = p => p >= 80 ? '#2fd3a0' : p >= 60 ? '#ffd84a' : '#ff6b70';
-  const scTxt = S => `checks ${S.pass}/${S.tot} · glance ${S.s} same way, ${S.o} against, ${S.none} none`;
+  const scTxt = S => `checks ${S.pass}/${S.tot} · support ${S.s} same way, ${S.o} against, ${S.none} none` + (S.warn && S.warn.length ? ` · ⚠ warn: ${S.warn.map(g => GLN[g] || g).join(', ')}` : '');
   function scoreHTML(n, dir, saved) {
     const box = (lab, S, big) => `<div style="flex:1;border-radius:8px;padding:3px 6px;background:#0b3040;border:2px solid ${S ? scCol(S.pct) : '#1b4a5c'};text-align:center">
       <div class="m">${lab}</div><div style="font:800 ${big ? 26 : 20}px/1.05 ui-monospace,Menlo,Consolas,monospace;color:${S ? scCol(S.pct) : '#9cc0cc'}">${S ? S.pct + '%' : '--'}</div>${S ? `<div class="m">${big ? scTxt(S) : `checks ${S.pass}/${S.tot} · glance ${S.s} same, ${S.o} against`}</div>` : ''}</div>`;
@@ -2132,7 +2137,7 @@
    <div class="top">
     <div class="lc" id="lc"><div id="glp"></div>
       <div style="margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">Score level (📊 Score mode)<select id="scAl" style="width:auto"><option value="0">Off</option><option value="75">75% and up</option><option value="80">80% and up</option><option value="85">85% and up</option><option value="90">90% and up</option></select></label>
-      <div class="m" id="scst"></div><div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px;align-items:center"><span class="m">Bad-signal filters:</span><button data-scf="ga"></button><button data-scf="pa"></button><button data-scf="nw"></button><button data-scf="cr"></button></div><div class="m" id="scfr" style="white-space:pre-line"></div></div>
+      <div class="m" id="scst"></div><div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px;align-items:center"><span class="m" style="width:100%">Glance roles (tap to switch · Support counts in the score, Warn only warns):</span><span id="glroles" style="display:contents"></span><span class="m" style="width:100%;margin-top:4px">Bad-signal filters:</span><button data-scf="ga"></button><button data-scf="pa"></button><button data-scf="nw"></button><button data-scf="cr"></button></div><div class="m" id="scfr" style="white-space:pre-line"></div></div>
       <div id="tpw" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">⚡ Trend pause · 15s (Binodex)<select id="tpS" style="width:auto"><option value="0">Off</option><option value="30">On · 30s trades</option><option value="15">On · 15s trades</option></select></label>
       <div class="m">Quick trend, then one candle against it with a wick on the trend side: signal at its close, trade the trend. 1m trend must agree. Open the pair on Binodex's <b>15s</b> chart. Demo first.</div><div class="m" id="tpst"></div></div>
       <div id="w3w" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">🕯 Three wicks · paper test<select id="w3S" style="width:auto"><option value="1">On</option><option value="0">Off</option></select></label>
@@ -2248,6 +2253,8 @@
     const drawMor = () => { $('morb').style.display = cfg.more ? 'grid' : 'none'; $('mor').textContent = cfg.more ? '▲ Hide results, pairs and settings' : '▼ Show results, pairs and settings'; };
     $('mor').addEventListener('click', () => { cfg.more = !cfg.more; put('cfg2', cfg); drawMor(); }); drawMor();
     const drawScf = () => { for (const b of root.querySelectorAll('[data-scf]')) { const on = !!(cfg.scF || {})[b.dataset.scf]; b.textContent = (on ? '✅ ' : '◻ ') + SCF[b.dataset.scf]; b.style.opacity = on ? 1 : .7; } const r = $('scfr'); if (r) { const t = scFRep(); r.textContent = t ? 'Measured on this setup\'s alerts:\n' + t : 'Off = warn only (⚠ in the message). On = no alert, still measured. Each filter\'s record shows in /glance.'; } };
+    const drawRoles = () => { const el = $('glroles'); if (el) el.innerHTML = GL.map(([g]) => `<button data-glr="${g}">${glRole(g) === 's' ? '👍 Support' : '⚠ Warn'} · ${esc(GLN[g])}</button>`).join(''); };
+    drawRoles(); $('glroles').addEventListener('click', e => { const b = e.target.closest('[data-glr]'); if (!b) return; const g = b.dataset.glr; cfg.glRole = Object.assign({}, GLR0, cfg.glRole || {}, { [g]: glRole(g) === 's' ? 'w' : 's' }); put('cfg2', cfg); drawRoles(); drawScf(); render(); });
     for (const b of root.querySelectorAll('[data-scf]')) b.addEventListener('click', () => { cfg.scF = Object.assign({}, cfg.scF || {}, { [b.dataset.scf]: !(cfg.scF || {})[b.dataset.scf] }); put('cfg2', cfg); drawScf(); });
     drawScf(); setInterval(drawScf, 15000);
     $('scAl').value = String(+cfg.scAl || 0); $('scAl').addEventListener('change', () => { cfg.scAl = +$('scAl').value; put('cfg2', cfg); drawGlp(); });
