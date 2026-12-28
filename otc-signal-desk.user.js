@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.19.6
+// @version      2.19.7
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -1627,7 +1627,7 @@
   const scPre = {};
   // 2.19.4 bad-signal filters for score alerts. Each alert records which filters would block it, so each filter is measured
   // on every alert (/glance); a filter you switch on also stops the alert (it is still measured, marked "skipped").
-  const SCF = { ga: 'Warn pattern against', pa: 'Pause after 2 losses', nw: 'Price disagrees now', cr: 'Back across EMA 20' };
+  const SCF = { ga: 'Reversal set-up against', nw: 'Opposite candle forming', pa: 'Pause after 2 losses', cr: 'Back across EMA 20' };
   function scFilters(n, d, T) {
     const a = A[n], I = a.I[60], k = a.k[60], i = I ? I.c.length - 1 : -1, f = a.f[60], out = []; if (i < 4) return out;
     // pa: the last 2 measured alerts on this pair in the last 20 minutes both lost (the market turned against the checks)
@@ -1903,7 +1903,9 @@
       if (b >= 0.6 * at && (d > 0 ? I.c[i] > I.h[i - 1] : I.c[i] < I.l[i - 1])) { J = { d, ok: true, x: b / at, sc: b >= at ? 5 : 4 }; break; } }
     return J;
   }
-  const GL = [['rn', 'Round-number rejection', judgeRN], ['ep', 'EMA 20 pullback', glEP], ['bk', 'Break of last candle', glBK], ['pw', 'Long-wick pin bar', glPin], ['dr', 'Double rejection', judgeDR], ['rh', 'RSI hook', glRH]];
+  // 2.19.7 (your live results): support = round number, swing-level touch, RSI hook; warn = reversal set-ups that can
+  // point against the signal: pin bar, double rejection, engulfing. EMA 20 pullback and break of last candle retired.
+  const GL = [['rn', 'Round-number rejection', judgeRN], ['sw', 'Swing-level touch', glSW], ['rh', 'RSI hook', glRH], ['pw', 'Long-wick pin bar', glPin], ['dr', 'Double rejection', judgeDR], ['en', 'Engulfing', glEng]];
   let glC = { k: '', v: null };
   // 2.15.5: every pattern must END on the current candle: the forming candle once it is 30 s old (55 s at the final
   // answer, 5 s before the next candle), else the candle that just closed. Double rejection = the candle before + this
@@ -1970,7 +1972,7 @@
   // what the glance says about one signal: patterns pointing the same way, and the opposite way (null = not enough candles)
   function glTag(n, dir) { const G = glance(n); if (!G || G.wait != null) return null; const s = [], o = [];
     for (const x of G.out) if (x.hit) (x.hit.d === dir ? s : o).push(x.g); return { s, o }; }
-  const GLN = { rn: 'Round number', ep: 'EMA 20 pullback', bk: 'Break of last candle', pw: 'Long-wick pin bar', dr: 'Double rejection', rh: 'RSI hook', sw: 'Swing-level touch (retired)', bb: 'Bollinger stretch (retired)', bc: 'Big candle (retired)', en: 'Engulfing (retired)' };
+  const GLN = { rn: 'Round number', sw: 'Swing-level touch', rh: 'RSI hook', pw: 'Long-wick pin bar', dr: 'Double rejection', en: 'Engulfing', ep: 'EMA 20 pullback (retired)', bk: 'Break of last candle (retired)', bb: 'Bollinger stretch (retired)', bc: 'Big candle (retired)' };
   const glGrp = gl => !gl ? 'un' : gl.s.length && !gl.o.length ? 'same' : gl.o.length && !gl.s.length ? 'opp' : gl.s.length ? 'mixed' : 'none';
   const glTxt = gl => !gl ? 'not enough 1m candles' : glGrp(gl) === 'none' ? 'no pattern' : [gl.s.length ? 'same way: ' + gl.s.map(g => GLN[g]).join(', ') : '', gl.o.length ? 'opposite: ' + gl.o.map(g => GLN[g]).join(', ') : ''].filter(Boolean).join(' · ');
   // results by what the glance said: same way / opposite / no pattern
@@ -1980,7 +1982,7 @@
   // check passed = 1 point; pattern the same way = 1, no pattern = ½, pattern against = 0. As a % of the points possible.
   // 2.19.4 glance roles: a SUPPORT pattern counts in the score (same way 1, none ½, against 0); a WARN pattern adds no
   // points, it only warns (and vetoes, with the "Warn pattern against" filter on) when it points the other way
-  const GLR0 = { rn: 's', ep: 's', bk: 's', pw: 'w', dr: 'w', rh: 'w' };
+  const GLR0 = { rn: 's', sw: 's', rh: 's', pw: 'w', dr: 'w', en: 'w' };
   const glRole = g => ((cfg.glRole || {})[g] || GLR0[g] || 's');
   function scoreOf(chk, gl) {
     if (!chk || !chk.length || !gl) return null;
@@ -2180,7 +2182,7 @@
    <div class="top">
     <div class="lc" id="lc"><div id="glp"></div>
       <div style="margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">Score level (📊 Score mode)<select id="scAl" style="width:auto"><option value="0">Off</option><option value="75">75% and up</option><option value="80">80% and up</option><option value="85">85% and up</option><option value="90">90% and up</option></select></label><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8;margin-top:4px">Final alert<select id="scS" style="width:auto"><option value="10">10 s before the candle</option><option value="7">7 s before</option><option value="5">5 s before</option></select></label>
-      <div class="m" id="scst"></div><div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px;align-items:center"><span class="m" style="width:100%">Glance roles (tap to switch · Support counts in the score, Warn only warns):</span><span id="glroles" style="display:contents"></span><span class="m" style="width:100%;margin-top:4px">Bad-signal filters:</span><button data-scf="ga"></button><button data-scf="pa"></button><button data-scf="nw"></button><button data-scf="cr"></button></div><div class="m" id="scfr" style="white-space:pre-line"></div></div>
+      <div class="m" id="scst"></div><div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px;align-items:center"><span class="m" style="width:100%">Glance roles (tap to switch · Support counts in the score, Warn only warns):</span><span id="glroles" style="display:contents"></span><span class="m" style="width:100%;margin-top:4px">Bad-signal filters:</span><button data-scf="ga"></button><button data-scf="nw"></button><button data-scf="pa"></button><button data-scf="cr"></button></div><div class="m" id="scfr" style="white-space:pre-line"></div></div>
       <div id="tpw" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">⚡ Trend pause · 15s (Binodex)<select id="tpS" style="width:auto"><option value="0">Off</option><option value="30">On · 30s trades</option><option value="15">On · 15s trades</option></select></label>
       <div class="m">Quick trend, then one candle against it with a wick on the trend side: signal at its close, trade the trend. 1m trend must agree. Open the pair on Binodex's <b>15s</b> chart. Demo first.</div><div class="m" id="tpst"></div></div>
       <div id="w3w" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">🕯 Three wicks · paper test<select id="w3S" style="width:auto"><option value="1">On</option><option value="0">Off</option></select></label>
