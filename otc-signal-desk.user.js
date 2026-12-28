@@ -1624,7 +1624,7 @@
   const SC_S = 10;   // 2.15.7: score alerts 10 s before the candle (5 s left too little time to place the trade)
   // 2.19.4 bad-signal filters for score alerts. Each alert records which filters would block it, so each filter is measured
   // on every alert (/glance); a filter you switch on also stops the alert (it is still measured, marked "skipped").
-  const SCF = { pa: 'Pause after 2 losses', nw: 'Price disagrees now', cr: 'Back across EMA 20' };
+  const SCF = { ga: 'Glance against', pa: 'Pause after 2 losses', nw: 'Price disagrees now', cr: 'Back across EMA 20' };
   function scFilters(n, d, T) {
     const a = A[n], I = a.I[60], k = a.k[60], i = I ? I.c.length - 1 : -1, f = a.f[60], out = []; if (i < 4) return out;
     // pa: the last 2 measured alerts on this pair in the last 20 minutes both lost (the market turned against the checks)
@@ -1636,6 +1636,8 @@
     // cr: in the last 3 closed candles or now, price closed on the wrong side of EMA 20 (a PUT with a close above it)
     const e = I.e20[i], cl = [I.c[i], I.c[i - 1], I.c[i - 2], c0.c];
     if (cl.some(c => d > 0 ? c < e : c > e)) out.push('cr');
+    // ga: any glance pattern points the other way (the glance as a veto, not a vote)
+    const g = glTag(n, d); if (g && g.o.length) out.push('ga');
     return out;
   }
   // each filter: what it would have blocked and what it let through, this setup only
@@ -1716,7 +1718,7 @@
     const KS = Object.keys(GLN), g1 = KS.map(g => row(esc(GLN[g] || g) + ' same way', d.filter(y => y.gl.s.includes(g)))).filter(Boolean);
     const g2 = KS.map(g => row(esc(GLN[g] || g) + ' against', d.filter(y => y.gl.o.includes(g)))).filter(Boolean);
     const ck = {}; for (const y of d) for (const c of y.chk || []) { if (c.startsWith('·')) continue; const k = c.slice(2) + (c.startsWith('✓') ? ' ✓' : ' ✗'); (ck[k] = ck[k] || []).push(y); }
-    return `📊 <b>Score alerts by pattern</b> (${d.length} results${av ? ', break-even ' + pct(be(av)) : ''})\n<b>Glance, same way</b>\n${g1.join('\n') || 'none yet'}\n<b>Glance, against</b>\n${g2.join('\n') || 'none yet'}\n${row('No pattern', d.filter(y => !y.gl.s.length && !y.gl.o.length))}\n<b>Checks</b> (✓ passed, ✗ failed)\n${Object.keys(ck).sort().map(k => row(esc(k), ck[k])).join('\n')}\n${fr ? '<b>Filters</b> (this setup, sent and skipped)\n' + esc(fr) + '\n' : ''}<i>Small numbers mean little: wait for 30+ results on a pattern before trusting it.</i>`;
+    return `📊 <b>Score alerts by pattern</b> (${d.length} results${av ? ', break-even ' + pct(be(av)) : ''})\n<b>Glance, same way</b>\n${g1.join('\n') || 'none yet'}\n<b>Glance, against</b>\n${g2.join('\n') || 'none yet'}\n${row('No pattern', d.filter(y => !y.gl.s.length && !y.gl.o.length))}\n<b>Checks</b> (✓ passed, ✗ failed)\n${Object.keys(ck).sort().map(k => row(esc(k), ck[k])).join('\n')}\n<b>Glance as a veto</b> (all results)\nAny pattern against: ${wl(d.filter(y => y.gl.o.length))}\nNone against: ${wl(d.filter(y => !y.gl.o.length))}\n${fr ? '<b>Filters</b> (this setup, sent and skipped)\n' + esc(fr) + '\n' : ''}<i>Small numbers mean little: wait for 30+ results on a pattern before trusting it.</i>`;
   }
   /* ---- ⚡ Trend pause, 15 s candles (2.18.2, Binodex only, its own switch) ----
      quick trend: 3+ of the last 4 closed 15s candles go the trend's way, rising (falling) 2+ normal candles in total, the last one
@@ -2130,7 +2132,7 @@
    <div class="top">
     <div class="lc" id="lc"><div id="glp"></div>
       <div style="margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">Score level (📊 Score mode)<select id="scAl" style="width:auto"><option value="0">Off</option><option value="75">75% and up</option><option value="80">80% and up</option><option value="85">85% and up</option><option value="90">90% and up</option></select></label>
-      <div class="m" id="scst"></div><div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px;align-items:center"><span class="m">Bad-signal filters:</span><button data-scf="pa"></button><button data-scf="nw"></button><button data-scf="cr"></button></div><div class="m" id="scfr" style="white-space:pre-line"></div></div>
+      <div class="m" id="scst"></div><div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px;align-items:center"><span class="m">Bad-signal filters:</span><button data-scf="ga"></button><button data-scf="pa"></button><button data-scf="nw"></button><button data-scf="cr"></button></div><div class="m" id="scfr" style="white-space:pre-line"></div></div>
       <div id="tpw" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">⚡ Trend pause · 15s (Binodex)<select id="tpS" style="width:auto"><option value="0">Off</option><option value="30">On · 30s trades</option><option value="15">On · 15s trades</option></select></label>
       <div class="m">Quick trend, then one candle against it with a wick on the trend side: signal at its close, trade the trend. 1m trend must agree. Open the pair on Binodex's <b>15s</b> chart. Demo first.</div><div class="m" id="tpst"></div></div>
       <div id="w3w" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">🕯 Three wicks · paper test<select id="w3S" style="width:auto"><option value="1">On</option><option value="0">Off</option></select></label>
