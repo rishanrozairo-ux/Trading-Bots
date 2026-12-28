@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.18.8
+// @version      2.19.1
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -397,6 +397,7 @@
     ticks++; noteSrv(t);
     const isNew = name !== focus && (!A[name] || Date.now() - A[name].last > 1500);
     const a = asset(name); a.ticks++; a.px = q; a.last = Date.now(); decOf(a, q);
+    if (!REC.t0[name]) REC.t0[name] = Math.floor(t / 60) * 60 + 60;
     if (isNew) chartOpened(name);
     secTick(a, t, q);
     preCheck(name); fmCheck(name);
@@ -437,6 +438,8 @@
         if (!c) m.set(b, { t: b, o: p, h: p, l: p, c: p }); else { c.h = Math.max(c.h, p); c.l = Math.min(c.l, p); c.c = p; }
       }
     }
+    if (maps[60] && maps[60].size) { const nb = Math.floor(Date.now() / 60000) * 60, ks = [...maps[60].keys()].sort((x, y) => x - y), fromTicks = !(Array.isArray(o.candles) && P === 60);
+      ks.forEach((t, i) => { if (t >= nb || (fromTicks && i === 0)) return; recAdd(name, maps[60].get(t), 'hist'); }); }
     for (const Q in maps) {
       const m = maps[Q], q = +Q; if (!m.size) continue;
       for (const c of a.k[q]) m.set(c.t, c);
@@ -471,9 +474,61 @@
     a.k[300] = [...have.values()].sort((x, y) => x.t - y.t).slice(-800);
     saveCache(name, 300); recalc(name, 300);
   }
+  /* ---------------- 📼 Candle recorder (2.19.0) ----------------
+     Saves the closed 1-minute candles this page already receives for the pairs you open (chart history + live),
+     in this browser's own database for this site (IndexedDB), so Quotex and Binodex are kept apart.
+     No requests of its own: it only keeps what the Desk already reads. Export CSV for testing strategies. */
+  const REC = { db: null, q: [], n: null, pairs: {}, t0: {} };
+  function recDb() {
+    if (REC.db) return Promise.resolve(REC.db);
+    return new Promise((ok, no) => { try { const r = indexedDB.open('otcsd_rec', 1);
+      r.onupgradeneeded = () => { const s = r.result.createObjectStore('c', { keyPath: 'id' }); s.createIndex('a', 'a'); };
+      r.onsuccess = () => { REC.db = r.result; ok(REC.db); }; r.onerror = () => no(r.error); } catch (e) { no(e); } });
+  }
+  // a candle is kept only when it is complete: from history, or built from ticks that started before the candle opened
+  function recAdd(name, c, src) {
+    if (cfg.rec === false || !c || !(c.t > 0) || !(c.o > 0)) return;
+    if (src === 'tick' && !(REC.t0[name] && REC.t0[name] <= c.t)) return;
+    REC.q.push({ id: name + '|' + c.t, a: name, t: c.t, o: c.o, h: c.h, l: c.l, c: c.c, s: src });
+    if (REC.q.length >= 400) recFlush();
+  }
+  function recFlush() {
+    if (!REC.q.length) return; const rows = REC.q.splice(0);
+    recDb().then(db => { const tx = db.transaction('c', 'readwrite'), s = tx.objectStore('c');
+      // a history candle replaces a tick-built one (it is the broker's own); a tick-built one never replaces history
+      for (const r of rows) { if (r.s === 'hist') s.put(r); else { const g = s.get(r.id); g.onsuccess = () => { if (!g.result) s.put(r); }; } }
+      tx.oncomplete = () => { REC.n = null; recStat(); }; }).catch(() => {});
+  }
+  setInterval(recFlush, 20000); addEventListener('pagehide', recFlush);
+  function recCount() {
+    return recDb().then(db => new Promise(ok => { const tx = db.transaction('c'), ix = tx.objectStore('c').index('a'), by = {};
+      const cur = ix.openKeyCursor(); cur.onsuccess = () => { const k = cur.result; if (!k) { ok(by); return; } by[k.key] = (by[k.key] || 0) + 1; k.continue(); }; cur.onerror = () => ok(by); })).catch(() => ({}));
+  }
+  function recStat() {
+    if (!root) return; const el = $('recs'); if (!el) return;
+    if (REC.n == null) { REC.n = 'busy'; recCount().then(by => { REC.pairs = by; REC.n = Object.values(by).reduce((x, y) => x + y, 0); recStat(); }); return; }
+    if (REC.n === 'busy') return;
+    const ps = Object.entries(REC.pairs).sort((x, y) => y[1] - x[1]);
+    el.innerHTML = (cfg.rec === false ? '⏸ Paused. ' : '● Recording the 1m candles of the pairs you open. ') + `<b>${REC.n.toLocaleString()}</b> candles saved on ${PLAT}` + (ps.length ? ':<br>' + ps.map(([n, k]) => esc(nice(n)) + ' ' + k.toLocaleString() + ' (' + (k / 60).toFixed(1) + ' h)').join(' · ') : '.') +
+      '<br>Keep the same few pairs open each session: more hours on one pair test better than a little on many.';
+  }
+  function recExport() {
+    recFlush();
+    setTimeout(() => recDb().then(db => { const tx = db.transaction('c'), rq = tx.objectStore('c').getAll(); rq.onsuccess = () => {
+      const rows = rq.result.sort((x, y) => x.a < y.a ? -1 : x.a > y.a ? 1 : x.t - y.t);
+      const out = ['platform,pair,time_utc,epoch,open,high,low,close,source'].concat(rows.map(r => [PLAT, nice(r.a), new Date(r.t * 1000).toISOString().slice(0, 16).replace('T', ' '), r.t, r.o, r.h, r.l, r.c, r.s === 'hist' ? 'history' : 'live'].join(',')));
+      const u = URL.createObjectURL(new Blob([out.join('\n')], { type: 'text/csv' })), el = document.createElement('a');
+      el.href = u; el.download = PLAT.toLowerCase() + '-otc-candles-1m-' + new Date().toISOString().slice(0, 10) + '.csv'; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000); }; }).catch(e => alert('Recorder: ' + e)), 300);
+  }
+  function recClear() {
+    if (!confirm('Delete all recorded candles on ' + PLAT + '? Export CSV first if you want to keep them.')) return;
+    REC.q = []; recDb().then(db => { const tx = db.transaction('c', 'readwrite'); tx.objectStore('c').clear(); tx.oncomplete = () => { REC.n = null; recStat(); }; }).catch(() => {});
+  }
+
   function closeCandle(name, P) {
     const a = A[name], f = a.f[P]; if (!f) return;
     a.k[P].push(f); if (a.k[P].length > 800) a.k[P].shift();
+    if (P === 60) recAdd(name, f, 'tick');
     saveCache(name, P); recalc(name, P);
     if (SPS().includes(P)) onCloseSig(name, P);
     if (P === 15 && BDX) try { tpClose(name); } catch (e) {}
@@ -1228,6 +1283,7 @@
     if (/^\/(start|pairs|list)/i.test(txt) || /^📋\s*Pair list$/i.test(txt)) return tgSend('Pairs being scanned:', pairsKb(Object.keys(pairs()).sort()));
     if (/^\/away/i.test(txt)) { setAway(true); return tgSend('📱 <b>Phone on</b>: I will send the Telegram channel signals for the pairs open on the laptop (Manual mode), with PROCEED / SKIP and the result. Send /home to stop.'); }
     if (/^\/home/i.test(txt)) { setAway(false); return tgSend('📵 <b>Phone off</b>: no signal or result messages until you send /away (or tap 📵 on the laptop).'); }
+    if (/^\/glance/i.test(txt)) return tgSend(glReport());
     if (/^\/help/i.test(txt)) return tgSend('Send a pair name (<code>usdbrl</code>, <code>eurusd otc</code>) or tap a pair. I answer with what the scanner sees right now. Alerts arrive by themselves.\n/channels: how channel signals did, PROCEED vs SKIP\n/pairs: pair buttons');
     const q = txt.replace(/[^A-Z0-9]/gi, '').toUpperCase(); if (!q) return;
     const names = Object.keys(pairs()).sort(), hit = names.filter(n => pairKey(n).startsWith(q) || pairKey(n).replace(/OTC$/, '') === q || pairKey(n).includes(q));
@@ -1578,7 +1634,7 @@
       const rec = { id: 'sc:' + n + ':' + T, a: n, dir: d, T, exp: 60, pay: payOf(n), pct: S.pct, lvl: +cfg.scAl, chk: r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k), gl: glTag(n, d) };
       scl.push(rec); scSave(); chTrack[rec.id] = { x: { id: rec.id, T, exp: 60, dir: d }, n, lastQ: A[n].px, sc: true };
       scA = rec; chBeep(rec.id, 'sc'); drawSc(); scNote(rec); bigShow(rec, 'sc');
-      if (tgLead && cfg.tgChat && cfg.tgSig) tgA(`${tgC(d)} 📊 <b>Score alert ${S.pct}%: ${d > 0 ? 'CALL' : 'PUT'} ${esc(nice(n))}</b> · 1m · enter at <b>${hms(T)}</b>${rec.pay ? ' · ' + rec.pay + '%' : ''}\n${esc(scTxt(S))}\n<i>A glance only, not a tested signal. ${esc(scAlStats())}</i>`);
+      if (tgLead && cfg.tgChat && cfg.tgSig) tgA(`${tgC(d)} 📊 <b>Score alert ${S.pct}%: ${d > 0 ? 'CALL' : 'PUT'} ${esc(nice(n))}</b> · 1m · enter at <b>${hms(T)}</b>${rec.pay ? ' · ' + rec.pay + '%' : ''}\n${esc(scTxt(S))}\n${esc(glLines(rec.gl))}\n${esc(ckLine(rec.chk))}\n<i>A glance only, not a tested signal. ${esc(scAlStats())}</i>`);
     }
   }
   // 2.15.7: every score alert gets a result: from live prices, or else from the candle history (entry = that candle's open,
@@ -1589,7 +1645,7 @@
     if (scA && scA.id === m.id) Object.assign(scA, { res: m.res, en: m.en, ex: m.ex });
     drawSc();
     if (tgLead && cfg.tgChat && cfg.tgRes) { const a = A[x.a];
-      tgA(`${x.res === 'win' ? '✅ WIN' : x.res === 'loss' ? '❌ LOSS' : '➖ DRAW'} · 📊 Score alert ${x.pct}% ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${esc(nice(x.a))} · entry ${hms(x.T)}\n${a ? px(a, x.en) + ' → ' + px(a, x.ex) : ''}${m.src ? ' (from the candle, live prices were missed)' : ''}\n${esc(scAlStats())}`); }
+      tgA(`${x.res === 'win' ? '✅ WIN' : x.res === 'loss' ? '❌ LOSS' : '➖ DRAW'} · 📊 Score alert ${x.pct}% ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${esc(nice(x.a))} · entry ${hms(x.T)}\n${a ? px(a, x.en) + ' → ' + px(a, x.ex) : ''}${m.src ? ' (from the candle, live prices were missed)' : ''}\n${esc(glLines(x.gl))}\n${esc(glRecLine(x))}\n${esc(scAlStats())} · /glance for all patterns`); }
   }
   function scFill() {
     const now = qNow();
@@ -1609,6 +1665,26 @@
     const d = scl.filter(x => x.res === 'win' || x.res === 'loss'); if (!d.length) return 'Score alerts: none measured yet';
     const w = d.filter(x => x.res === 'win').length, pays = d.filter(x => x.pay).map(x => x.pay), av = pays.length ? pays.reduce((a, b) => a + b, 0) / pays.length : null;
     return `Score alerts: ${w}/${d.length} won (${pct(w / d.length)})${av ? ' · break-even ' + pct(be(av)) : ''}`;
+  }
+  // 2.19.1: name the glance patterns and checks in the Telegram score messages, and keep a record of each
+  const glLines = gl => !gl ? 'Glance: not enough 1m candles' : (gl.s.length ? '✅ Same way: ' + gl.s.map(g => GLN[g] || g).join(', ') : '') + (gl.s.length && gl.o.length ? '\n' : '') + (gl.o.length ? '⛔ Against: ' + gl.o.map(g => GLN[g] || g).join(', ') : '') || 'Glance: no pattern';
+  const ckLine = chk => chk && chk.length ? 'Checks: ' + chk.filter(c => !c.startsWith('·')).map(c => (c.startsWith('✓') ? '✓' : '✗') + ' ' + c.slice(2)).join('  ') : '';
+  const wl = L => { const w = L.filter(x => x.res === 'win').length; return L.length ? `${w}W ${L.length - w}L (${pct(w / L.length)})` : 'none yet'; };
+  // this alert's patterns, with each one's record so far
+  function glRecLine(x) {
+    const d = scl.filter(y => (y.res === 'win' || y.res === 'loss') && y.gl); if (!x.gl) return '';
+    const parts = x.gl.s.map(g => (GLN[g] || g) + ' same way ' + wl(d.filter(y => y.gl.s.includes(g)))).concat(x.gl.o.map(g => (GLN[g] || g) + ' against ' + wl(d.filter(y => y.gl.o.includes(g)))));
+    return parts.length ? 'So far: ' + parts.join(' · ') : 'So far, no pattern: ' + wl(d.filter(y => !y.gl.s.length && !y.gl.o.length));
+  }
+  // /glance: every pattern and check, won/lost so far
+  function glReport() {
+    const d = scl.filter(y => (y.res === 'win' || y.res === 'loss') && y.gl); if (!d.length) return '📊 <b>Score alerts by pattern</b>\nNo results yet.';
+    const row = (lab, L) => L.length ? `${lab}: ${wl(L)}` : '';
+    const pays = d.filter(x => x.pay).map(x => x.pay), av = pays.length ? pays.reduce((a, b) => a + b, 0) / pays.length : null;
+    const g1 = GL.map(([g]) => row(esc(GLN[g] || g) + ' same way', d.filter(y => y.gl.s.includes(g)))).filter(Boolean);
+    const g2 = GL.map(([g]) => row(esc(GLN[g] || g) + ' against', d.filter(y => y.gl.o.includes(g)))).filter(Boolean);
+    const ck = {}; for (const y of d) for (const c of y.chk || []) { if (c.startsWith('·')) continue; const k = c.slice(2) + (c.startsWith('✓') ? ' ✓' : ' ✗'); (ck[k] = ck[k] || []).push(y); }
+    return `📊 <b>Score alerts by pattern</b> (${d.length} results${av ? ', break-even ' + pct(be(av)) : ''})\n<b>Glance, same way</b>\n${g1.join('\n') || 'none yet'}\n<b>Glance, against</b>\n${g2.join('\n') || 'none yet'}\n${row('No pattern', d.filter(y => !y.gl.s.length && !y.gl.o.length))}\n<b>Checks</b> (✓ passed, ✗ failed)\n${Object.keys(ck).sort().map(k => row(esc(k), ck[k])).join('\n')}\n<i>Small numbers mean little: wait for 30+ results on a pattern before trusting it.</i>`;
   }
   /* ---- ⚡ Trend pause, 15 s candles (2.18.2, Binodex only, its own switch) ----
      quick trend: 3+ of the last 4 closed 15s candles go the trend's way, rising (falling) 2+ normal candles in total, the last one
@@ -2064,6 +2140,7 @@
       <div class="m" id="chs" style="margin-top:4px;white-space:pre-line"></div>
     </details>
     <div id="res"></div>
+    <details id="recd"><summary>📼 Candle recorder</summary><div class="m" id="recs">…</div><div style="margin-top:6px"><button id="recon"></button> <button id="recx">Export candles CSV</button> <button id="recc">Delete recorded candles</button></div></details>
     <details><summary>Connection details</summary><div class="m" id="dbg"></div><pre id="raw"></pre><button id="csv">Export CSV</button> <button id="csvt">Export TG + manual CSV</button> <button id="cp">Copy details</button> <button id="clr">Clear log</button> <span class="m" id="cpm"></span></details>
     <div class="m">Signals only. Tested = live results with your delay once there are 30, before that the check on Quotex's candle history. It is not a promise.</div>
    </div>
@@ -2165,6 +2242,8 @@
     $('tgu').addEventListener('click', () => { cfg.tgTok = ''; cfg.tgName = ''; cfg.tgChat = null; put('cfg2', cfg); put('tglead', null); put('tgoff', 0); tgLead = false; syncControls(); });
     $('scan').addEventListener('click', e => { const tr = e.target.closest('tr[data-a]'); if (tr) { setSel(tr.dataset.a); syncControls(); render(); } });
     $('clr').addEventListener('click', () => { if (confirm('Clear the whole signal log? Export it first if you want to keep it.')) { log = []; put('log2', log); render(); } });
+    const recBtn = () => { $('recon').textContent = cfg.rec === false ? '● Resume recording' : '⏸ Pause recording'; }; recBtn(); $('recon').addEventListener('click', () => { cfg.rec = cfg.rec === false; put('cfg2', cfg); recBtn(); recStat(); });
+    $('recx').addEventListener('click', recExport); $('recc').addEventListener('click', recClear); $('recd').addEventListener('toggle', () => { if ($('recd').open) { recFlush(); REC.n = null; setTimeout(recStat, 400); } });
     $('csv').addEventListener('click', exportCsv); $('csvt').addEventListener('click', exportTgCsv);
     $('cp').addEventListener('click', async () => {
       const t = `messages ${msgs}, ticks ${ticks}\nthis tab: ${Object.keys(A).map(n => n + ' 15s:' + A[n].k[15].length + ' 1m:' + A[n].k[60].length + ' 5m:' + A[n].k[300].length).join(', ')}\nother tabs: ${Object.keys(R).join(', ')}\n---\n` +
