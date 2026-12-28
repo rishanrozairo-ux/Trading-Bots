@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.18.8
+// @version      2.19.0
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -397,6 +397,7 @@
     ticks++; noteSrv(t);
     const isNew = name !== focus && (!A[name] || Date.now() - A[name].last > 1500);
     const a = asset(name); a.ticks++; a.px = q; a.last = Date.now(); decOf(a, q);
+    if (!REC.t0[name]) REC.t0[name] = Math.floor(t / 60) * 60 + 60;
     if (isNew) chartOpened(name);
     secTick(a, t, q);
     preCheck(name); fmCheck(name);
@@ -437,6 +438,8 @@
         if (!c) m.set(b, { t: b, o: p, h: p, l: p, c: p }); else { c.h = Math.max(c.h, p); c.l = Math.min(c.l, p); c.c = p; }
       }
     }
+    if (maps[60] && maps[60].size) { const nb = Math.floor(Date.now() / 60000) * 60, ks = [...maps[60].keys()].sort((x, y) => x - y), fromTicks = !(Array.isArray(o.candles) && P === 60);
+      ks.forEach((t, i) => { if (t >= nb || (fromTicks && i === 0)) return; recAdd(name, maps[60].get(t), 'hist'); }); }
     for (const Q in maps) {
       const m = maps[Q], q = +Q; if (!m.size) continue;
       for (const c of a.k[q]) m.set(c.t, c);
@@ -471,9 +474,61 @@
     a.k[300] = [...have.values()].sort((x, y) => x.t - y.t).slice(-800);
     saveCache(name, 300); recalc(name, 300);
   }
+  /* ---------------- 📼 Candle recorder (2.19.0) ----------------
+     Saves the closed 1-minute candles this page already receives for the pairs you open (chart history + live),
+     in this browser's own database for this site (IndexedDB), so Quotex and Binodex are kept apart.
+     No requests of its own: it only keeps what the Desk already reads. Export CSV for testing strategies. */
+  const REC = { db: null, q: [], n: null, pairs: {}, t0: {} };
+  function recDb() {
+    if (REC.db) return Promise.resolve(REC.db);
+    return new Promise((ok, no) => { try { const r = indexedDB.open('otcsd_rec', 1);
+      r.onupgradeneeded = () => { const s = r.result.createObjectStore('c', { keyPath: 'id' }); s.createIndex('a', 'a'); };
+      r.onsuccess = () => { REC.db = r.result; ok(REC.db); }; r.onerror = () => no(r.error); } catch (e) { no(e); } });
+  }
+  // a candle is kept only when it is complete: from history, or built from ticks that started before the candle opened
+  function recAdd(name, c, src) {
+    if (cfg.rec === false || !c || !(c.t > 0) || !(c.o > 0)) return;
+    if (src === 'tick' && !(REC.t0[name] && REC.t0[name] <= c.t)) return;
+    REC.q.push({ id: name + '|' + c.t, a: name, t: c.t, o: c.o, h: c.h, l: c.l, c: c.c, s: src });
+    if (REC.q.length >= 400) recFlush();
+  }
+  function recFlush() {
+    if (!REC.q.length) return; const rows = REC.q.splice(0);
+    recDb().then(db => { const tx = db.transaction('c', 'readwrite'), s = tx.objectStore('c');
+      // a history candle replaces a tick-built one (it is the broker's own); a tick-built one never replaces history
+      for (const r of rows) { if (r.s === 'hist') s.put(r); else { const g = s.get(r.id); g.onsuccess = () => { if (!g.result) s.put(r); }; } }
+      tx.oncomplete = () => { REC.n = null; recStat(); }; }).catch(() => {});
+  }
+  setInterval(recFlush, 20000); addEventListener('pagehide', recFlush);
+  function recCount() {
+    return recDb().then(db => new Promise(ok => { const tx = db.transaction('c'), ix = tx.objectStore('c').index('a'), by = {};
+      const cur = ix.openKeyCursor(); cur.onsuccess = () => { const k = cur.result; if (!k) { ok(by); return; } by[k.key] = (by[k.key] || 0) + 1; k.continue(); }; cur.onerror = () => ok(by); })).catch(() => ({}));
+  }
+  function recStat() {
+    if (!root) return; const el = $('recs'); if (!el) return;
+    if (REC.n == null) { REC.n = 'busy'; recCount().then(by => { REC.pairs = by; REC.n = Object.values(by).reduce((x, y) => x + y, 0); recStat(); }); return; }
+    if (REC.n === 'busy') return;
+    const ps = Object.entries(REC.pairs).sort((x, y) => y[1] - x[1]);
+    el.innerHTML = (cfg.rec === false ? '⏸ Paused. ' : '● Recording the 1m candles of the pairs you open. ') + `<b>${REC.n.toLocaleString()}</b> candles saved on ${PLAT}` + (ps.length ? ':<br>' + ps.map(([n, k]) => esc(nice(n)) + ' ' + k.toLocaleString() + ' (' + (k / 60).toFixed(1) + ' h)').join(' · ') : '.') +
+      '<br>Keep the same few pairs open each session: more hours on one pair test better than a little on many.';
+  }
+  function recExport() {
+    recFlush();
+    setTimeout(() => recDb().then(db => { const tx = db.transaction('c'), rq = tx.objectStore('c').getAll(); rq.onsuccess = () => {
+      const rows = rq.result.sort((x, y) => x.a < y.a ? -1 : x.a > y.a ? 1 : x.t - y.t);
+      const out = ['platform,pair,time_utc,epoch,open,high,low,close,source'].concat(rows.map(r => [PLAT, nice(r.a), new Date(r.t * 1000).toISOString().slice(0, 16).replace('T', ' '), r.t, r.o, r.h, r.l, r.c, r.s === 'hist' ? 'history' : 'live'].join(',')));
+      const u = URL.createObjectURL(new Blob([out.join('\n')], { type: 'text/csv' })), el = document.createElement('a');
+      el.href = u; el.download = PLAT.toLowerCase() + '-otc-candles-1m-' + new Date().toISOString().slice(0, 10) + '.csv'; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000); }; }).catch(e => alert('Recorder: ' + e)), 300);
+  }
+  function recClear() {
+    if (!confirm('Delete all recorded candles on ' + PLAT + '? Export CSV first if you want to keep them.')) return;
+    REC.q = []; recDb().then(db => { const tx = db.transaction('c', 'readwrite'); tx.objectStore('c').clear(); tx.oncomplete = () => { REC.n = null; recStat(); }; }).catch(() => {});
+  }
+
   function closeCandle(name, P) {
     const a = A[name], f = a.f[P]; if (!f) return;
     a.k[P].push(f); if (a.k[P].length > 800) a.k[P].shift();
+    if (P === 60) recAdd(name, f, 'tick');
     saveCache(name, P); recalc(name, P);
     if (SPS().includes(P)) onCloseSig(name, P);
     if (P === 15 && BDX) try { tpClose(name); } catch (e) {}
@@ -2064,6 +2119,7 @@
       <div class="m" id="chs" style="margin-top:4px;white-space:pre-line"></div>
     </details>
     <div id="res"></div>
+    <details id="recd"><summary>📼 Candle recorder</summary><div class="m" id="recs">…</div><div style="margin-top:6px"><button id="recon"></button> <button id="recx">Export candles CSV</button> <button id="recc">Delete recorded candles</button></div></details>
     <details><summary>Connection details</summary><div class="m" id="dbg"></div><pre id="raw"></pre><button id="csv">Export CSV</button> <button id="csvt">Export TG + manual CSV</button> <button id="cp">Copy details</button> <button id="clr">Clear log</button> <span class="m" id="cpm"></span></details>
     <div class="m">Signals only. Tested = live results with your delay once there are 30, before that the check on Quotex's candle history. It is not a promise.</div>
    </div>
@@ -2165,6 +2221,8 @@
     $('tgu').addEventListener('click', () => { cfg.tgTok = ''; cfg.tgName = ''; cfg.tgChat = null; put('cfg2', cfg); put('tglead', null); put('tgoff', 0); tgLead = false; syncControls(); });
     $('scan').addEventListener('click', e => { const tr = e.target.closest('tr[data-a]'); if (tr) { setSel(tr.dataset.a); syncControls(); render(); } });
     $('clr').addEventListener('click', () => { if (confirm('Clear the whole signal log? Export it first if you want to keep it.')) { log = []; put('log2', log); render(); } });
+    const recBtn = () => { $('recon').textContent = cfg.rec === false ? '● Resume recording' : '⏸ Pause recording'; }; recBtn(); $('recon').addEventListener('click', () => { cfg.rec = cfg.rec === false; put('cfg2', cfg); recBtn(); recStat(); });
+    $('recx').addEventListener('click', recExport); $('recc').addEventListener('click', recClear); $('recd').addEventListener('toggle', () => { if ($('recd').open) { recFlush(); REC.n = null; setTimeout(recStat, 400); } });
     $('csv').addEventListener('click', exportCsv); $('csvt').addEventListener('click', exportTgCsv);
     $('cp').addEventListener('click', async () => {
       const t = `messages ${msgs}, ticks ${ticks}\nthis tab: ${Object.keys(A).map(n => n + ' 15s:' + A[n].k[15].length + ' 1m:' + A[n].k[60].length + ' 5m:' + A[n].k[300].length).join(', ')}\nother tabs: ${Object.keys(R).join(', ')}\n---\n` +
