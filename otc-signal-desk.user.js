@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.19.3
+// @version      2.19.8
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -129,7 +129,7 @@
            Every bot signal also gets the 5 checks, the glance and the score (shown, sent, saved, counted, in the CSV);
            information only, the alert is not held back.
    2.15.1: Resize the panel from its bottom-right corner (⤡; double-click = normal size). Overall score under the
-           glance: 5 checks + 5 glance patterns as a % (a glance only), also in the TG message, the stats and the CSV.
+           glance: 5 checks + the support glance patterns as a % (a glance only), also in the TG message, the stats and the CSV.
    2.15.0: Twice as wide, in the right corner: mode buttons and clock on top; big 'next candle opens in' countdown;
            UP / DOWN and the GO / NO GO (or signal) on the right, chart glance on the left; results, pairs and settings
            below with Show / Hide.
@@ -1621,20 +1621,72 @@
   // reaches the level gets an alert. A glance only, not a tested signal: every alert is scored win/loss to find out.
   let scl = get('scl', []), scA = null; const scLast = {};
   const scSave = () => { scl = scl.slice(-500); put('scl', scl); };
-  const SC_S = 10;   // 2.15.7: score alerts 10 s before the candle (5 s left too little time to place the trade)
+  // 2.19.6: when the final score alert is sent (10, 7 or 5 s before the candle; 10 was the fixed time since 2.15.7),
+  // with a GET READY message while the setup forms (from 30 s before the candle) and a "did not hold" message if it fades
+  const scS = () => [5, 7, 10].includes(+cfg.scS) ? +cfg.scS : 10;
+  const scPre = {};
+  // 2.19.4 bad-signal filters for score alerts. Each alert records which filters would block it, so each filter is measured
+  // on every alert (/glance); a filter you switch on also stops the alert (it is still measured, marked "skipped").
+  const SCF = { ga: 'Reversal set-up against', nw: 'Opposite candle forming', pa: 'Pause after 2 losses', cr: 'Back across EMA 20' };
+  const scOn = k => { const f = cfg.scF || {}; return k === 'ga' ? f.ga !== false : !!f[k]; };   // 2.19.8: the reversal veto is on unless switched off
+  function scFilters(n, d, T) {
+    const a = A[n], I = a.I[60], k = a.k[60], i = I ? I.c.length - 1 : -1, f = a.f[60], out = []; if (i < 4) return out;
+    // pa: the last 2 measured alerts on this pair in the last 20 minutes both lost (the market turned against the checks)
+    const rs = scl.filter(x => x.a === n && (x.res === 'win' || x.res === 'loss') && x.T >= T - 1200).sort((x, y) => x.T - y.T).slice(-2);
+    if (rs.length === 2 && rs.every(x => x.res === 'loss')) out.push('pa');
+    // nw: the candle now forming (50 s old) must move the signal's way: a PUT needs it red and below the last close
+    const c0 = f && f.t > k[k.length - 1].t ? f : k[k.length - 1], pc = f && f.t > k[k.length - 1].t ? I.c[i] : I.c[i - 1];
+    if (!(d > 0 ? c0.c > c0.o && c0.c > pc : c0.c < c0.o && c0.c < pc)) out.push('nw');
+    // cr: in the last 3 closed candles or now, price closed on the wrong side of EMA 20 (a PUT with a close above it)
+    const e = I.e20[i], cl = [I.c[i], I.c[i - 1], I.c[i - 2], c0.c];
+    if (cl.some(c => d > 0 ? c < e : c > e)) out.push('cr');
+    // ga: any glance pattern points the other way (the glance as a veto, not a vote)
+    const g = glTag(n, d); if (g && g.o.some(x => glRole(x) === 'w')) out.push('ga');
+    return out;
+  }
+  // each filter: what it would have blocked and what it let through, this setup only
+  function scFRep() {
+    const L = scl.filter(x => x.fb && x.gv === GVc() && (x.res === 'win' || x.res === 'loss')); if (!L.length) return '';
+    return Object.keys(SCF).map(k => { const b = L.filter(x => x.fb.includes(k)), p = L.filter(x => !x.fb.includes(k));
+      return `${SCF[k]}${scOn(k) ? ' (on)' : ''}: would block ${wl(b)} · lets through ${wl(p)}`; }).join('\n');
+  }
   function scScan() {
     if (cfg.mode !== 'score' || !+cfg.scAl) return;
-    const now = qNow(), T = Math.floor(now / 60) * 60 + 60, left = T - now; if (left > SC_S || left < 2) return;
+    const now = qNow(), T = Math.floor(now / 60) * 60 + 60, left = T - now, S0 = scS(); if (left > 30 || left < 2) return;
+    if (left > S0) { scReady(T, left); return; }
     for (const n in A) {
+      const pr = scPre[n] && scPre[n].T === T && !scPre[n].done ? scPre[n] : null;
+      const gone = why => { if (!pr) return; pr.done = true; if (tgLead && cfg.tgChat && cfg.tgSig) tgA(`🟡✖️ <b>NO SIGNAL</b>: ${pr.d > 0 ? 'CALL' : 'PUT'} ${esc(nice(n))} did not hold (${esc(why)}). Do not enter at ${hms(T)}.`); };
       if (!isLive(n) || scLast[n] === T) continue;
-      const U = liveScore(n, 1), D = liveScore(n, -1); if (!U && !D) continue; scLast[n] = T;
+      const U = liveScore(n, 1), D = liveScore(n, -1); if (!U && !D) { if (left < 3) gone('no score'); continue; } scLast[n] = T;
+      const d = (U ? U.pct : 0) >= (D ? D.pct : 0) ? 1 : -1, S = d > 0 ? U : D;
+      if (!S || S.pct < +cfg.scAl || (U && D && U.pct === D.pct)) { gone(S ? 'score fell to ' + S.pct + '%' : 'no score'); continue; }
+      if (pr && pr.d !== d) gone('it turned to ' + (d > 0 ? 'CALL' : 'PUT'));
+      if (pr) pr.done = true;
+      const r = chJudge(A[n], d);
+      let fb = []; try { fb = scFilters(n, d, T); } catch (e) {}
+      const skip = fb.some(k => scOn(k));
+      const rec = { id: 'sc:' + n + ':' + T, a: n, dir: d, T, exp: 60, pay: payOf(n), pct: S.pct, lvl: +cfg.scAl, gv: GVc(), fb, skip: skip || undefined, chk: r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k), gl: glTag(n, d) };
+      scl.push(rec); scSave(); chTrack[rec.id] = { x: { id: rec.id, T, exp: 60, dir: d }, n, lastQ: A[n].px, sc: true };
+      if (skip) { if (tgLead && cfg.tgChat && cfg.tgSig) { const G = rec.gl, wa = G ? G.o.filter(g => glRole(g) === 'w').map(g => GLN[g]) : [];
+        tgA(`🟡✖️ <b>NO SIGNAL: ${d > 0 ? 'CALL' : 'PUT'} ${esc(nice(n))}</b> · score ${S.pct}% · do not enter at ${hms(T)}\nVetoed: ${esc(fb.filter(k => scOn(k)).map(k => k === 'ga' && wa.length ? SCF[k] + ' (' + wa.join(', ') + ')' : SCF[k]).join(', '))}${pr ? '' : '\n<i>Measured anyway, to check the veto.</i>'}`); } drawSc(); continue; }   // stopped by a filter you switched on: measured, not alerted
+      scA = rec; chBeep(rec.id, 'sc'); drawSc(); scNote(rec); bigShow(rec, 'sc');
+      if (tgLead && cfg.tgChat && cfg.tgSig) tgA(`${tgC(d)} 📊 <b>Score alert ${S.pct}%: ${d > 0 ? 'CALL' : 'PUT'} ${esc(nice(n))}</b> · 1m · enter at <b>${hms(T)}</b>${rec.pay ? ' · ' + rec.pay + '%' : ''}\n${esc(scTxt(S))}\n${esc(glLines(rec.gl))}\n${esc(ckLine(rec.chk))}${fb.length ? '\n⚠ Filters warn: ' + esc(fb.map(k => SCF[k]).join(', ')) : ''}\n<i>A glance only, not a tested signal. ${esc(scAlStats())}</i>`);
+    }
+  }
+  // GET READY: from 30 s before the candle until the final call, the first time a pair's score reaches your level
+  // (and no filter you switched on blocks it), once per pair per candle
+  function scReady(T, left) {
+    for (const n in A) {
+      if (!isLive(n) || (scPre[n] && scPre[n].T === T) || scLast[n] === T) continue;
+      const U = liveScore(n, 1), D = liveScore(n, -1); if (!U && !D) continue;
       const d = (U ? U.pct : 0) >= (D ? D.pct : 0) ? 1 : -1, S = d > 0 ? U : D;
       if (!S || S.pct < +cfg.scAl || (U && D && U.pct === D.pct)) continue;
-      const r = chJudge(A[n], d);
-      const rec = { id: 'sc:' + n + ':' + T, a: n, dir: d, T, exp: 60, pay: payOf(n), pct: S.pct, lvl: +cfg.scAl, gv: GVc(), chk: r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k), gl: glTag(n, d) };
-      scl.push(rec); scSave(); chTrack[rec.id] = { x: { id: rec.id, T, exp: 60, dir: d }, n, lastQ: A[n].px, sc: true };
-      scA = rec; chBeep(rec.id, 'sc'); drawSc(); scNote(rec); bigShow(rec, 'sc');
-      if (tgLead && cfg.tgChat && cfg.tgSig) tgA(`${tgC(d)} 📊 <b>Score alert ${S.pct}%: ${d > 0 ? 'CALL' : 'PUT'} ${esc(nice(n))}</b> · 1m · enter at <b>${hms(T)}</b>${rec.pay ? ' · ' + rec.pay + '%' : ''}\n${esc(scTxt(S))}\n${esc(glLines(rec.gl))}\n${esc(ckLine(rec.chk))}\n<i>A glance only, not a tested signal. ${esc(scAlStats())}</i>`);
+      let fb = []; try { fb = scFilters(n, d, T); } catch (e) {}
+      if (fb.some(k => scOn(k))) continue;
+      scPre[n] = { T, d, pct: S.pct };
+      try { chBeep('rdy:' + n + ':' + T, 'sc'); } catch (e) {}
+      if (tgLead && cfg.tgChat && cfg.tgSig) tgA(`⏳ Get ready: <b>${d > 0 ? '🟢 CALL' : '🔴 PUT'} ${esc(nice(n))}?</b> · score ${S.pct}% so far · final call ${hms(T - scS())}, enter at <b>${hms(T)}</b>${fb.length ? '\n⚠ Filters warn: ' + esc(fb.map(k => SCF[k]).join(', ')) : ''}\n<i>Open the pair now. Enter only after the final alert.</i>`);
     }
   }
   // 2.15.7: every score alert gets a result: from live prices, or else from the candle history (entry = that candle's open,
@@ -1644,7 +1696,7 @@
     x.en = m.en; x.ex = m.ex; x.res = m.res; if (m.src) x.src = m.src; scSave();
     if (scA && scA.id === m.id) Object.assign(scA, { res: m.res, en: m.en, ex: m.ex });
     drawSc();
-    if (tgLead && cfg.tgChat && cfg.tgRes) { const a = A[x.a];
+    if (tgLead && cfg.tgChat && cfg.tgRes && !x.skip) { const a = A[x.a];
       tgA(`${x.res === 'win' ? '✅ WIN' : x.res === 'loss' ? '❌ LOSS' : '➖ DRAW'} · 📊 Score alert ${x.pct}% ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${esc(nice(x.a))} · entry ${hms(x.T)}\n${a ? px(a, x.en) + ' → ' + px(a, x.ex) : ''}${m.src ? ' (from the candle, live prices were missed)' : ''}\n${esc(glLines(x.gl))}\n${esc(glRecLine(x))}\n${esc(scAlStats())} · /glance for all patterns`); }
   }
   function scFill() {
@@ -1659,15 +1711,15 @@
   }
   function scListHTML() {
     if (!scl.length) return '';
-    return `<div class="m" style="margin-top:8px;color:#e6f4f8"><b>📊 Score alerts</b> · ${esc(scAlStats().replace(/^Score alerts,?\s*/, ''))}</div><table>${scl.slice(-10).reverse().map(x => `<tr><td>${hm(x.T)}</td><td>${nice(x.a)}</td><td>${x.pct}%</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? 'CALL' : 'PUT'}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${x.res || (qNow() > x.T + x.exp + 30 ? 'open the pair to measure' : 'running')}${x.src ? ' ·c' : ''}</td></tr>`).join('')}</table>${scl.some(x => x.src) ? '<div class="m">·c = measured from the candle (live prices were missed)</div>' : ''}`;
+    return `<div class="m" style="margin-top:8px;color:#e6f4f8"><b>📊 Score alerts</b> · ${esc(scAlStats().replace(/^Score alerts,?\s*/, ''))}</div><table>${scl.slice(-10).reverse().map(x => `<tr><td>${hm(x.T)}</td><td>${nice(x.a)}</td><td>${x.pct}%</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? 'CALL' : 'PUT'}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${x.skip ? 'skipped · ' : ''}${x.res || (qNow() > x.T + x.exp + 30 ? 'open the pair to measure' : 'running')}${x.src ? ' ·c' : ''}</td></tr>`).join('')}</table>${scl.some(x => x.src) ? '<div class="m">·c = measured from the candle (live prices were missed)</div>' : ''}`;
   }
   // 2.19.3: totals count this setup only (the glance patterns in use when the alert was sent); all time beside it
-  const GVc = () => GL.map(x => x[0]).join();
+  const GVc = () => GL.map(x => x[0] + ':' + glRole(x[0])).join();
   // alerts sent by 2.19.2 have no tag: they start at the first alert whose glance used swing-level touch or RSI hook
   setTimeout(() => { try { if (scl.some(x => x.gv)) return; const g2 = scl.filter(x => x.gl && [...x.gl.s, ...x.gl.o].some(g => g === 'sw' || g === 'rh')); if (!g2.length) return;
     const T0 = Math.min(...g2.map(x => x.T)); for (const x of scl) if (x.T >= T0) x.gv = GVc(); scSave(); } catch (e) {} }, 0);
   function scAlStats() {
-    const m = L => L.filter(x => x.res === 'win' || x.res === 'loss'), all = m(scl), cur = m(scl.filter(x => x.gv === GVc()));
+    const m = L => L.filter(x => !x.skip && (x.res === 'win' || x.res === 'loss')), all = m(scl), cur = m(scl.filter(x => x.gv === GVc()));
     if (!all.length) return 'Score alerts: none measured yet';
     const wn = L => L.filter(x => x.res === 'win').length, pays = cur.filter(x => x.pay).map(x => x.pay), av = pays.length ? pays.reduce((a, b) => a + b, 0) / pays.length : null;
     const at = all.length > cur.length ? ` · all time ${wn(all)}/${all.length}` : '';
@@ -1679,19 +1731,19 @@
   const wl = L => { const w = L.filter(x => x.res === 'win').length; return L.length ? `${w}W ${L.length - w}L (${pct(w / L.length)})` : 'none yet'; };
   // this alert's patterns, with each one's record so far
   function glRecLine(x) {
-    const d = scl.filter(y => (y.res === 'win' || y.res === 'loss') && y.gl); if (!x.gl) return '';
+    const d = scl.filter(y => !y.skip && (y.res === 'win' || y.res === 'loss') && y.gl); if (!x.gl) return '';
     const parts = x.gl.s.map(g => (GLN[g] || g) + ' same way ' + wl(d.filter(y => y.gl.s.includes(g)))).concat(x.gl.o.map(g => (GLN[g] || g) + ' against ' + wl(d.filter(y => y.gl.o.includes(g)))));
     return parts.length ? 'So far: ' + parts.join(' · ') : 'So far, no pattern: ' + wl(d.filter(y => !y.gl.s.length && !y.gl.o.length));
   }
   // /glance: every pattern and check, won/lost so far
   function glReport() {
-    const d = scl.filter(y => (y.res === 'win' || y.res === 'loss') && y.gl); if (!d.length) return '📊 <b>Score alerts by pattern</b>\nNo results yet.';
+    const d = scl.filter(y => !y.skip && (y.res === 'win' || y.res === 'loss') && y.gl), fr = scFRep(); if (!d.length) return '📊 <b>Score alerts by pattern</b>\nNo results yet.' + (fr ? '\n<b>Filters</b> (this setup)\n' + esc(fr) : '');
     const row = (lab, L) => L.length ? `${lab}: ${wl(L)}` : '';
     const pays = d.filter(x => x.pay).map(x => x.pay), av = pays.length ? pays.reduce((a, b) => a + b, 0) / pays.length : null;
     const KS = Object.keys(GLN), g1 = KS.map(g => row(esc(GLN[g] || g) + ' same way', d.filter(y => y.gl.s.includes(g)))).filter(Boolean);
     const g2 = KS.map(g => row(esc(GLN[g] || g) + ' against', d.filter(y => y.gl.o.includes(g)))).filter(Boolean);
     const ck = {}; for (const y of d) for (const c of y.chk || []) { if (c.startsWith('·')) continue; const k = c.slice(2) + (c.startsWith('✓') ? ' ✓' : ' ✗'); (ck[k] = ck[k] || []).push(y); }
-    return `📊 <b>Score alerts by pattern</b> (${d.length} results${av ? ', break-even ' + pct(be(av)) : ''})\n<b>Glance, same way</b>\n${g1.join('\n') || 'none yet'}\n<b>Glance, against</b>\n${g2.join('\n') || 'none yet'}\n${row('No pattern', d.filter(y => !y.gl.s.length && !y.gl.o.length))}\n<b>Checks</b> (✓ passed, ✗ failed)\n${Object.keys(ck).sort().map(k => row(esc(k), ck[k])).join('\n')}\n<i>Small numbers mean little: wait for 30+ results on a pattern before trusting it.</i>`;
+    return `📊 <b>Score alerts by pattern</b> (${d.length} results${av ? ', break-even ' + pct(be(av)) : ''})\n<b>Glance, same way</b>\n${g1.join('\n') || 'none yet'}\n<b>Glance, against</b>\n${g2.join('\n') || 'none yet'}\n${row('No pattern', d.filter(y => !y.gl.s.length && !y.gl.o.length))}\n<b>Checks</b> (✓ passed, ✗ failed)\n${Object.keys(ck).sort().map(k => row(esc(k), ck[k])).join('\n')}\n<b>Warn patterns as a veto</b> (${esc(GL.filter(x => glRole(x[0]) === 'w').map(x => GLN[x[0]]).join(', ') || 'none set')}, all results)\nA warn pattern against: ${wl(d.filter(y => y.gl.o.some(g => glRole(g) === 'w')))}\nNone against: ${wl(d.filter(y => !y.gl.o.some(g => glRole(g) === 'w')))}\n${fr ? '<b>Filters</b> (this setup, sent and skipped)\n' + esc(fr) + '\n' : ''}<i>Small numbers mean little: wait for 30+ results on a pattern before trusting it.</i>`;
   }
   /* ---- ⚡ Trend pause, 15 s candles (2.18.2, Binodex only, its own switch) ----
      quick trend: 3+ of the last 4 closed 15s candles go the trend's way, rising (falling) 2+ normal candles in total, the last one
@@ -1835,7 +1887,27 @@
       if (ok) { J = { d, ok, from: d > 0 ? Math.min(...w) : Math.max(...w), now: r[i], sc: mv >= 25 ? 5 : 4 }; break; } }
     return J;
   }
-  const GL = [['pw', 'Long-wick pin bar', glPin], ['dr', 'Double rejection', judgeDR], ['rn', 'Round-number rejection', judgeRN], ['sw', 'Swing-level touch', glSW], ['rh', 'RSI hook', glRH]];
+  // 2.19.5 support patterns (with round number): EMA 20 pullback and break of the last candle; swing-level touch retired.
+  // EMA 20 pullback: in the last 3 candles price came back to EMA 20 (within 0.25 ATR, or through it by up to 0.5 ATR)
+  // and this candle closes back on the trend side, in the trend's colour (CALL: above EMA 20 and green)
+  function glEP(a, i, I) {
+    const e = I.e20, at = I.at[i] || I.at[i - 1]; if (!at || i < 3) return { ok: false }; let J = { ok: false };
+    for (const d of (FD ? [FD] : [1, -1])) { let t = false;
+      for (let j = i - 2; j <= i; j++) { const v = d > 0 ? I.l[j] - e[j] : e[j] - I.h[j]; if (v <= 0.25 * at && v >= -0.5 * at) t = true; }
+      if (t && (d > 0 ? I.c[i] > e[i] && I.c[i] > I.o[i] : I.c[i] < e[i] && I.c[i] < I.o[i])) { J = { d, ok: true, x: Math.abs(I.c[i] - e[i]) / at, sc: 4 }; break; } }
+    return J;
+  }
+  // break of the last candle: this candle's body is 0.6 ATR+ in the signal's direction and it closes beyond the candle
+  // before (CALL: above its high; PUT: below its low), momentum resuming now
+  function glBK(a, i, I) {
+    const at = I.at[i - 1] || I.at[i]; if (!at || i < 2) return { ok: false }; let J = { ok: false };
+    for (const d of (FD ? [FD] : [1, -1])) { const b = (I.c[i] - I.o[i]) * d;
+      if (b >= 0.6 * at && (d > 0 ? I.c[i] > I.h[i - 1] : I.c[i] < I.l[i - 1])) { J = { d, ok: true, x: b / at, sc: b >= at ? 5 : 4 }; break; } }
+    return J;
+  }
+  // 2.19.7 (your live results): support = round number, swing-level touch, RSI hook; warn = reversal set-ups that can
+  // point against the signal: pin bar, double rejection, engulfing. EMA 20 pullback and break of last candle retired.
+  const GL = [['rn', 'Round-number rejection', judgeRN], ['sw', 'Swing-level touch', glSW], ['rh', 'RSI hook', glRH], ['ep', 'EMA 20 pullback', glEP], ['pw', 'Long-wick pin bar', glPin], ['dr', 'Double rejection', judgeDR], ['en', 'Engulfing', glEng]];
   let glC = { k: '', v: null };
   // 2.15.5: every pattern must END on the current candle: the forming candle once it is 30 s old (55 s at the final
   // answer, 5 s before the next candle), else the candle that just closed. Double rejection = the candle before + this
@@ -1853,6 +1925,8 @@
         for (const d of [1, -1]) { let J = null; FD = d; try { J = fn(a, i, I); } catch (e) {} finally { FD = 0; } if (J && (g === 'rn' ? J.C[0].ok && J.C[1].ok : J.ok)) { let strong = J.sc >= 5, ln = '';
               if (g === 'pw') ln = 'wick ' + J.x.toFixed(1) + '× a normal candle';
               else if (g === 'bb') { ln = 'close ' + Math.abs(J.z).toFixed(1) + ' sd ' + (J.z < 0 ? 'below' : 'above') + ' the middle, outside the ' + (J.z < 0 ? 'lower' : 'upper') + ' band → pullback'; strong = Math.abs(J.z) >= 3; }
+              else if (g === 'ep') ln = 'back to EMA 20 and closing ' + (d > 0 ? 'above' : 'below') + ' it, ' + J.x.toFixed(1) + ' ATR away';
+              else if (g === 'bk') ln = 'body ' + J.x.toFixed(1) + '× a normal candle, closing ' + (d > 0 ? 'above the last high' : 'below the last low');
               else if (g === 'sw') ln = 'touched swing level ' + px(a, J.L) + ', turning ' + (d > 0 ? 'up' : 'down');
               else if (g === 'rh') ln = 'RSI 7 ' + J.from.toFixed(0) + ' → ' + J.now.toFixed(0) + ', turning ' + (d > 0 ? 'up' : 'down');
               else if (g === 'bc') ln = 'body ' + J.x.toFixed(1) + '× a normal candle, ' + (d > 0 ? 'red' : 'green') + ' → pullback';
@@ -1868,7 +1942,7 @@
   // one clear line: chart patterns AGAINST your signal (or with it)
   function glWarn(gl, dir) {
     if (!gl) return '';
-    const nm = g => ({ bb: 'Bollinger stretch', en: 'Engulfing', pw: 'Long-wick pin bar', dr: 'Double rejection', rn: 'Round-number rejection', bc: 'Big candle', sw: 'Swing-level touch', rh: 'RSI hook' })[g], arrow = d => d > 0 ? '▲ CALL' : '▼ PUT';
+    const nm = g => ({ bb: 'Bollinger stretch', en: 'Engulfing', pw: 'Long-wick pin bar', dr: 'Double rejection', rn: 'Round-number rejection', bc: 'Big candle', sw: 'Swing-level touch', rh: 'RSI hook', ep: 'EMA 20 pullback', bk: 'Break of last candle' })[g], arrow = d => d > 0 ? '▲ CALL' : '▼ PUT';
     if (gl.o.length) return `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#3a2a00;border:2px solid #ffb74a;color:#ffd84a;font-weight:800">⚠ Chart says the opposite: ${gl.o.map(nm).join(', ')} → ${arrow(-dir)}. Think twice before you take it.</div>`;
     if (gl.s.length) return `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#0d3b2c;border:2px solid #2fd3a0;color:#bff5df;font-weight:700">👍 Chart agrees: ${gl.s.map(nm).join(', ')} → ${arrow(dir)}</div>`;
     return '';
@@ -1900,25 +1974,30 @@
   // what the glance says about one signal: patterns pointing the same way, and the opposite way (null = not enough candles)
   function glTag(n, dir) { const G = glance(n); if (!G || G.wait != null) return null; const s = [], o = [];
     for (const x of G.out) if (x.hit) (x.hit.d === dir ? s : o).push(x.g); return { s, o }; }
-  const GLN = { pw: 'Long-wick pin bar', dr: 'Double rejection', rn: 'Round number', sw: 'Swing-level touch', rh: 'RSI hook', bb: 'Bollinger stretch (retired)', bc: 'Big candle (retired)', en: 'Engulfing (retired)' };
+  const GLN = { rn: 'Round number', sw: 'Swing-level touch', rh: 'RSI hook', pw: 'Long-wick pin bar', dr: 'Double rejection', en: 'Engulfing', ep: 'EMA 20 pullback', bk: 'Break of last candle (retired)', bb: 'Bollinger stretch (retired)', bc: 'Big candle (retired)' };
   const glGrp = gl => !gl ? 'un' : gl.s.length && !gl.o.length ? 'same' : gl.o.length && !gl.s.length ? 'opp' : gl.s.length ? 'mixed' : 'none';
   const glTxt = gl => !gl ? 'not enough 1m candles' : glGrp(gl) === 'none' ? 'no pattern' : [gl.s.length ? 'same way: ' + gl.s.map(g => GLN[g]).join(', ') : '', gl.o.length ? 'opposite: ' + gl.o.map(g => GLN[g]).join(', ') : ''].filter(Boolean).join(' · ');
   // results by what the glance said: same way / opposite / no pattern
   function glStats(L) { const d = L.filter(x => x.res === 'win' || x.res === 'loss'), f = g => { const e = d.filter(x => glGrp(x.gl) === g), w = e.filter(x => x.res === 'win').length; return { w, n: e.length }; };
     return { same: f('same'), opp: f('opp'), mixed: f('mixed'), none: f('none'), un: f('un') }; }
-  // overall score (2.15.1, a glance only): your 5 checks (a skipped one does not count) + the 5 glance patterns.
+  // overall score (2.15.1, a glance only): your 5 checks (a skipped one does not count) + the support glance patterns (2.19.5: warn patterns add no points).
   // check passed = 1 point; pattern the same way = 1, no pattern = ½, pattern against = 0. As a % of the points possible.
+  // 2.19.4 glance roles: a SUPPORT pattern counts in the score (same way 1, none ½, against 0); a WARN pattern adds no
+  // points, it only warns (and vetoes, with the "Warn pattern against" filter on) when it points the other way
+  const GLR0 = { rn: 's', sw: 's', rh: 's', ep: 's', pw: 'w', dr: 'w', en: 'w' };
+  const glRole = g => ((cfg.glRole || {})[g] || GLR0[g] || 's');
   function scoreOf(chk, gl) {
     if (!chk || !chk.length || !gl) return null;
-    const pass = chk.filter(c => c.startsWith('✓')).length, tot = chk.filter(c => !c.startsWith('·')).length, none = GL.length - gl.s.length - gl.o.length;
-    return { pct: Math.round(100 * (pass + gl.s.length + 0.5 * none) / (tot + GL.length)), pass, tot, s: gl.s.length, o: gl.o.length, none };
+    const sup = GL.map(x => x[0]).filter(g => glRole(g) === 's'), s = gl.s.filter(g => sup.includes(g)).length, o = gl.o.filter(g => sup.includes(g)).length, none = sup.length - s - o;
+    const pass = chk.filter(c => c.startsWith('✓')).length, tot = chk.filter(c => !c.startsWith('·')).length, warn = gl.o.filter(g => !sup.includes(g) && GL.some(x => x[0] === g));
+    return { pct: Math.round(100 * (pass + s + 0.5 * none) / (tot + sup.length)), pass, tot, s, o, none, warn };
   }
   function liveScore(n, d) {
     const a = A[n]; if (!a) return null; const r = chJudge(a, d); if (r.wait) return null;
     return scoreOf(r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k), glTag(n, d));
   }
   const scCol = p => p >= 80 ? '#2fd3a0' : p >= 60 ? '#ffd84a' : '#ff6b70';
-  const scTxt = S => `checks ${S.pass}/${S.tot} · glance ${S.s} same way, ${S.o} against, ${S.none} none`;
+  const scTxt = S => `checks ${S.pass}/${S.tot} · support ${S.s} same way, ${S.o} against, ${S.none} none` + (S.warn && S.warn.length ? ` · ⚠ warn: ${S.warn.map(g => GLN[g] || g).join(', ')}` : '');
   function scoreHTML(n, dir, saved) {
     const box = (lab, S, big) => `<div style="flex:1;border-radius:8px;padding:3px 6px;background:#0b3040;border:2px solid ${S ? scCol(S.pct) : '#1b4a5c'};text-align:center">
       <div class="m">${lab}</div><div style="font:800 ${big ? 26 : 20}px/1.05 ui-monospace,Menlo,Consolas,monospace;color:${S ? scCol(S.pct) : '#9cc0cc'}">${S ? S.pct + '%' : '--'}</div>${S ? `<div class="m">${big ? scTxt(S) : `checks ${S.pass}/${S.tot} · glance ${S.s} same, ${S.o} against`}</div>` : ''}</div>`;
@@ -1980,7 +2059,7 @@
   // left column: the chart glance for the pair (manual: your pressed signal, frozen after FINAL)
   function drawGlp() {
     if (!root) return; const g = $('glp'); if (!g) return;
-    { const st = $('scst'); if (st) st.textContent = (cfg.mode === 'score' && +cfg.scAl ? `On: 10 s before each candle, a pair open in this tab at ${cfg.scAl}%+ gives an alert and a Telegram message. ` : cfg.mode === 'score' ? 'Pick a level to get alerts. ' : 'Used in 📊 Score mode only: alerts and Telegram when a pair open in this tab reaches this score. A glance only (4-year USD/CAD test: 80%+ won 49%): try it on demo. ') + scAlStats(); }
+    { const st = $('scst'); if (st) st.textContent = (cfg.mode === 'score' && +cfg.scAl ? `On: get ready from 30 s before the candle, final alert ${scS()} s before it, for a pair open in this tab at ${cfg.scAl}%+. ` : cfg.mode === 'score' ? 'Pick a level to get alerts. ' : 'Used in 📊 Score mode only: alerts and Telegram when a pair open in this tab reaches this score. A glance only (4-year USD/CAD test: 80%+ won 49%): try it on demo. ') + scAlStats(); }
     const head = n => `<div style="font-size:16px;font-weight:800;margin-bottom:4px">${n ? nice(n) : 'No pair yet'}${n && payOf(n) ? ` <span class="m">${payOf(n)}%</span>` : ''}</div>`;
     if (cfg.mode === 'man' && man && man.a === sel && !manNote && A[man.a]) { const rec = man.frozen ? manl.find(y => y.id === man.id) || {} : null;
       g.innerHTML = head(man.a) + glanceHTML(man.a, man.dir, rec ? rec.glv : null) + scoreHTML(man.a, man.dir, rec ? scoreOf(rec.chk, rec.gl) : undefined); }
@@ -2104,8 +2183,8 @@
   <div class="b" id="b">
    <div class="top">
     <div class="lc" id="lc"><div id="glp"></div>
-      <div style="margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">Score level (📊 Score mode)<select id="scAl" style="width:auto"><option value="0">Off</option><option value="75">75% and up</option><option value="80">80% and up</option><option value="85">85% and up</option><option value="90">90% and up</option></select></label>
-      <div class="m" id="scst"></div></div>
+      <div style="margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">Score level (📊 Score mode)<select id="scAl" style="width:auto"><option value="0">Off</option><option value="75">75% and up</option><option value="80">80% and up</option><option value="85">85% and up</option><option value="90">90% and up</option></select></label><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8;margin-top:4px">Final alert<select id="scS" style="width:auto"><option value="10">10 s before the candle</option><option value="7">7 s before</option><option value="5">5 s before</option></select></label>
+      <div class="m" id="scst"></div><div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px;align-items:center"><span class="m" style="width:100%">Glance roles (tap to switch · Support counts in the score, Warn only warns):</span><span id="glroles" style="display:contents"></span><span class="m" style="width:100%;margin-top:4px">Bad-signal filters:</span><button data-scf="ga"></button><button data-scf="nw"></button><button data-scf="pa"></button><button data-scf="cr"></button></div><div class="m" id="scfr" style="white-space:pre-line"></div></div>
       <div id="tpw" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">⚡ Trend pause · 15s (Binodex)<select id="tpS" style="width:auto"><option value="0">Off</option><option value="30">On · 30s trades</option><option value="15">On · 15s trades</option></select></label>
       <div class="m">Quick trend, then one candle against it with a wick on the trend side: signal at its close, trade the trend. 1m trend must agree. Open the pair on Binodex's <b>15s</b> chart. Demo first.</div><div class="m" id="tpst"></div></div>
       <div id="w3w" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">🕯 Three wicks · paper test<select id="w3S" style="width:auto"><option value="1">On</option><option value="0">Off</option></select></label>
@@ -2220,6 +2299,12 @@
     $('h').addEventListener('pointerup', () => { drag = null; put('cfg2', cfg); });
     const drawMor = () => { $('morb').style.display = cfg.more ? 'grid' : 'none'; $('mor').textContent = cfg.more ? '▲ Hide results, pairs and settings' : '▼ Show results, pairs and settings'; };
     $('mor').addEventListener('click', () => { cfg.more = !cfg.more; put('cfg2', cfg); drawMor(); }); drawMor();
+    const drawScf = () => { for (const b of root.querySelectorAll('[data-scf]')) { const on = scOn(b.dataset.scf); b.textContent = (on ? '✅ ' : '◻ ') + SCF[b.dataset.scf]; b.style.opacity = on ? 1 : .7; } const r = $('scfr'); if (r) { const t = scFRep(); r.textContent = t ? 'Measured on this setup\'s alerts:\n' + t : 'Off = warn only (⚠ in the message). On = no alert, still measured. Each filter\'s record shows in /glance.'; } };
+    const drawRoles = () => { const el = $('glroles'); if (el) el.innerHTML = GL.map(([g]) => `<button data-glr="${g}">${glRole(g) === 's' ? '👍 Support' : '⚠ Warn'} · ${esc(GLN[g])}</button>`).join(''); };
+    drawRoles(); $('glroles').addEventListener('click', e => { const b = e.target.closest('[data-glr]'); if (!b) return; const g = b.dataset.glr; cfg.glRole = Object.assign({}, GLR0, cfg.glRole || {}, { [g]: glRole(g) === 's' ? 'w' : 's' }); put('cfg2', cfg); drawRoles(); drawScf(); render(); });
+    for (const b of root.querySelectorAll('[data-scf]')) b.addEventListener('click', () => { cfg.scF = Object.assign({}, cfg.scF || {}, { [b.dataset.scf]: !scOn(b.dataset.scf) }); put('cfg2', cfg); drawScf(); });
+    drawScf(); setInterval(drawScf, 15000);
+    $('scS').value = String(scS()); $('scS').addEventListener('change', () => { cfg.scS = +$('scS').value; put('cfg2', cfg); });
     $('scAl').value = String(+cfg.scAl || 0); $('scAl').addEventListener('change', () => { cfg.scAl = +$('scAl').value; put('cfg2', cfg); drawGlp(); });
     $('sca').addEventListener('click', () => { scA = null; drawSc(); });
     $('tpa').addEventListener('click', () => { tpA = null; drawTp(); });
