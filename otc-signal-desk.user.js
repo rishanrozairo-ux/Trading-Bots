@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.19.1
+// @version      2.19.2
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -1681,8 +1681,8 @@
     const d = scl.filter(y => (y.res === 'win' || y.res === 'loss') && y.gl); if (!d.length) return '📊 <b>Score alerts by pattern</b>\nNo results yet.';
     const row = (lab, L) => L.length ? `${lab}: ${wl(L)}` : '';
     const pays = d.filter(x => x.pay).map(x => x.pay), av = pays.length ? pays.reduce((a, b) => a + b, 0) / pays.length : null;
-    const g1 = GL.map(([g]) => row(esc(GLN[g] || g) + ' same way', d.filter(y => y.gl.s.includes(g)))).filter(Boolean);
-    const g2 = GL.map(([g]) => row(esc(GLN[g] || g) + ' against', d.filter(y => y.gl.o.includes(g)))).filter(Boolean);
+    const KS = Object.keys(GLN), g1 = KS.map(g => row(esc(GLN[g] || g) + ' same way', d.filter(y => y.gl.s.includes(g)))).filter(Boolean);
+    const g2 = KS.map(g => row(esc(GLN[g] || g) + ' against', d.filter(y => y.gl.o.includes(g)))).filter(Boolean);
     const ck = {}; for (const y of d) for (const c of y.chk || []) { if (c.startsWith('·')) continue; const k = c.slice(2) + (c.startsWith('✓') ? ' ✓' : ' ✗'); (ck[k] = ck[k] || []).push(y); }
     return `📊 <b>Score alerts by pattern</b> (${d.length} results${av ? ', break-even ' + pct(be(av)) : ''})\n<b>Glance, same way</b>\n${g1.join('\n') || 'none yet'}\n<b>Glance, against</b>\n${g2.join('\n') || 'none yet'}\n${row('No pattern', d.filter(y => !y.gl.s.length && !y.gl.o.length))}\n<b>Checks</b> (✓ passed, ✗ failed)\n${Object.keys(ck).sort().map(k => row(esc(k), ck[k])).join('\n')}\n<i>Small numbers mean little: wait for 30+ results on a pattern before trusting it.</i>`;
   }
@@ -1808,7 +1808,27 @@
     const mid = (u + lo) / 2, sd = (u - mid) / 2, z = (c - mid) / sd, d = z < -2 ? 1 : z > 2 ? -1 : 0;
     return { d, z, ok: d !== 0 && (!FD || d === FD), sc: Math.abs(z) >= 3 ? 5 : 4 };
   }
-  const GL = [['pw', 'Long-wick pin bar', glPin], ['dr', 'Double rejection', judgeDR], ['rn', 'Round-number rejection', judgeRN], ['bc', 'Big candle (pullback)', glBC], ['bb', 'Bollinger stretch', glBB]];
+  // 2.19.2: swing-level touch and RSI hook replace big candle and Bollinger stretch. With the score's checks (trend up,
+  // RSI 50-75, MACD up for a CALL) those two could almost never agree with a signal, and a strong push made them say "against".
+  // Swing-level touch: the last two 1m candles touched a known swing level (within 0.3 ATR) and this candle turns away
+  // from it (closes that way, or its wick toward the level is at least its body). Same test as the bounce check.
+  function glSW(a, i, I) {
+    let J = { ok: false };
+    for (const d of (FD ? [FD] : [1, -1])) { const b = bounce(I, i, d); if (b.ok) { const o = I.o[i], c = I.c[i], body = Math.abs(c - o), wk = d > 0 ? Math.min(o, c) - I.l[i] : I.h[i] - Math.max(o, c);
+      J = { d, ok: true, L: b.lvl, sc: wk >= body ? 5 : 4 }; break; } }
+    return J;
+  }
+  // RSI hook: fast RSI (7) pulled back 15+ points from its peak of the candles before (the dip) in the last 3 candles, and
+  // now turns back by 3+. Measured from its own peak, not fixed levels: with the score's RSI 50-75 for a CALL, fixed 35/65
+  // levels could almost never agree (simulated: 0.3% agree, 30% against; this way 13% agree, 16% against)
+  function glRH(a, i, I) {
+    const r = I.r7 || (I.r7 = rsi(I.c, 7)); if (!(i >= 7) || [0, 1, 2, 3, 4, 5, 6].some(k => isNaN(r[i - k]))) return { ok: false };
+    const w = [r[i - 1], r[i - 2], r[i - 3]], pre = [r[i - 3], r[i - 4], r[i - 5], r[i - 6]], pk = Math.max(...pre), tr = Math.min(...pre); let J = { ok: false };
+    for (const d of (FD ? [FD] : [1, -1])) { const mv = d > 0 ? pk - Math.min(...w) : Math.max(...w) - tr, ok = mv >= 15 && (d > 0 ? r[i] - r[i - 1] : r[i - 1] - r[i]) >= 3;
+      if (ok) { J = { d, ok, from: d > 0 ? Math.min(...w) : Math.max(...w), now: r[i], sc: mv >= 25 ? 5 : 4 }; break; } }
+    return J;
+  }
+  const GL = [['pw', 'Long-wick pin bar', glPin], ['dr', 'Double rejection', judgeDR], ['rn', 'Round-number rejection', judgeRN], ['sw', 'Swing-level touch', glSW], ['rh', 'RSI hook', glRH]];
   let glC = { k: '', v: null };
   // 2.15.5: every pattern must END on the current candle: the forming candle once it is 30 s old (55 s at the final
   // answer, 5 s before the next candle), else the candle that just closed. Double rejection = the candle before + this
@@ -1826,6 +1846,8 @@
         for (const d of [1, -1]) { let J = null; FD = d; try { J = fn(a, i, I); } catch (e) {} finally { FD = 0; } if (J && (g === 'rn' ? J.C[0].ok && J.C[1].ok : J.ok)) { let strong = J.sc >= 5, ln = '';
               if (g === 'pw') ln = 'wick ' + J.x.toFixed(1) + '× a normal candle';
               else if (g === 'bb') { ln = 'close ' + Math.abs(J.z).toFixed(1) + ' sd ' + (J.z < 0 ? 'below' : 'above') + ' the middle, outside the ' + (J.z < 0 ? 'lower' : 'upper') + ' band → pullback'; strong = Math.abs(J.z) >= 3; }
+              else if (g === 'sw') ln = 'touched swing level ' + px(a, J.L) + ', turning ' + (d > 0 ? 'up' : 'down');
+              else if (g === 'rh') ln = 'RSI 7 ' + J.from.toFixed(0) + ' → ' + J.now.toFixed(0) + ', turning ' + (d > 0 ? 'up' : 'down');
               else if (g === 'bc') ln = 'body ' + J.x.toFixed(1) + '× a normal candle, ' + (d > 0 ? 'red' : 'green') + ' → pullback';
               else if (g === 'en') ln = (J.full ? 'covers the whole candle before' : 'covers the body before') + ' · body ' + J.x.toFixed(1) + '× a normal candle';
               else if (g === 'rn' || g === 'dr') { const { st, pt } = stepOf(a, I, i), at = I.at[i] || I.at[i - 1] || 0, L = J.L, R0 = Math.round(L / st) * st, on = Math.abs(L - R0) <= Math.max(2 * pt, 0.12 * at) + pt * 0.01;
@@ -1839,7 +1861,7 @@
   // one clear line: chart patterns AGAINST your signal (or with it)
   function glWarn(gl, dir) {
     if (!gl) return '';
-    const nm = g => ({ bb: 'Bollinger stretch', en: 'Engulfing', pw: 'Long-wick pin bar', dr: 'Double rejection', rn: 'Round-number rejection', bc: 'Big candle' })[g], arrow = d => d > 0 ? '▲ CALL' : '▼ PUT';
+    const nm = g => ({ bb: 'Bollinger stretch', en: 'Engulfing', pw: 'Long-wick pin bar', dr: 'Double rejection', rn: 'Round-number rejection', bc: 'Big candle', sw: 'Swing-level touch', rh: 'RSI hook' })[g], arrow = d => d > 0 ? '▲ CALL' : '▼ PUT';
     if (gl.o.length) return `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#3a2a00;border:2px solid #ffb74a;color:#ffd84a;font-weight:800">⚠ Chart says the opposite: ${gl.o.map(nm).join(', ')} → ${arrow(-dir)}. Think twice before you take it.</div>`;
     if (gl.s.length) return `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#0d3b2c;border:2px solid #2fd3a0;color:#bff5df;font-weight:700">👍 Chart agrees: ${gl.s.map(nm).join(', ')} → ${arrow(dir)}</div>`;
     return '';
@@ -1871,7 +1893,7 @@
   // what the glance says about one signal: patterns pointing the same way, and the opposite way (null = not enough candles)
   function glTag(n, dir) { const G = glance(n); if (!G || G.wait != null) return null; const s = [], o = [];
     for (const x of G.out) if (x.hit) (x.hit.d === dir ? s : o).push(x.g); return { s, o }; }
-  const GLN = { bb: 'Bollinger stretch', en: 'Engulfing', pw: 'Long-wick pin bar', dr: 'Double rejection', rn: 'Round number', bc: 'Big candle' };
+  const GLN = { pw: 'Long-wick pin bar', dr: 'Double rejection', rn: 'Round number', sw: 'Swing-level touch', rh: 'RSI hook', bb: 'Bollinger stretch (retired)', bc: 'Big candle (retired)', en: 'Engulfing (retired)' };
   const glGrp = gl => !gl ? 'un' : gl.s.length && !gl.o.length ? 'same' : gl.o.length && !gl.s.length ? 'opp' : gl.s.length ? 'mixed' : 'none';
   const glTxt = gl => !gl ? 'not enough 1m candles' : glGrp(gl) === 'none' ? 'no pattern' : [gl.s.length ? 'same way: ' + gl.s.map(g => GLN[g]).join(', ') : '', gl.o.length ? 'opposite: ' + gl.o.map(g => GLN[g]).join(', ') : ''].filter(Boolean).join(' · ');
   // results by what the glance said: same way / opposite / no pattern
