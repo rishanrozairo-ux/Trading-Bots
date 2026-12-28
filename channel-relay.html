@@ -2356,12 +2356,16 @@ function hRes(t0){   // a result post: win / loss / draw, the martingale step, a
  const t=String(t0).replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF\u0640\u064B-\u065F\u0670]/g,'').normalize('NFKC').replace(/\b(win|won|profit)\s*\(?\s*([1-4])\s*\)?(?![:.]?\d)/gi,'$1 $2'),raw=String(t0).replace(/\s+/g,' ').trim().slice(0,90);
  const c=t.replace(/\b(win|success|loss|lose)\s*(rate|ratio|%)[^\n]*/gi,'');const w=c.match(/\b(win|won|profit|loss|lose|lost|doji|draw|refund)\b|✅|❌|☑|ربح|خسارة|خسر|تعادل/i);if(!w)return null;
  const both=/✅|☑/.test(c)&&/❌/.test(c);if(both&&((c.match(/✅|☑|❌|✔/g)||[]).length>=3||/\d\s*%|%\s*\d/.test(c)))return null;   // a daily summary (wins and losses counted together), not one result
- const r=/doji|draw|refund|تعادل/i.test(w[0])?'D':/loss|lose|lost|❌|خسارة|خسر/i.test(w[0])?'L':'W';
+ // reader v4: a result WORD decides before the marks. Some channels start every result line with a ✅ label icon,
+ // loss posts too ("✅ النتيجة: خسارة (Loss) 🔴❌"), which v3 read as "first lost, gale won"
+ const wd=c.match(/\b(win|won|profit|loss|lose|lost|doji|draw|refund)\b|ربح|خسارة|خسر|تعادل/i),w0=wd?wd[0]:w[0];
+ const r=/doji|draw|refund|تعادل/i.test(w0)?'D':/loss|lose|lost|❌|خسارة|خسر/i.test(w0)?'L':'W';
  // martingale step: "gale 1", "1st MTG", "✅¹", and (2.18 relay fix) "Win¹" / "Win 2" / Arabic "بالمضاعفة" (with martingale: step 1 unless a number is given)
  const g=c.match(/\b(\d)\s*(?:st|nd|rd|th)?\s*(?:mtg|gale|martingale|mg)\b|\b(?:mtg|gale|martingale|mg)\s*-?\s*(\d)\b/i),sp=c.match(/[✅☑]\s*([¹²³⁴])/)||c.match(/\b(?:win|won|profit)\s*([¹²³⁴])/i)||c.match(/\b(?:win|won)\s*[\^]?\s*([1-4])\b(?![:.]?\d)/i),ar=/مضاعف/.test(c)&&r==='W';
  const pm=c.match(/\b([A-Z]{3})\s*\/?\s*([A-Z]{3})(?![A-Z])/i),tm=c.match(/\b(\d{1,2}):(\d{2})\b/);
  const g0=g?+(g[1]||g[2]):sp?(SUP[sp[1]]||+sp[1]):ar?1:0;   // ❌ and ✅ in one result post: the first trade lost, a gale won
- return{r:both&&r!=='D'?'W':r,raw,g:both&&r!=='D'?Math.max(1,g0):g0,label:c.replace(/\s+/g,' ').trim().slice(0,40),key:pm&&CURS.has(pm[1].toUpperCase())?(pm[1]+pm[2]).toUpperCase():null,hh:tm?+tm[1]:null,mm:tm?+tm[2]:null}}
+ const gw=both&&(wd?r==='W':r!=='D');   // ❌ and ✅ with no result word, or with a win word: the gale won
+ return{r:gw?'W':r,raw,g:gw?Math.max(1,g0):g0,label:c.replace(/\s+/g,' ').trim().slice(0,40),key:pm&&CURS.has(pm[1].toUpperCase())?(pm[1]+pm[2]).toUpperCase():null,hh:tm?+tm[1]:null,mm:tm?+tm[2]:null}}
 function hTime(p,post){let best=null;   // entry time: the channel's clock can be any time zone, the post comes before the entry
  for(let o=-12;o<=14;o+=0.5){const day=Math.floor((post+o*3600)/86400)*86400;for(const dd of [-86400,0,86400]){const T=day+dd+p.hh*3600+p.mm*60+p.ss-o*3600,g=T-post;if(g>=-120&&g<=3600&&(!best||Math.abs(g-120)<Math.abs(best.g-120)))best={T,g}}}return best}
 async function hFetch(c,since,prog){const out=[];let off=0;
