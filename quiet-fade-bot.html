@@ -123,9 +123,20 @@ function log(s){LOG.unshift(hm(now())+' · '+s);LOG=LOG.slice(0,150);put('log',L
 function toast(t){const el=$('#toast');el.textContent=t;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),4000)}
 
 /* ---------- settings ---------- */
-const S=Object.assign({pairs:ALL.filter(p=>p!=='frxEURGBP'),w0:2,w1:4,k:3,dur:15,stake:1,maxn:8,maxl:3,mode:'paper',sound:true,popup:true},get('cfg2',{}));
+const S=Object.assign({pairs:ALL.filter(p=>p!=='frxEURGBP'),w0:2,w1:4,k:3,dur:15,stake:1,maxn:8,maxl:3,plan:'two',sE:true,sL:true,minE:80,minL:70,mode:'paper',sound:true,popup:true},get('cfg2',{}));
 const save=()=>put('cfg2',S);
-const inWindow=t=>{const h=new Date((t+MVT)*1000).getUTCHours();return S.w0<S.w1?h>=S.w0&&h<S.w1:S.w0>S.w1?(h>=S.w0||h<S.w1):false};
+// Deriv blocks forex contracts under 5 hours from 21:00 to 23:59 GMT (02:00-04:59 MVT). Two demo windows instead:
+// EARLY 01:00-01:44 MVT, 15-min trades (backtest 59.5% with the daily limits), skip if payout < 80%;
+// LATE 02:00-04:00 MVT, 5-hour trades (backtest 62.5%, break-even ~58.5%), skip if payout < 70%.
+const inCustom=t=>{const h=new Date((t+MVT)*1000).getUTCHours();return S.w0<S.w1?h>=S.w0&&h<S.w1:S.w0>S.w1?(h>=S.w0||h<S.w1):false};
+const SES={e:{id:'e',name:'Early · 15 min',dur:15,from:60,to:104,bt:'59.5%'},l:{id:'l',name:'Late · 5 hours',dur:300,from:120,to:240,bt:'62.5%'}};
+function sesAt(t){if(S.plan!=='two')return inCustom(t)?{id:'c',name:'Custom',dur:S.dur,min:0}:null;
+ const d=new Date((t+MVT)*1000),m=d.getUTCHours()*60+d.getUTCMinutes();
+ if(S.sE&&m>=SES.e.from&&m<SES.e.to)return Object.assign({min:S.minE},SES.e);
+ if(S.sL&&m>=SES.l.from&&m<SES.l.to)return Object.assign({min:S.minL},SES.l);return null}
+const inWindow=t=>!!sesAt(t);
+const durTxt=m=>m>=60?(m/60)+' h':m+' min';
+const winTxt=()=>S.plan==='two'?[S.sE?'01:00–01:44 15 min':'',S.sL?'02:00–04:00 5 h':''].filter(Boolean).join(' · ')||'both windows off':hh(S.w0)+'–'+hh(S.w1)+' '+S.dur+' min';
 const hh=h=>String(h).padStart(2,'0')+':00';
 
 /* ---------- kill switch, sound ---------- */
@@ -165,25 +176,25 @@ setInterval(()=>send({ping:1}),30000);
 /* ---------- the rule: a close more than k × the average 1m range from EMA 20, inside the window → fade it ---------- */
 function ema(a,p){const k=2/(p+1);let e=a[0];const o=[e];for(let i=1;i<a.length;i++){e=a[i]*k+e*(1-k);o.push(e)}return o}
 function stretch(x){const k=x.k;if(k.length<60)return null;const C=k.map(c=>c.c),E=ema(C,20),A=ema(k.map(c=>c.h-c.l),14),i=k.length-1;if(!A[i])return null;return{z:(C[i]-E[i])/A[i],t:k[i].t,c:C[i],e:E[i],a:A[i]}}
-const todayList=()=>{const d=dayM(now());return TR.filter(x=>dayM(x.t)===d&&x.res!=='none')};
+const todayList=ses=>{const d=dayM(now());return TR.filter(x=>dayM(x.t)===d&&x.res!=='none'&&(!ses||(x.ses||'c')===ses))};
 function onClose(s){const x=P[s],z=stretch(x);x.z=z;if(!z)return;
- if(!inWindow(z.t)||Math.abs(z.z)<=S.k)return;
+ const ss=sesAt(z.t);if(!ss||Math.abs(z.z)<=S.k)return;
  if(now()<x.busy){log(nice(s)+': stretched '+z.z.toFixed(1)+'× again, a trade is still running on it (skipped)');return}
- const T=todayList(),nl=T.filter(o=>o.res==='loss').length;
- if(T.length>=S.maxn){log(nice(s)+': signal skipped, '+S.maxn+' trades already today');return}
- if(S.maxl>0&&nl>=S.maxl){log(nice(s)+': signal skipped, '+S.maxl+' losses already today');return}
- const dir=z.z>0?'PUT':'CALL';x.busy=now()+S.dur*60;
- log(`${nice(s)}: closed ${z.z.toFixed(1)}× ${z.z>0?'above':'below'} EMA 20 → ${dir}`);signal(s,dir,z)}
+ const T=todayList(ss.id),nl=T.filter(o=>o.res==='loss').length;   // the daily limits count each window on its own
+ if(T.length>=S.maxn){log(nice(s)+': signal skipped, '+S.maxn+' trades already today ('+ss.name+')');return}
+ if(S.maxl>0&&nl>=S.maxl){log(nice(s)+': signal skipped, '+S.maxl+' losses already today ('+ss.name+')');return}
+ const dir=z.z>0?'PUT':'CALL';x.busy=now()+ss.dur*60;
+ log(`${nice(s)}: closed ${z.z.toFixed(1)}× ${z.z>0?'above':'below'} EMA 20 → ${dir} · ${ss.name}`);signal(s,dir,z,ss)}
 
 /* ---------- trades ---------- */
 let TR=get('trades',[]);const saveTR=()=>{if(TR.length>3000)TR=TR.slice(-3000);put('trades',TR)};
 function addTr(o){TR.push(o);saveTR();return o}
 function upd(o,ch){Object.assign(o,ch);saveTR()}
 let ovOn=null;
-function alertTrade(o){beep();toast(`${o.dir==='CALL'?'▲ CALL':'▼ PUT'} ${nice(o.s)} · ${o.dur} min · ${o.kind.toUpperCase()}`);
+function alertTrade(o){beep();toast(`${o.dir==='CALL'?'▲ CALL':'▼ PUT'} ${nice(o.s)} · ${durTxt(o.dur)} · ${o.kind.toUpperCase()}`);
  if(!S.popup)return;ovOn=o;$('#ovT').textContent=o.kind==='paper'?'PAPER TRADE':o.kind.toUpperCase()+' TRADE PLACED';$('#ovP').textContent=nice(o.s);
- $('#ovD').innerHTML=o.dir==='CALL'?'<span class="up-t">▲ CALL</span>':'<span class="dn-t">▼ PUT</span>';$('#ovI').textContent=`Stretch ${o.z}× · ${o.dur} min Rise/Fall · $${o.stake}`;$('#ovC').textContent=mmss(o.dur*60);$('#ov').classList.add('show')}
-async function signal(s,dir,z){const base={id:s+':'+z.t,s,dir,t:Math.floor(now()),z:r2(z.z),stake:S.stake,dur:S.dur,kind:'paper',res:null};
+ $('#ovD').innerHTML=o.dir==='CALL'?'<span class="up-t">▲ CALL</span>':'<span class="dn-t">▼ PUT</span>';$('#ovI').textContent=`Stretch ${o.z}× · ${durTxt(o.dur)} Rise/Fall · $${o.stake}`;$('#ovC').textContent=mmss(o.dur*60);$('#ov').classList.add('show')}
+async function signal(s,dir,z,ss){const base={id:s+':'+z.t,s,dir,t:Math.floor(now()),z:r2(z.z),stake:S.stake,dur:ss.dur,ses:ss.id,minp:ss.min||0,kind:'paper',res:null};
  const a=acct();let why='';
  if(S.mode==='auto'){if(killed())why='kill switch on';else if(!a)why='Deriv not connected';else if(a.type==='real'&&!get('realok',false))why='REAL account not allowed'}
  if(S.mode==='auto'&&!why){const o=addTr(Object.assign(base,{kind:a.type,acc:a.id}));alertTrade(o);buyReal(o,a);return}
@@ -191,7 +202,9 @@ async function signal(s,dir,z){const base={id:s+':'+z.t,s,dir,t:Math.floor(now()
 
 async function paper(o){const p=await req({proposal:1,amount:o.stake,basis:'stake',contract_type:o.dir,currency:'USD',duration:o.dur,duration_unit:'m',underlying_symbol:o.s});
  if(p.error||!p.proposal){upd(o,{res:'none',note:'Deriv refused the quote: '+(p.error?p.error.message:'?')});log(nice(o.s)+': no quote: '+(p.error?p.error.message:'?'));return}
- const q=p.proposal,en=+q.spot,t0=+(q.spot_time||now()),pay=+q.payout;upd(o,{en,t0,pay:r2(pay),exp:t0+o.dur*60});
+ const q=p.proposal,en=+q.spot,t0=+(q.spot_time||now()),pay=+q.payout;
+ if(o.minp&&(pay/o.stake-1)*100<o.minp){const pp=Math.round((pay/o.stake-1)*100);upd(o,{res:'none',pay:r2(pay),note:`payout ${pp}% under ${o.minp}%: skipped`});log(`${nice(o.s)}: payout ${pp}% under ${o.minp}% · skipped`);return}
+ upd(o,{en,t0,pay:r2(pay),exp:t0+o.dur*60});
  setTimeout(()=>settlePaper(o),Math.max(1000,(o.exp-now()+3)*1000))}
 async function settlePaper(o){if(o.res)return;const h=await req({ticks_history:o.s,style:'ticks',end:Math.floor(o.exp),count:1});
  const pr=h.history&&h.history.prices;let ex=pr&&pr.length?+pr[pr.length-1]:(P[o.s]&&P[o.s].px);
@@ -206,7 +219,7 @@ async function buyReal(o,a){let ws,done=false;const fail=m=>{if(done)return;done
  ws.onerror=()=>{if(!o.cid)fail('socket error')};
  ws.onclose=()=>{if(!o.cid)fail('socket closed');else if(!o.res){log('Link dropped for #'+o.cid+': checking the result after expiry');setTimeout(()=>checkReal(o,a),Math.max(5000,((o.exp||now())-now()+10)*1000))}};
  ws.onmessage=ev=>{const m=JSON.parse(ev.data);if(m.error){if(!o.cid)fail(m.error.message);return}
-  if(m.msg_type==='proposal'){upd(o,{pay:r2(+m.proposal.payout)});ws.send(JSON.stringify({buy:m.proposal.id,price:m.proposal.ask_price}))}
+  if(m.msg_type==='proposal'){const pp=Math.round((+m.proposal.payout/o.stake-1)*100);if(o.minp&&pp<o.minp){fail(`payout ${pp}% under ${o.minp}% (skipped)`);return}upd(o,{pay:r2(+m.proposal.payout)});ws.send(JSON.stringify({buy:m.proposal.id,price:m.proposal.ask_price}))}
   else if(m.msg_type==='buy'){done=true;upd(o,{cid:m.buy.contract_id,stake:+m.buy.buy_price||o.stake,pay:r2(+m.buy.payout||o.pay),exp:now()+o.dur*60});log(`✅ ${o.kind.toUpperCase()} ${o.dir} ${nice(o.s)} placed #${o.cid} · stake $${o.stake}`);
    ws.send(JSON.stringify({proposal_open_contract:1,contract_id:o.cid,subscribe:1}))}
   else if(m.msg_type==='proposal_open_contract'){const c=m.proposal_open_contract;if(!c)return;if(c.entry_spot&&!o.en)upd(o,{en:+c.entry_spot});
@@ -226,10 +239,10 @@ function modeLine(){const a=acct();if(killed())return['🛑 Kill switch on','st-
  if(!a)return['🤖 Auto · connect Deriv first','st-real'];
  if(a.type==='real'&&!get('realok',false))return['⚠️ REAL not allowed: paper only','st-real'];
  return['🤖 Auto · '+String(a.type).toUpperCase(),a.type==='real'?'st-real':'st-sig']}
-function sessHTML(){const t=now(),o=inWindow(t);let e=Math.floor(t/60)*60+60,i=0;
- if(o){while(inWindow(e)&&i++<1500)e+=60}else{while(!inWindow(e)&&i++<1500)e+=60}
- const T=todayList(),nl=T.filter(x=>x.res==='loss').length,stop=T.length>=S.maxn?`${S.maxn} trades reached today`:S.maxl>0&&nl>=S.maxl?`${S.maxl} losses reached today`:'';
- return`<div class="sess ${o?'open':''}"><div><b>${o?'Quiet window open':'Quiet window closed'}</b><small>${hh(S.w0)}–${hh(S.w1)} Maldives time · ${S.pairs.length} pairs</small></div><div style="text-align:right"><small>${o?'Ends in':'Opens in'}</small><b>${mmss(e-t)}</b></div></div>${stop?`<div class="warn">Stopped for today: ${stop}. New signals are skipped until tomorrow.</div>`:''}`}
+function sessHTML(){const t=now(),o=inWindow(t),cs=sesAt(t);let e=Math.floor(t/60)*60+60,i=0;
+ if(o){while(inWindow(e)&&(sesAt(e)||{}).id===cs.id&&i++<1500)e+=60}else{while(!inWindow(e)&&i++<1500)e+=60}
+ const T=todayList(cs?cs.id:'none'),nl=T.filter(x=>x.res==='loss').length,stop=T.length>=S.maxn?`${S.maxn} trades reached today`:S.maxl>0&&nl>=S.maxl?`${S.maxl} losses reached today`:'';
+ return`<div class="sess ${o?'open':''}"><div><b>${o?'Open: '+cs.name:'Quiet windows closed'}</b><small>${winTxt()} · Maldives time · ${S.pairs.length} pairs${o&&cs.min?' · skip under '+cs.min+'% payout':''}</small></div><div style="text-align:right"><small>${o?'Ends in':'Opens in'}</small><b>${mmss(e-t)}</b></div></div>${stop?`<div class="warn">Stopped for today: ${stop}. New signals are skipped until tomorrow.</div>`:''}`}
 function tradeCard(o){const left=o.exp?o.exp-now():null;
  return`<div class="card hot" data-d="${esc(o.s)}"><div class="row">${logo(o.s,o.dir)}<div style="flex:1"><div class="pair">${nice(o.s)} <span class="${o.dir==='CALL'?'up-t':'dn-t'}" style="font-size:13px">${o.dir}</span></div><div style="font-size:12px"><span class="status ${o.kind==='real'?'st-real':'st-run'}">${esc(String(o.kind).toUpperCase())}${o.cid?' #'+esc(o.cid):''}</span> <span class="mut">stretch ${o.z}× · $${o.stake}${o.pay?' → pays $'+o.pay:''}</span></div></div><div class="conf"><span>${left==null?'getting quote':'ends in'}</span><div class="cd" style="font-size:22px">${left==null?'…':mmss(left)}</div></div></div></div>`}
 function pairCard(s){const x=P[s];if(!x)return'';const z=x.z,busy=now()<x.busy,open=inWindow(now());
@@ -242,13 +255,13 @@ function scanHTML(){const t=now(),[ml,mc]=modeLine(),R=running(),ps=S.pairs.filt
   (R.length?`<div class="lbl">RUNNING (${R.length})</div>`+R.map(tradeCard).join(''):'')+
   `<div class="lbl">STRETCH FROM EMA 20 (× AVERAGE 1M RANGE)</div>`+
   (!S.pairs.length?'<div class="card empty">No pairs chosen. Pick some in the Pairs tab.</div>':!pubOK?'<div class="card empty">Connecting to Deriv\'s price feed…</div>':ps.map(pairCard).join(''))+
-  `<p class="disc">A trade fires when a 1-minute candle closes beyond ±${S.k}× inside the window: above → PUT, below → CALL, ${S.dur} min. One trade per pair at a time. Max ${S.maxn} trades and ${S.maxl||'no limit on'} losses a day.</p>`}
+  `<p class="disc">A trade fires when a 1-minute candle closes beyond ±${S.k}× inside a window: above → PUT, below → CALL. ${S.plan==='two'?'Early window: 15 min trades, skipped if Deriv pays under '+S.minE+'%. Late window: 5-hour trades (Deriv allows nothing shorter then), skipped under '+S.minL+'%.':S.dur+' min trades.'} One trade per pair at a time. Max ${S.maxn} trades and ${S.maxl||'no limit on'} losses a day in each window.</p>`}
 function pairsHTML(){return`<h1>Pairs</h1><div class="sub"><span>Tap a pair to scan or skip it</span><span>${S.pairs.length} of ${ALL.length} chosen</span></div>
  <div class="card"><div class="pc">${ALL.map(s=>`<button data-pair="${s}" style="${pcol(s)}" class="${S.pairs.includes(s)?'on':''}">${logo(s)}${nice(s)}</button>`).join('')}</div>
  <div class="row" style="margin-top:12px;gap:6px;flex-wrap:wrap"><button class="status toggle st-w" id="pBest">Best 12</button><button class="status toggle st-w" id="pAll">All 13</button><button class="status toggle st-w" id="pNone">None</button></div></div>`}
 function statBlock(L){const d=L.filter(x=>x.res==='win'||x.res==='loss'),w=d.filter(x=>x.res==='win').length,pr=d.filter(x=>x.pay&&x.stake).map(x=>x.pay/x.stake-1),avg=pr.length?pr.reduce((a,b)=>a+b,0)/pr.length:.85,be=100/(1+avg),wr=d.length?w/d.length*100:0,pl=d.reduce((v,x)=>v+(x.pl||0),0);return{n:d.length,w,l:d.length-w,wr,be,avg,pl}}
 function resultsHTML(){const kinds=['paper','demo','real'].filter(k=>TR.some(x=>x.kind===k));const sel=kinds.includes(resK)?resK:kinds[0]||'paper',L=TR.filter(x=>x.kind===sel),b=statBlock(L);
- const verdict=b.n<50?['Collecting data','mut',`Wait for at least 50 results (${b.n} so far) before judging. The backtest says about 2 in 3 should win.`]:b.wr>b.be?['Edge holds so far','up-t',`Win rate ${b.wr.toFixed(1)}% is above break-even ${b.be.toFixed(1)}% at Deriv's actual payout.`]:['Below break-even','dn-t',`Win rate ${b.wr.toFixed(1)}% is under break-even ${b.be.toFixed(1)}%. Stop and review before trading real money.`];
+ const verdict=b.n<50?['Collecting data','mut',`Wait for at least 50 results (${b.n} so far) before judging. The backtest: early window ${SES.e.bt}, late window ${SES.l.bt}, each against its own break-even (see By window).`]:b.wr>b.be?['Edge holds so far','up-t',`Win rate ${b.wr.toFixed(1)}% is above break-even ${b.be.toFixed(1)}% at Deriv's actual payout.`]:['Below break-even','dn-t',`Win rate ${b.wr.toFixed(1)}% is under break-even ${b.be.toFixed(1)}%. Stop and review before trading real money.`];
  const byP=[...new Set(L.map(x=>x.s))].map(s=>[s,statBlock(L.filter(x=>x.s===s))]).filter(([,x])=>x.n).sort((a,c)=>c[1].n-a[1].n);
  const tb=statBlock(todayList().filter(x=>x.kind===sel));
  return`<h1>Results</h1><div class="sub"><span>Every trade, settled at Deriv's price</span></div>
@@ -256,8 +269,10 @@ function resultsHTML(){const kinds=['paper','demo','real'].filter(k=>TR.some(x=>
  <div class="card"><div class="${verdict[1]}" style="font-size:20px;font-weight:800">${verdict[0]}</div><p class="mut" style="font-size:13px;margin:4px 0 0">${verdict[2]}</p></div>
  <div class="lbl">${sel.toUpperCase()} · ALL TIME</div><div class="card"><div class="stats"><div><b class="up-t">${b.w}</b><small class="mut">Wins</small></div><div><b class="dn-t">${b.l}</b><small class="mut">Losses</small></div><div><b>${b.wr.toFixed(1)}%</b><small class="mut">Win rate</small></div><div><b class="${b.pl>=0?'up-t':'dn-t'}">${b.pl>=0?'+':''}${b.pl.toFixed(2)}</b><small class="mut">P/L $</small></div></div>
  <p class="mut" style="font-size:13px;margin:10px 0 0">Average payout ${Math.round(b.avg*100)}% → break-even ${b.be.toFixed(1)}%. Today: ${tb.w}W ${tb.l}L, ${tb.pl>=0?'+':''}${tb.pl.toFixed(2)}.</p></div>
+ ${(()=>{const W=[['e','Early · 15 min',SES.e.bt],['l','Late · 5 hours',SES.l.bt],['c','Custom / older','']].map(([k,n,bt])=>[n,bt,statBlock(L.filter(x=>(x.ses||'c')===k))]).filter(([,,x])=>x.n);
+   return W.length?`<div class="lbl">BY WINDOW</div><div class="card"><table><tr><th>Window</th><th>W–L</th><th>Win rate</th><th>Break-even</th><th>P/L $</th></tr>${W.map(([n,bt,x])=>`<tr><td>${n}${bt?`<br><small class="mut">backtest ${bt}</small>`:''}</td><td>${x.w}–${x.l}</td><td class="${x.wr>x.be?'up-t':'dn-t'}">${x.wr.toFixed(1)}%</td><td>${x.be.toFixed(1)}%</td><td class="${x.pl>=0?'up-t':'dn-t'}">${x.pl>=0?'+':''}${x.pl.toFixed(2)}</td></tr>`).join('')}</table><p class="mut" style="font-size:12px;margin:6px 0 0">Each window has its own payout, so its own break-even. Judge each after 50+ results.</p></div>`:''})()}
  ${byP.length?`<div class="lbl">BY PAIR</div><div class="card"><table><tr><th>Pair</th><th>W–L</th><th>Win rate</th><th>P/L $</th></tr>${byP.map(([s,x])=>`<tr><td>${nice(s)}</td><td>${x.w}–${x.l}</td><td class="${x.wr>x.be?'up-t':'dn-t'}">${x.wr.toFixed(1)}%</td><td class="${x.pl>=0?'up-t':'dn-t'}">${x.pl>=0?'+':''}${x.pl.toFixed(2)}</td></tr>`).join('')}</table></div>`:''}
- <div class="lbl">HISTORY</div>${L.length?L.slice(-60).reverse().map(o=>`<div class="card row" data-d="${esc(o.s)}">${arrow(o.dir)}<div style="flex:1"><div class="pair">${nice(o.s)} <span class="${o.dir==='CALL'?'up-t':'dn-t'}" style="font-size:13px">${o.dir}</span></div><div class="mut" style="font-size:12px">${dayM(o.t).slice(5)} ${hm(o.t)} · ${o.dur}m · ${o.z}× · ${o.en??''}${o.ex!=null?' → '+o.ex:''}${o.note?' · '+esc(o.note):''}</div></div><span class="status" style="background:#241e10;color:${o.res==='win'?'var(--up)':o.res==='loss'?'var(--dn)':'var(--mut)'}">${o.res==='win'?'WIN +'+o.pl:o.res==='loss'?'LOSS '+o.pl:o.res==='none'?'NONE':'…'}</span></div>`).join(''):'<div class="card empty">No trades yet. Signals come only in the quiet window.</div>'}
+ <div class="lbl">HISTORY</div>${L.length?L.slice(-60).reverse().map(o=>`<div class="card row" data-d="${esc(o.s)}">${arrow(o.dir)}<div style="flex:1"><div class="pair">${nice(o.s)} <span class="${o.dir==='CALL'?'up-t':'dn-t'}" style="font-size:13px">${o.dir}</span></div><div class="mut" style="font-size:12px">${dayM(o.t).slice(5)} ${hm(o.t)} · ${durTxt(o.dur)} · ${o.z}× · ${o.en??''}${o.ex!=null?' → '+o.ex:''}${o.note?' · '+esc(o.note):''}</div></div><span class="status" style="background:#241e10;color:${o.res==='win'?'var(--up)':o.res==='loss'?'var(--dn)':'var(--mut)'}">${o.res==='win'?'WIN +'+o.pl:o.res==='loss'?'LOSS '+o.pl:o.res==='none'?'NONE':'…'}</span></div>`).join(''):'<div class="card empty">No trades yet. Signals come only in the quiet window.</div>'}
  ${TR.length?'<button class="btn ghost" id="csv">Export CSV</button><button class="btn ghost" id="clr">Clear finished results</button>':''}
  <div class="lbl">ACTIVITY LOG</div><div class="card log">${LOG.length?LOG.slice(0,60).map(x=>`<div>${esc(x)}</div>`).join(''):'<div>Nothing yet.</div>'}</div>`}
 function accountHTML(){const a=acct();
@@ -277,9 +292,12 @@ function accountHTML(){const a=acct();
 function settingsHTML(){const sl=(id,label,sub,min,max,step,val,unit='')=>`<div class="set"><span>${label}${sub?`<br><small class="mut">${sub}</small>`:''}</span><span style="white-space:nowrap"><input type="range" min="${min}" max="${max}" step="${step}" value="${val}" data-k="${id}"> <b id="v_${id}">${unit===':00'?String(val).padStart(2,'0'):val}</b>${unit}</span></div>`;
  const tg=(id,label,sub)=>`<div class="set"><span>${label}${sub?`<br><small class="mut">${sub}</small>`:''}</span><button class="status toggle ${S[id]?'st-sig':'st-w'}" data-tg="${id}">${S[id]?'ON':'OFF'}</button></div>`;
  return`<div id="setv"><h1>Settings</h1>
- <div class="lbl">QUIET WINDOW (MALDIVES TIME)</div><div class="card">${sl('w0','Opens at','Hour, MVT',0,23,1,S.w0,':00')}${sl('w1','Closes at','Hour, MVT (tested: 02:00–04:00)',0,23,1,S.w1,':00')}</div>
- <div class="lbl">RULE (KEEP AS TESTED)</div><div class="card">${sl('k','Stretch needed','× average 1m range from EMA 20 (tested: 3)',2,5,.5,S.k,'×')}${sl('dur','Trade length','Minutes, Rise/Fall (Deriv minimum 15; tested: 15)',15,60,5,S.dur,'m')}</div>
- <div class="lbl">DAILY LIMITS (PAPER AND AUTO)</div><div class="card">${sl('maxn','Max trades a day','',1,30,1,S.maxn)}${sl('maxl','Stop after this many losses','0 = no loss limit',0,10,1,S.maxl)}</div>
+ <div class="lbl">WINDOWS (MALDIVES TIME)</div><div class="seg"><button data-plan="two" class="${S.plan==='two'?'on':''}">Two demo windows</button><button data-plan="custom" class="${S.plan!=='two'?'on':''}">Custom</button></div>
+ ${S.plan==='two'?`<div class="card">${tg('sE','Early · 01:00–01:44 · 15 min','Backtest 59.5% with the daily limits')}${sl('minE','Skip if payout under','% (break-even 55.6% at 80%)',60,95,1,S.minE,'%')}${tg('sL','Late · 02:00–04:00 · 5 hours','Backtest 62.5%; Deriv allows nothing shorter in these hours')}${sl('minL','Skip if payout under','% (break-even 58.8% at 70%)',55,95,1,S.minL,'%')}</div>
+ <p class="disc">Deriv does not sell forex contracts under 5 hours from 02:00 to 04:59 Maldives time (21:00–23:59 GMT). The 15-minute fade that tested 72% falls there, so it cannot be traded on Deriv. Both windows here are thin edges: run them on demo first.</p>`
+ :`<div class="card">${sl('w0','Opens at','Hour, MVT',0,23,1,S.w0,':00')}${sl('w1','Closes at','Hour, MVT',0,23,1,S.w1,':00')}${sl('dur','Trade length','Minutes, Rise/Fall (Deriv minimum 15; under 300 is refused 02:00–04:59 MVT)',15,300,5,S.dur,'m')}</div>`}
+ <div class="lbl">RULE (KEEP AS TESTED)</div><div class="card">${sl('k','Stretch needed','× average 1m range from EMA 20 (tested: 3)',2,5,.5,S.k,'×')}</div>
+ <div class="lbl">DAILY LIMITS (EACH WINDOW)</div><div class="card">${sl('maxn','Max trades a day','',1,30,1,S.maxn)}${sl('maxl','Stop after this many losses','0 = no loss limit',0,10,1,S.maxl)}</div>
  <div class="lbl">ALERTS</div><div class="card">${tg('sound','Sound and vibration','On each new trade')}${tg('popup','Big pop-up','On each new trade')}</div>
  <p class="disc">Keep this page open with the screen on during the window (the screen is kept awake while the page is visible). Phones may pause pages in the background.</p></div>`}
 function renderDet(){const x=P[detSym];if(!x){closeDet();return}
@@ -319,6 +337,7 @@ document.addEventListener('click',e=>{const T=e.target;
  if(T.id==='pAll'||T.id==='pBest'||T.id==='pNone'){S.pairs=T.id==='pAll'?ALL.slice():T.id==='pBest'?ALL.filter(p=>p!=='frxEURGBP'):[];save();subscribeAll();render();return}
  const dd=T.closest('[data-d]');if(dd){openDet(dd.dataset.d);return}
  const rk=T.closest('[data-rk]');if(rk){resK=rk.dataset.rk;render();return}
+ const pl=T.closest('[data-plan]');if(pl){S.plan=pl.dataset.plan;save();redraw();return}
  const md=T.closest('[data-mode]');if(md){S.mode=md.dataset.mode;save();log(S.mode==='auto'?'Mode: auto-trade':'Mode: paper test');redraw();return}
  const tg=T.closest('[data-tg]');if(tg){const k=tg.dataset.tg;S[k]=!S[k];save();tg.textContent=S[k]?'ON':'OFF';tg.className='status toggle '+(S[k]?'st-sig':'st-w');return}
  if(T.id==='rem'){const on=!get('rem',false);put('rem',on);if(on&&PAT)put('pat',PAT);if(!on)LS.removeItem(K+'pat');redraw();return}
