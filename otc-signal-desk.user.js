@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.20.6
+// @version      2.20.7
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -1915,6 +1915,17 @@
     if (k === 'wait' && now < man.T + 3) return card('solid #7a8a93', '#1d2529', `<div style="font-size:18px;font-weight:900;color:#ffd84a">✖ NO ANSWER</div><div class="m">${nice(man.a)}: not enough 1m candles. Skip it.</div>`);
     return '';
   }
+  // 2.20.7: the card under the candle counter (Score and Manual): waiting -> get ready / checking -> skip, signal or strong
+  function drawCard() {
+    const el = $('card'); if (!el) return;
+    const on = cfg.mode === 'score' || cfg.mode === 'man'; if ($('sig')) $('sig').style.display = on ? 'none' : '';
+    if (!on) { if (el.innerHTML) el.innerHTML = ''; return; }
+    let h = cfg.mode === 'score' ? sigBox() : manBox();
+    if (!h) { const n = Object.keys(A).filter(isLive).length;
+      h = `<div style="border:2px solid #1b4a5c;border-radius:12px;padding:12px 8px;margin-bottom:8px;text-align:center;background:#0b3040"><div style="font-size:20px;font-weight:900;color:#e6f4f8">${cfg.mode === 'score' ? '⏳ Waiting for a signal' : '✋ Waiting for your signal'}</div>` +
+        `<div class="m">${cfg.mode === 'score' ? (+cfg.scAl ? `${n} pair${n === 1 ? '' : 's'} watched · alert at ${cfg.scAl}%+ · get ready from 30 s before the candle` : 'Pick a score level (bottom left) to get alerts') : 'Press ▲ UP or ▼ DOWN below, or a channel signal arrives: the check starts here'}</div></div>`; }
+    if (el.dataset.h !== h) { el.innerHTML = h; el.dataset.h = h; }
+  }
   function sigBox() {
     const now = qNow(), out = [];
     for (const n of Object.keys(scPre)) { const p = scPre[n];
@@ -2194,13 +2205,13 @@
   }
   // left column: the chart glance for the pair (manual: your pressed signal, frozen after FINAL)
   function drawGlp() {
-    if (!root) return; const g = $('glp'); if (!g) return;
+    if (!root) return; const g = $('glp'); if (!g) return; try { drawCard(); } catch (e) {}
     { const tl = $('tmst'); if (tl) tl.innerHTML = tmLine(); }
     { const st = $('scst'); if (st) st.textContent = (cfg.mode === 'score' && +cfg.scAl ? `On: get ready from 30 s before the candle, final alert ${scS()} s before it, for a pair open in this tab at ${cfg.scAl}%+. ` : cfg.mode === 'score' ? 'Pick a level to get alerts. ' : 'Used in 📊 Score mode only: alerts and Telegram when a pair open in this tab reaches this score. A glance only (4-year USD/CAD test: 80%+ won 49%): try it on demo. ') + scAlStats(); }
     const head = n => `<div style="font-size:16px;font-weight:800;margin-bottom:4px">${n ? nice(n) : 'No pair yet'}${n && payOf(n) ? ` <span class="m">${payOf(n)}%</span>` : ''}</div>`;
     if (cfg.mode === 'man' && man && man.a === sel && !manNote && A[man.a]) { const rec = man.frozen ? manl.find(y => y.id === man.id) || {} : null;
-      g.innerHTML = head(man.a) + manBox() + scoreHTML(man.a, man.dir, rec ? scoreOf(rec.chk, rec.gl) : undefined) + glanceHTML(man.a, man.dir, rec ? rec.glv : null); }
-    else if (sel && isLive(sel)) g.innerHTML = head(sel) + (cfg.mode === 'score' ? sigBox() + scoreHTML(sel, 0) + glanceHTML(sel, 0) : cfg.mode === 'man' ? manBox() + glanceHTML(sel, 0) + scoreHTML(sel, 0) : glanceHTML(sel, 0) + scoreHTML(sel, 0));
+      g.innerHTML = head(man.a) + scoreHTML(man.a, 0) + glanceHTML(man.a, man.dir, rec ? rec.glv : null); }   // 2.20.7: both score boxes, like Score mode
+    else if (sel && isLive(sel)) g.innerHTML = head(sel) + (cfg.mode === 'score' || cfg.mode === 'man' ? scoreHTML(sel, 0) + glanceHTML(sel, 0) : glanceHTML(sel, 0) + scoreHTML(sel, 0));
     else g.innerHTML = head(sel) + `<div class="m">Open a pair's chart in Quotex (1m) to see the chart glance here.</div>`;
   }
 
@@ -2330,6 +2341,7 @@
 </div>
     <div class="rc">
     <div class="cd" id="cd"></div>
+    <div id="card"></div>
     <div id="tpa" style="display:none;border:3px solid #ffd84a;border-radius:12px;padding:8px 10px;cursor:pointer;background:#0b3040"></div>
     <div id="scr" style="display:none;border:2px dashed #ffd84a;border-radius:12px;padding:8px 10px;background:#2a2a10;text-align:center"></div>
     <div id="sca" style="display:none;border:3px solid #2fd3a0;border-radius:12px;padding:8px 10px;display:none;gap:3px;cursor:pointer;background:#0b3040"></div>
