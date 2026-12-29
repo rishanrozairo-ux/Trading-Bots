@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.20.3
+// @version      2.20.4
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -372,7 +372,7 @@
   // the Telegram channel signals whose pair is open (checked) in this tab, with PROCEED / SKIP and the result; Bot and Score
   // send their alerts as before. Replies to your Telegram commands (Pair list, /pairs …) always work.
   function setAway(on) { cfg.away = !!on; put('cfg2', cfg); drawMode(); }
-  const tgA = (t, kb) => cfg.away ? tgSend(t, kb) : Promise.resolve();
+  const tgA = (t, kb, ex) => cfg.away ? tgSend(t, kb, ex) : Promise.resolve();
   function drawMode() { if (!root) return; { const w = $('awy'); if (w) { w.textContent = cfg.away ? '📱 Phone on' : '📵 Phone off'; w.className = cfg.away ? 'awy' : ''; } } for (const x of root.querySelectorAll('[data-mode]')) x.className = x.dataset.mode === cfg.mode ? 'on ' + cfg.mode : ''; const b = $('md'); b.className = 'md ' + cfg.mode; b.textContent = cfg.mode === 'man' ? '✋ Manual' : cfg.mode === 'score' ? '📊 Score' : '🤖 Bot trades'; const mb = $('man'); if (mb) mb.style.display = cfg.mode === 'man' ? '' : 'none'; const bs = $('bst'); if (bs) { bs.style.display = 'none'; $('bStep').value = String(+cfg.bStep || 0); $('bstm').innerHTML = +cfg.bStep ? (cfg.mode === 'bot' ? 'Bot: pin bar wick across 2+ of these lines, closing beyond the nearest; double rejection on one of them; both with the 5m trend. ' : '') + 'The glance and its mini chart use these lines too. Change it when you switch pairs.' : '<span style="color:#ffd84a">Set this to the gap between your chart\'s price lines (e.g. 0.92000 → 0.92050 = 50 pts). Auto guesses from the candle size.</span>'; } const sg = $('sig'); if (sg) sg.style.display = cfg.mode === 'man' ? 'none' : ''; }
   function drawClock() {
     if (!root) return; const el = $('clk'); if (!el) return;
@@ -1127,8 +1127,8 @@
   }
   // 2.20.1: how late messages reach Telegram (its own arrival stamp minus the moment the Desk sent it, on Quotex's clock)
   const TM = { lags: [], gaps: [], last: 0 };
-  const tgSend = (text, kb) => { const t0 = qNow(); return tgSend0(text, kb).then(r => { if (r && r.date) { TM.lags.push([Date.now(), r.date - t0]); if (TM.lags.length > 30) TM.lags.shift(); } return r; }); };
-  const tgSend0 = (text, kb) => cfg.tgChat ? tgCall('sendMessage', Object.assign({ chat_id: cfg.tgChat, text, parse_mode: 'HTML', disable_web_page_preview: true }, kb ? { reply_markup: kb } : {})).catch(() => {}) : Promise.resolve();
+  const tgSend = (text, kb, ex) => { const t0 = qNow(); return tgSend0(text, kb, ex).then(r => { if (r && r.date) { TM.lags.push([Date.now(), r.date - t0]); if (TM.lags.length > 30) TM.lags.shift(); } return r; }); };
+  const tgSend0 = (text, kb, ex) => cfg.tgChat ? tgCall('sendMessage', Object.assign({ chat_id: cfg.tgChat, text, parse_mode: 'HTML', disable_web_page_preview: true }, kb ? { reply_markup: kb } : {}, ex || {})).catch(() => {}) : Promise.resolve();
 
   // leader: the window that talks to Telegram (takes over if the leader goes quiet for 75 s)
   function tgBeat() {
@@ -1637,7 +1637,7 @@
       if (skip) { if (pr) { pr.no = 'vetoed: ' + fb.filter(k => scOn(k)).map(k => SCF[k]).join(', '); pr.noAt = qNow(); } if (tgLead && cfg.tgChat && cfg.tgSig) { const G = rec.gl, wa = G ? G.o.filter(g => glRole(g) === 'w').map(g => GLN[g]) : [];
         tgA(`🟡✖️ <b>NO SIGNAL: ${d > 0 ? 'CALL' : 'PUT'} ${esc(nice(n))}</b> · score ${S.pct}% · do not enter at ${hms(T)}\nVetoed: ${esc(fb.filter(k => scOn(k)).map(k => k === 'ga' && wa.length ? SCF[k] + ' (' + wa.join(', ') + ')' : SCF[k]).join(', '))}${pr ? '' : '\n<i>Measured anyway, to check the veto.</i>'}`); } drawSc(); continue; }   // stopped by a filter you switched on: measured, not alerted
       scA = rec; chBeep(rec.id, 'sc'); drawSc(); scNote(rec);   // 2.19.9: in the Desk panel only, no full-screen alert
-      if (tgLead && cfg.tgChat && cfg.tgSig) tgA(`${isStrong(S.pct) ? '💎💎 <b>STRONG</b> ' : ''}${tgC(d)} 📊 <b>Score alert ${S.pct}%: ${d > 0 ? 'CALL' : 'PUT'} ${esc(nice(n))}</b> · 1m · enter at <b>${hms(T)}</b>${rec.pay ? ' · ' + rec.pay + '%' : ''}\n${esc(scTxt(S))}\n${esc(glLines(rec.gl))}\n${esc(ckLine(rec.chk))}${fb.length ? '\n⚠ Filters warn: ' + esc(fb.map(k => SCF[k]).join(', ')) : ''}\n<i>A glance only, not a tested signal. ${esc(scAlStats())}</i>`);
+      if (tgLead && cfg.tgChat && cfg.tgSig) scMsg(rec, `${isStrong(S.pct) ? '💎💎 <b>STRONG</b> ' : ''}${tgC(d)} 📊 <b>Score alert ${S.pct}%: ${d > 0 ? 'CALL' : 'PUT'} ${esc(nice(n))}</b> · 1m · enter at <b>${hms(T)}</b>${rec.pay ? ' · ' + rec.pay + '%' : ''}\n${esc(scTxt(S))}\n${esc(glLines(rec.gl))}\n${esc(ckLine(rec.chk))}${fb.length ? '\n⚠ Filters warn: ' + esc(fb.map(k => SCF[k]).join(', ')) : ''}\n<i>A glance only, not a tested signal. ${esc(scAlStats())}</i>`);
     }
   }
   // GET READY: from 30 s before the candle until the final call, the first time a pair's score reaches your level
@@ -1657,13 +1657,26 @@
   }
   // 2.15.7: every score alert gets a result: from live prices, or else from the candle history (entry = that candle's open,
   // exit = its close) once the pair's chart is open again, so switching pairs or reloading no longer loses results
+  // 2.20.4: each score alert keeps its Telegram message; the result is written into that message and sent as a reply to it,
+  // so two trades running at once no longer get mixed up
+  function scMsg(rec, t) {
+    return tgA(t).then(r => { if (!r || !r.message_id) return; scl = get('scl', scl); const y = scl.find(z => z.id === rec.id) || rec;
+      y.mid = r.message_id; y.mtxt = t; rec.mid = r.message_id; rec.mtxt = t; scSave(); });
+  }
+  function scResMsg(x, t) {
+    const a = A[x.a], line = `\n\n━━━━━━━━━━\n<b>RESULT: ${x.res === 'win' ? '✅ WIN' : x.res === 'loss' ? '❌ LOSS' : '➖ DRAW'}</b>${a && x.en != null ? ' · ' + px(a, x.en) + ' → ' + px(a, x.ex) : ''}`;
+    if (!x.mid) return tgA(t);
+    if (x.mtxt) tgCall('editMessageText', { chat_id: cfg.tgChat, message_id: x.mid, text: x.mtxt + line, parse_mode: 'HTML', disable_web_page_preview: true }).catch(() => {});
+    const mid = x.mid; delete x.mtxt; scSave();
+    return tgA(t, null, { reply_to_message_id: mid, allow_sending_without_reply: true });
+  }
   function scRes(m) {
     scl = get('scl', scl); const x = scl.find(y => y.id === m.id); if (!x || x.res) return;
     x.en = m.en; x.ex = m.ex; x.res = m.res; if (m.src) x.src = m.src; scSave();
     if (scA && scA.id === m.id) Object.assign(scA, { res: m.res, en: m.en, ex: m.ex });
     drawSc();
     if (tgLead && cfg.tgChat && cfg.tgRes && !x.skip) { const a = A[x.a];
-      tgA(`${x.res === 'win' ? '✅ WIN' : x.res === 'loss' ? '❌ LOSS' : '➖ DRAW'} · 📊 Score alert ${x.pct}% ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${esc(nice(x.a))} · entry ${hms(x.T)}\n${a ? px(a, x.en) + ' → ' + px(a, x.ex) : ''}${m.src ? ' (from the candle, live prices were missed)' : ''}\n${esc(glLines(x.gl))}\n${esc(glRecLine(x))}\n${esc(scAlStats())} · /glance for all patterns`); }
+      scResMsg(x, `${x.res === 'win' ? '✅ WIN' : x.res === 'loss' ? '❌ LOSS' : '➖ DRAW'} · 📊 Score alert ${x.pct}% ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${esc(nice(x.a))} · entry ${hms(x.T)}\n${a ? px(a, x.en) + ' → ' + px(a, x.ex) : ''}${m.src ? ' (from the candle, live prices were missed)' : ''}\n${esc(glLines(x.gl))}\n${esc(glRecLine(x))}\n${esc(scAlStats())} · /glance for all patterns`); }
   }
   function scFill() {
     const now = qNow();
