@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.20.11
+// @version      2.20.12
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -1957,7 +1957,13 @@
       h = `<div style="border:2px solid #1b4a5c;border-radius:12px;padding:12px 8px;margin-bottom:8px;text-align:center;background:#0b3040"><div style="font-size:20px;font-weight:900;color:#e6f4f8">${cfg.mode === 'score' ? '⏳ Waiting for a signal' : '✋ Waiting for your signal'}</div>` +
         `<div class="m">${cfg.mode === 'score' ? (+cfg.scAl ? `${n} pair${n === 1 ? '' : 's'} watched · alert at ${cfg.scAl}%+ · get ready from 30 s before the candle` : 'Pick a score level (bottom left) to get alerts') : 'Press ▲ UP or ▼ DOWN below, or a channel signal arrives: the check starts here'}</div></div>`; }
     if (el.dataset.h !== h) { el.innerHTML = h; el.dataset.h = h; }
-    { const z = cfg.mode === 'score' ? '.9' : '.7'; if (el.style.zoom !== z) el.style.zoom = z; }   // 2.20.11: bigger card
+    // 2.20.11: the card is as big as fits: its bottom ends level with the bottom of the glance card on the right
+    try { const c2 = $('cards'), z0 = +el.style.zoom || 1, r = el.getBoundingClientRect(), cb = c2 && c2.innerHTML ? c2.getBoundingClientRect().bottom : 0;
+      let z = z0; const now = Date.now(); if (el._capT && now - el._capT > 20000) { el._cap = 0; el._capT = 0; }
+      if (!cb || r.height < 4) z = .9;
+      else if (r.bottom > cb + 1) { z = Math.max(.55, Math.floor(Math.min(z0 - .02, z0 * (cb - r.top) / r.height) * 50) / 50); el._cap = z; el._capT = now; }   // too big: shrink, and stay at most this size for 20 s (text wraps differently at each size)
+      else if (cb - r.bottom > 24 && z0 + .02 <= (el._cap || 1)) z = Math.round((z0 + .02) * 50) / 50;   // room left: grow a step
+      if (z !== z0) el.style.zoom = String(z); } catch (e) {}
     const c2 = $('cards'); if (c2) { const n = cfg.mode === 'man' && man && !man.late && A[man.a] ? man.a : sel, d = cfg.mode === 'man' && man && n === man.a ? man.dir : 0;
       let x = ''; try { x = n ? infoCards(n, d) : ''; } catch (e) {} if (c2.dataset.h !== x) { c2.innerHTML = x; c2.dataset.h = x; } }
   }
