@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.20.1
+// @version      2.20.3
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -532,55 +532,6 @@
     saveCache(name, P); recalc(name, P);
     if (SPS().includes(P)) onCloseSig(name, P);
     if (P === 15 && BDX) try { tpClose(name); } catch (e) {}
-    if (P === 60 && !BDX) try { w3Close(name); } catch (e) {}
-  }
-
-  /* ---------------- 🕯 Three wicks (Quotex only, 2.18.8): automatic paper test, no trades, no alerts, no Telegram ---------------- */
-  // 3 closed 1m candles in a row, any colour, each with its upper wick longer than its lower wick -> SELL candle 4; mirror -> BUY
-  let w3l = get('w3l', []); const w3Hc = {};
-  const w3On = () => !BDX && cfg.w3 !== 0;
-  const w3Side = c => { const uw = c.h - Math.max(c.o, c.c), lw = Math.min(c.o, c.c) - c.l; return uw > lw ? -1 : lw > uw ? 1 : 0; };
-  const w3Strong = (c, d) => (d < 0 ? c.h - Math.max(c.o, c.c) : Math.min(c.o, c.c) - c.l) >= Math.abs(c.c - c.o);   // that wick at least the body
-  // the count starts again when the long-wick side changes (or both wicks are equal, or a candle is missing), and after each signal:
-  // a run of 3 = signal, 6 = second signal, ...
-  function w3Dir(k, i) {
-    const d = w3Side(k[i]); if (!d) return null;
-    let run = 1; while (i - run >= 0 && k[i - run + 1].t - k[i - run].t === 60 && w3Side(k[i - run]) === d && run < 600) run++;
-    if (run % 3) return null;
-    return { d, st: w3Strong(k[i], d) && w3Strong(k[i - 1], d) && w3Strong(k[i - 2], d) };
-  }
-  const w3Res = (c, d) => { const mv = (c.c - c.o) * d; return mv > 0 ? 'win' : mv < 0 ? 'loss' : 'draw'; };
-  function w3Close(n) {
-    if (!w3On()) return;
-    const a = A[n], k = a.k[60], i = k.length - 1, c = k[i]; let ch = false;
-    for (const x of w3l) if (x.a === n && !x.res) {
-      if (x.T === c.t) { x.res = w3Res(c, x.dir); x.en = c.o; x.ex = c.c; ch = true; }
-      else if (c.t > x.T) { x.res = 'none'; ch = true; }   // entry candle missed (tab asleep, pair closed)
-    }
-    if (isLive(n)) { const m = w3Dir(k, i); if (m && !w3l.some(x => x.a === n && x.T === c.t + 60)) { w3l.push({ id: n + ':' + (c.t + 60), a: n, dir: m.d, st: m.st, T: c.t + 60, pay: payOf(n) || null, res: null }); ch = true; } }
-    if (ch) { if (w3l.length > 3000) w3l = w3l.slice(-3000); put('w3l', w3l); }
-  }
-  function w3Hist(n) {   // the same rule over the pair's 1m history in this tab
-    const k = A[n] && A[n].k[60]; if (!k || k.length < 10) return null;
-    const key = k.length + ':' + k[k.length - 1].t; if (w3Hc[n] && w3Hc[n].key === key) return w3Hc[n].v;
-    const v = { all: [], st: [] };
-    for (let i = 2; i < k.length - 1; i++) { const m = w3Dir(k, i); if (!m || k[i + 1].t !== k[i].t + 60) continue; const r = { res: w3Res(k[i + 1], m.d) }; v.all.push(r); if (m.st) v.st.push(r); }
-    v.n = k.length; w3Hc[n] = { key, v }; return v;
-  }
-  function w3StatsHTML() {
-    if (!w3On()) return 'Off.';
-    const pn = sel && A[sel] ? sel : Object.keys(A).find(isLive) || sel, pay = payOf(pn), H = pn ? w3Hist(pn) : null, now = qNow();
-    const B = r => { const L = r.filter(x => x.res === 'win' || x.res === 'loss'), w = L.filter(x => x.res === 'win').length, p = L.length ? w / L.length : null;
-      return L.length ? `<b class="${p > be(pay) ? 'up' : 'dn'}">${pct(p)}</b> over ${L.length} (${w}–${L.length - w})` : 'no results yet'; };
-    const live = w3l.filter(x => x.res === 'win' || x.res === 'loss'), open = w3l.find(x => !x.res && x.T + 60 > now);
-    const per = {}; for (const x of live) (per[x.a] = per[x.a] || []).push(x);
-    const last = w3l.filter(x => x.res && x.res !== 'none').slice(-5).reverse();
-    return (H ? `<div><b>History</b> ${esc(nice(pn))} (${H.n} candles in this tab): ${B(H.all)} · strong wicks ${B(H.st)}</div>` : `<div>History: open a pair's 1m chart.</div>`) +
-      `<div><b>Live paper trades</b>: ${B(live)} · strong wicks ${B(live.filter(x => x.st))}${Object.keys(per).length > 1 ? '<br>' + Object.keys(per).map(a => `${esc(nice(a))} ${B(per[a])}`).join(' · ') : ''}</div>` +
-      `<div>Break-even ${pct(be(pay))}${pay ? ' at ' + pay + '%' : ''}</div>` +
-      (open ? `<div style="color:#ffd84a">Now: ${open.dir > 0 ? '▲ BUY' : '▼ SELL'} ${esc(nice(open.a))} · candle ${hm(open.T)} ${now < open.T ? `opens in ${Math.ceil(open.T - now)}s` : `ends in ${Math.ceil(open.T + 60 - now)}s`}</div>` : '') +
-      (last.length ? `<div>Last: ${last.map(x => `${x.dir > 0 ? '▲' : '▼'} ${esc(nice(x.a))} ${hm(x.T)} ${x.res === 'win' ? '✅' : x.res === 'loss' ? '❌' : '➖'}`).join(' · ')}</div>` : '') +
-      `<div>Judge it after 100+ live results. Real-market test (USD/CAD, 4 years): 50.1%.</div>`;
   }
 
   /* ---------------- payout: read from Quotex's page (the % shown next to the pair's name) ---------------- */
@@ -1671,7 +1622,7 @@
     if (left > S0) { scReady(T, left); return; }
     for (const n in A) {
       const pr = scPre[n] && scPre[n].T === T && !scPre[n].done ? scPre[n] : null;
-      const gone = why => { if (!pr) return; pr.done = true; if (tgLead && cfg.tgChat && cfg.tgSig) tgA(`🟡✖️ <b>NO SIGNAL</b>: ${pr.d > 0 ? 'CALL' : 'PUT'} ${esc(nice(n))} did not hold (${esc(why)}). Do not enter at ${hms(T)}.`); };
+      const gone = why => { if (!pr) return; pr.done = true; pr.no = why; pr.noAt = qNow(); if (tgLead && cfg.tgChat && cfg.tgSig) tgA(`🟡✖️ <b>NO SIGNAL</b>: ${pr.d > 0 ? 'CALL' : 'PUT'} ${esc(nice(n))} did not hold (${esc(why)}). Do not enter at ${hms(T)}.`); };
       if (!isLive(n) || scLast[n] === T) continue;
       const U = liveScore(n, 1), D = liveScore(n, -1); if (!U && !D) { if (left < 3) gone('no score'); continue; } scLast[n] = T;
       const d = (U ? U.pct : 0) >= (D ? D.pct : 0) ? 1 : -1, S = d > 0 ? U : D;
@@ -1683,7 +1634,7 @@
       const skip = fb.some(k => scOn(k));
       const rec = { id: 'sc:' + n + ':' + T, a: n, dir: d, T, exp: 60, pay: payOf(n), pct: S.pct, lvl: +cfg.scAl, gv: GVc(), fb, skip: skip || undefined, chk: r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k), gl: glTag(n, d) };
       scl.push(rec); scSave(); chTrack[rec.id] = { x: { id: rec.id, T, exp: 60, dir: d }, n, lastQ: A[n].px, sc: true };
-      if (skip) { if (tgLead && cfg.tgChat && cfg.tgSig) { const G = rec.gl, wa = G ? G.o.filter(g => glRole(g) === 'w').map(g => GLN[g]) : [];
+      if (skip) { if (pr) { pr.no = 'vetoed: ' + fb.filter(k => scOn(k)).map(k => SCF[k]).join(', '); pr.noAt = qNow(); } if (tgLead && cfg.tgChat && cfg.tgSig) { const G = rec.gl, wa = G ? G.o.filter(g => glRole(g) === 'w').map(g => GLN[g]) : [];
         tgA(`🟡✖️ <b>NO SIGNAL: ${d > 0 ? 'CALL' : 'PUT'} ${esc(nice(n))}</b> · score ${S.pct}% · do not enter at ${hms(T)}\nVetoed: ${esc(fb.filter(k => scOn(k)).map(k => k === 'ga' && wa.length ? SCF[k] + ' (' + wa.join(', ') + ')' : SCF[k]).join(', '))}${pr ? '' : '\n<i>Measured anyway, to check the veto.</i>'}`); } drawSc(); continue; }   // stopped by a filter you switched on: measured, not alerted
       scA = rec; chBeep(rec.id, 'sc'); drawSc(); scNote(rec);   // 2.19.9: in the Desk panel only, no full-screen alert
       if (tgLead && cfg.tgChat && cfg.tgSig) tgA(`${isStrong(S.pct) ? '💎💎 <b>STRONG</b> ' : ''}${tgC(d)} 📊 <b>Score alert ${S.pct}%: ${d > 0 ? 'CALL' : 'PUT'} ${esc(nice(n))}</b> · 1m · enter at <b>${hms(T)}</b>${rec.pay ? ' · ' + rec.pay + '%' : ''}\n${esc(scTxt(S))}\n${esc(glLines(rec.gl))}\n${esc(ckLine(rec.chk))}${fb.length ? '\n⚠ Filters warn: ' + esc(fb.map(k => SCF[k]).join(', ')) : ''}\n<i>A glance only, not a tested signal. ${esc(scAlStats())}</i>`);
@@ -1701,7 +1652,7 @@
       if (fb.some(k => scOn(k))) continue;
       scPre[n] = { T, d, pct: S.pct };
       try { chBeep('rdy:' + n + ':' + T, 'sc'); } catch (e) {}
-      if (tgLead && cfg.tgChat && cfg.tgSig) tgA(`⏳ Get ready: <b>${d > 0 ? '🟢 CALL' : '🔴 PUT'} ${esc(nice(n))}?</b> · score ${S.pct}% so far · final call ${hms(T - scS())}, enter at <b>${hms(T)}</b>${fb.length ? '\n⚠ Filters warn: ' + esc(fb.map(k => SCF[k]).join(', ')) : ''}\n<i>Open the pair now. Enter only after the final alert.</i>`);
+      if (tgLead && cfg.tgChat && cfg.tgSig) tgA(`⏳ Get ready: <b>${d > 0 ? '🟢 CALL' : '🔴 PUT'} ${esc(nice(n))}?</b>\n👉 <b>Enter the ${hms(T)} candle</b> (1m) · only after the final alert at ${hms(T - scS())}\nScore ${S.pct}% so far${fb.length ? '\n⚠ Filters warn: ' + esc(fb.map(k => SCF[k]).join(', ')) : ''}\n<i>Open the pair now. Enter only after the final alert.</i>`);
     }
   }
   // 2.15.7: every score alert gets a result: from live prices, or else from the candle history (entry = that candle's open,
@@ -1723,6 +1674,35 @@
       const en = k[i].o, ex = k[i + n - 1].c, res = ex === en ? 'draw' : Math.sign(ex - en) === x.dir ? 'win' : 'loss';
       delete chTrack[x.id]; scRes({ id: x.id, en, ex, res, src: 'candles' });
     }
+  }
+  // 2.20.3: Results = score alerts only: every alert with its time, pair, side, score and result; totals by score band
+  function scResHTML() {
+    const top = `<div class="rh"><b>📊 Score alert results</b><button data-r="hide">${cfg.resHide ? 'Show' : 'Hide'}</button><button data-r="sccsv">Export CSV</button><button data-r="scclr">Clear</button></div>`;
+    if (cfg.resHide) return top;
+    if (!scl.length) return top + '<div class="m">No score alerts yet. Each alert is listed here with its result.</div>';
+    const M = L => L.filter(x => x.res === 'win' || x.res === 'loss'), W = L => L.filter(x => x.res === 'win').length;
+    const live = scl.filter(x => !x.skip), cur = M(live.filter(x => x.gv === GVc())), all = M(live);
+    const pays = cur.filter(x => x.pay).map(x => x.pay), pay = pays.length ? pays.reduce((a, b) => a + b, 0) / pays.length : cfg.pay, B = be(pay);
+    const rate = L => L.length ? `<b class="${W(L) / L.length > B ? 'up' : 'dn'}">${W(L)}/${L.length} · ${pct(W(L) / L.length)}</b>` : '<span class="m">none yet</span>';
+    const bands = [['under 80%', x => x.pct < 80], ['80–89%', x => x.pct >= 80 && x.pct < 90], ['90–93%', x => x.pct >= 90 && x.pct < STRONG], ['💎 94%+', x => x.pct >= STRONG]];
+    const today = new Date().toDateString(), td = M(live.filter(x => new Date(x.T * 1000).toDateString() === today));
+    const vet = M(scl.filter(x => x.skip));
+    const dt = t => { const d = new Date(t * 1000); return (d.toDateString() === today ? '' : d.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ') + hm(t); };
+    const resTxt = x => x.res === 'win' ? '✅ WIN' : x.res === 'loss' ? '❌ LOSS' : x.res === 'draw' ? '➖ DRAW' : qNow() < x.T + x.exp + 5 ? '⏳ running' : '… open the pair';
+    return top +
+      `<div style="font-size:14px;margin:4px 0">This setup: ${rate(cur)} <span class="m">· break-even ${pct(B)}${all.length > cur.length ? ' · all time ' + W(all) + '/' + all.length : ''} · today ${td.length ? W(td) + '/' + td.length : '0'}</span></div>` +
+      `<div class="m">By score (this setup): ${bands.map(([t, f]) => `${t} ${rate(cur.filter(f))}`).join(' · ')}</div>` +
+      (vet.length ? `<div class="m">Vetoed (not sent, measured anyway): would have won ${W(vet)}/${vet.length} · ${pct(W(vet) / vet.length)}</div>` : '') +
+      `<div style="max-height:340px;overflow:auto;margin-top:6px"><table><tr class="m"><td>Time</td><td>Pair</td><td>Side</td><td>Score</td><td>Result</td></tr>${scl.slice(-300).reverse().map(x =>
+        `<tr${x.skip ? ' style="opacity:.55"' : ''}><td>${dt(x.T)}</td><td>${esc(nice(x.a))}</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? '▲ CALL' : '▼ PUT'}</td><td${isStrong(x.pct) ? ` style="color:${STC};font-weight:800"` : ''}>${isStrong(x.pct) ? '💎 ' : ''}${x.pct}%</td><td class="${x.skip ? '' : x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${x.skip ? 'vetoed · would ' + (x.res === 'win' ? 'win' : x.res === 'loss' ? 'lose' : x.res || '…') : resTxt(x)}</td></tr>`).join('')}</table></div>` +
+      `<div class="m">Faded rows were vetoed by a filter (no alert sent). Totals count sent alerts only.</div>`;
+  }
+  function scCsv() {
+    const q = v => { v = v == null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+    const out = [['date', 'entry_time', 'pair', 'side', 'score_pct', 'your_level', 'strong', 'result', 'entry', 'exit', 'payout', 'vetoed', 'filters_warned', 'glance_same_way', 'glance_against']].concat(get('scl', scl).map(x => {
+      const d = new Date(x.T * 1000); return [d.toLocaleDateString(), d.toLocaleTimeString(), nice(x.a), x.dir > 0 ? 'CALL' : 'PUT', x.pct, x.lvl, isStrong(x.pct) ? 'yes' : '', x.res || '', x.en ?? '', x.ex ?? '', x.pay || '', x.skip ? 'yes' : '', (x.fb || []).map(k => SCF[k]).join(' + '), x.gl ? x.gl.s.map(g => GLN[g] || g).join(' + ') : '', x.gl ? x.gl.o.map(g => GLN[g] || g).join(' + ') : '']; }));
+    const u = URL.createObjectURL(new Blob([out.map(r => r.map(q).join(',')).join('\n')], { type: 'text/csv' })), el = document.createElement('a');
+    el.href = u; el.download = 'score-alerts-' + new Date().toISOString().slice(0, 10) + '.csv'; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000);
   }
   function scListHTML() {
     if (!scl.length) return '';
@@ -1832,8 +1812,45 @@
       nt.onclick = () => { try { window.focus(); } catch (e) {} nt.close(); }; setTimeout(() => nt.close(), 20000);
     } catch (e) {}
   }
+  // 2.20.2: get ready in the panel (Score mode): which candle to enter, live score; NOT CONFIRMED shows 6 s, then goes
+  function drawRdy(now) {
+    const el = $('scr'); if (!el) return;
+    const L = Object.keys(scPre).map(n => Object.assign({ n }, scPre[n])).filter(p => p.no ? now < p.noAt + 6 : !p.done && now < p.T).sort((a, b) => a.T - b.T);
+    if (!L.length) { el.style.display = 'none'; return; }
+    el.style.display = ''; el.innerHTML = L.map(p => {
+      if (p.no) return `<div style="color:#c9d6dc"><b style="color:#ffd84a">✖ NOT CONFIRMED</b> · ${p.d > 0 ? 'CALL' : 'PUT'} ${nice(p.n)} · <b>do not enter ${hms(p.T)}</b><div class="m">${esc(p.no)}</div></div>`;
+      const S = liveScore(p.n, p.d), up = p.d > 0;
+      return `<div class="m" style="color:#ffd84a">⏳ GET READY · wait for the final alert</div><div style="font-size:20px;font-weight:900;color:${up ? '#2fd3a0' : '#ff6b70'}">${up ? '▲ CALL' : '▼ PUT'} <span style="color:#e6f4f8;font-size:16px">${nice(p.n)}</span> <span style="font-size:15px">${S ? S.pct + '%' : ''}</span></div>` +
+        `<div style="font-size:17px;font-weight:900;color:#ffd84a">Enter the ${hms(p.T)} candle · in ${Math.max(0, Math.ceil(p.T - now))}s</div><div class="m">final alert at ${hms(p.T - scS())}${S && S.pct < +cfg.scAl ? ' · <span style="color:#ff6b70">score now under your level</span>' : ''}</div>`;
+    }).join('<hr style="border:0;border-top:1px solid #444;margin:6px 0">');
+  }
+  // 2.20.2: one signal box in the panel, right above the two score boxes. Per candle: GET READY (which candle to enter),
+  // then NO TRADE (shown 8 s) or the CALL / PUT alert with its % (💎 STRONG at 94%+), shown until 10 s into the trade
+  function sigBox() {
+    const now = qNow(), out = [];
+    for (const n of Object.keys(scPre)) { const p = scPre[n];
+      if (!p.done && now < p.T) { const S = liveScore(n, p.d), up = p.d > 0, low = S && S.pct < +cfg.scAl;
+        out.push(`<div style="border:3px dashed #ffd84a;border-radius:12px;padding:8px;margin-bottom:8px;background:#2a2a10;text-align:center">
+          <div style="font-size:15px;font-weight:900;color:#ffd84a">⏳ GET READY · wait for the final alert</div>
+          <div style="font-size:22px;font-weight:900;color:${up ? '#2fd3a0' : '#ff6b70'}">${up ? '▲ CALL' : '▼ PUT'} ${S ? S.pct + '%' : ''} <span style="color:#e6f4f8;font-size:16px">${nice(n)}</span></div>
+          <div style="font-size:24px;font-weight:900;color:#fff">ENTER AT ${hms(p.T)} <span style="color:#ffd84a">· in ${Math.max(0, Math.ceil(p.T - now))}s</span></div>
+          <div class="m">final alert at ${hms(p.T - scS())}${low ? ' · <b style="color:#ff6b70">score now under your level</b>' : ''}</div></div>`); }
+      else if (p.no && now < p.noAt + 8) out.push(`<div style="border:3px solid #7a8a93;border-radius:12px;padding:8px;margin-bottom:8px;background:#1d2529;text-align:center">
+          <div style="font-size:22px;font-weight:900;color:#ffd84a">✖ NO TRADE</div>
+          <div style="font-size:16px;font-weight:800;color:#e6f4f8">${p.d > 0 ? 'CALL' : 'PUT'} ${nice(n)} · do not enter ${hms(p.T)}</div><div class="m">${esc(p.no)}</div></div>`);
+    }
+    const x = scA;
+    if (x && !x.skip && now < x.T + 10) { const up = x.d != null ? x.d > 0 : x.dir > 0, st = isStrong(x.pct), col = st ? STC : up ? '#2fd3a0' : '#ff6b70';
+      out.push(`<div class="${now < x.T ? (st ? 'stp' : 'scg') : ''}" style="border:3px solid ${col};border-radius:12px;padding:8px;margin-bottom:8px;background:${st ? '#2a1640' : up ? '#0c3a2e' : '#3a1418'};text-align:center">
+          ${st ? `<div style="font-size:18px;font-weight:900;color:${STC}">💎 STRONG ${up ? 'BUY' : 'SELL'}</div>` : ''}
+          <div style="font-size:30px;font-weight:900;color:${col}">${up ? '▲ CALL' : '▼ PUT'} ${x.pct}%</div>
+          <div style="font-size:16px;font-weight:800;color:#e6f4f8">${nice(x.a)} · 1m trade${x.pay ? ' · ' + x.pay + '%' : ''}</div>
+          <div style="font-size:24px;font-weight:900;color:#fff">${now < x.T ? `ENTER AT ${hms(x.T)} <span style="color:#ffd84a">· in ${Math.max(0, Math.ceil(x.T - now))}s</span>` : `In the trade · entered ${hms(x.T)}`}</div></div>`); }
+    return out.join('');
+  }
   function drawSc() {
-    if (!root) return; const el = $('sca'); if (!el) return; const now = qNow();
+    if (!root) return; const el = $('sca'); if (!el) return; const now = qNow(); { const r = $('scr'); if (r) r.style.display = 'none'; }
+    if (cfg.mode === 'score') { el.style.display = 'none'; return; }   // 2.20.2: Score mode uses the box above the score boxes
     if (!scA || now > scA.T + scA.exp + 20) { el.style.display = 'none'; return; }
     const x = scA, up = x.dir > 0, S = scoreOf(x.chk, x.gl);
     el.style.display = ''; el.style.borderColor = isStrong(x.pct) ? STC : up ? '#2fd3a0' : '#ff6b70';
@@ -2094,7 +2111,7 @@
     const head = n => `<div style="font-size:16px;font-weight:800;margin-bottom:4px">${n ? nice(n) : 'No pair yet'}${n && payOf(n) ? ` <span class="m">${payOf(n)}%</span>` : ''}</div>`;
     if (cfg.mode === 'man' && man && man.a === sel && !manNote && A[man.a]) { const rec = man.frozen ? manl.find(y => y.id === man.id) || {} : null;
       g.innerHTML = head(man.a) + glanceHTML(man.a, man.dir, rec ? rec.glv : null) + scoreHTML(man.a, man.dir, rec ? scoreOf(rec.chk, rec.gl) : undefined); }
-    else if (sel && isLive(sel)) g.innerHTML = head(sel) + (cfg.mode === 'score' ? scoreHTML(sel, 0) + glanceHTML(sel, 0) : glanceHTML(sel, 0) + scoreHTML(sel, 0));
+    else if (sel && isLive(sel)) g.innerHTML = head(sel) + (cfg.mode === 'score' ? sigBox() + scoreHTML(sel, 0) + glanceHTML(sel, 0) : glanceHTML(sel, 0) + scoreHTML(sel, 0));
     else g.innerHTML = head(sel) + `<div class="m">Open a pair's chart in Quotex (1m) to see the chart glance here.</div>`;
   }
 
@@ -2208,6 +2225,7 @@
   .chb{position:fixed;top:0;left:50%;transform:translateX(-50%);z-index:2147483647;display:none;max-width:min(900px,96vw);box-sizing:border-box;padding:10px 16px;border-radius:0 0 12px 12px;background:#06222e;color:#fff;font:15px/1.35 system-ui,sans-serif;border:3px solid #ffd84a;border-top:0;cursor:pointer;box-shadow:0 4px 16px #0008}
   .chb.on{display:block}.chb b{font-size:17px}.chb .x{opacity:.7;margin-left:8px}
   .chb.op{border-color:#ffd84a}.chb.op b{color:#ffd84a}.chb.bu{border-color:#2fd3a0}.chb.bu b{color:#2fd3a0}.chb.se{border-color:#ff6b70}.chb.se b{color:#ff6b70}
+  .scg{animation:scgo .7s ease-in-out infinite alternate}
   .stp{animation:stp .8s ease-in-out infinite alternate}@keyframes stp{from{box-shadow:0 0 6px #c77dff}to{box-shadow:0 0 26px #e0aaff}}
   #sca.scgo{animation:scgo .7s ease-in-out infinite alternate}@keyframes scgo{from{box-shadow:0 0 0 0 #ffd84a00}to{box-shadow:0 0 0 5px #ffd84acc}}
   @media (prefers-reduced-motion:no-preference){.al.on .box{animation:pop .25s ease-out}@keyframes pop{from{transform:scale(.85)}to{transform:scale(1)}}}
@@ -2220,11 +2238,11 @@
       <div class="m" id="scst"></div><div class="m" id="tmst" style="margin-top:4px"></div><div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px;align-items:center"><span class="m" style="width:100%">Glance roles (tap to switch · Support counts in the score, Warn only warns):</span><span id="glroles" style="display:contents"></span><span class="m" style="width:100%;margin-top:4px">Bad-signal filters:</span><button data-scf="ga"></button><button data-scf="nw"></button><button data-scf="pa"></button><button data-scf="cr"></button></div><div class="m" id="scfr" style="white-space:pre-line"></div></div>
       <div id="tpw" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">⚡ Trend pause · 15s (Binodex)<select id="tpS" style="width:auto"><option value="0">Off</option><option value="30">On · 30s trades</option><option value="15">On · 15s trades</option></select></label>
       <div class="m">Quick trend, then one candle against it with a wick on the trend side: signal at its close, trade the trend. 1m trend must agree. Open the pair on Binodex's <b>15s</b> chart. Demo first.</div><div class="m" id="tpst"></div></div>
-      <div id="w3w" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">🕯 Three wicks · paper test<select id="w3S" style="width:auto"><option value="1">On</option><option value="0">Off</option></select></label>
-      <div class="m">3 closed 1m candles in a row, any colour, each with a longer wick on top → <b>▼ SELL</b> candle 4; longer wick below → <b>▲ BUY</b>. The count starts again when the wick side changes and after each signal. No other filters. Recorded by itself for the pairs open in this tab: <b>no trades placed, no alerts, no Telegram</b>.</div><div class="m" id="w3st" style="color:#e6f4f8"></div></div></div>
+</div>
     <div class="rc">
     <div class="cd" id="cd"></div>
     <div id="tpa" style="display:none;border:3px solid #ffd84a;border-radius:12px;padding:8px 10px;cursor:pointer;background:#0b3040"></div>
+    <div id="scr" style="display:none;border:2px dashed #ffd84a;border-radius:12px;padding:8px 10px;background:#2a2a10;text-align:center"></div>
     <div id="sca" style="display:none;border:3px solid #2fd3a0;border-radius:12px;padding:8px 10px;display:none;gap:3px;cursor:pointer;background:#0b3040"></div>
     <div class="man" id="man" style="display:none">
       <div class="row" style="gap:8px;align-items:center"><span id="manp" style="flex:1"></span><label class="m" style="display:flex;gap:4px;align-items:center">Trade<select id="manx"><option value="60">1 min</option><option value="120">2 min</option><option value="180">3 min</option><option value="300">5 min</option></select></label></div>
@@ -2341,7 +2359,6 @@
     $('scAl').value = String(+cfg.scAl || 0); $('scAl').addEventListener('change', () => { cfg.scAl = +$('scAl').value; put('cfg2', cfg); drawGlp(); });
     $('sca').addEventListener('click', () => { scA = null; drawSc(); });
     $('tpa').addEventListener('click', () => { tpA = null; drawTp(); });
-    if (!BDX) { $('w3w').style.display = ''; $('w3S').value = String(cfg.w3 === 0 ? 0 : 1); $('w3S').addEventListener('change', () => { cfg.w3 = +$('w3S').value; put('cfg2', cfg); $('w3st').innerHTML = w3StatsHTML(); }); $('w3st').innerHTML = w3StatsHTML(); setInterval(() => { const e = $('w3st'); if (e) e.innerHTML = w3StatsHTML(); }, 2000); }
     if (BDX) { $('tpw').style.display = ''; $('tpS').value = String(+cfg.tp || 0); $('tpS').addEventListener('change', () => { cfg.tp = +$('tpS').value; put('cfg2', cfg); $('tpst').innerHTML = tpStatsHTML(); }); $('tpst').innerHTML = tpStatsHTML(); setInterval(() => { const e = $('tpst'); if (e) e.innerHTML = tpStatsHTML(); }, 5000); }
     $('mans').addEventListener('click', e => { if (e.target.closest('[data-manclr]') && confirm('Clear your manual trade results?')) { manl = []; manSave(); drawMan(); } });
     $('mn').addEventListener('click', () => { cfg.min = !cfg.min; $('b').style.display = cfg.min ? 'none' : ''; put('cfg2', cfg); });
@@ -2383,6 +2400,8 @@
     $('manx').value = String(cfg.manExp || 60); $('manx').addEventListener('change', e => { cfg.manExp = +e.target.value; put('cfg2', cfg); });
     $('res').addEventListener('click', e => { const b = e.target.closest('[data-r]'); if (!b) return;
       if (b.dataset.r === 'hide') { cfg.resHide = !cfg.resHide; put('cfg2', cfg); render(); }
+      else if (b.dataset.r === 'sccsv') scCsv();
+      else if (b.dataset.r === 'scclr') { if (confirm('Clear all score alert results? Export CSV first if you want to keep them.')) { scl = []; scSave(); render(); } }
       else if (confirm('Clear all results: your signal log and the channel signal results? Export CSV first (Connection details) if you want to keep them.')) { log = []; put('log2', log); chl.length = 0; chSave(); scl = []; scSave(); for (const n in A) for (const g in A[n].st) A[n].st[g] = newSt(); render(); } });
     $('chon').addEventListener('change', () => { cfg.chOn = $('chon').checked; put('cfg2', cfg); chStat = {}; if (cfg.chOn) chRead().catch(() => {}); });
     $('tgx').addEventListener('click', () => { if (!cfg.tgChat) { $('tgs').textContent = 'Link your chat first: send /start to your bot.'; return; } tgSend('Test from OTC signal desk: Telegram is working.'); });
@@ -2452,7 +2471,7 @@
     $('dot').className = 'dot' + (names.length ? ' on' : '');
     if (!sel || !P[sel]) setSel(names.find(x => /(USDBRL|BRLUSD).*otc/i.test(x)) || names[0] || '');
 
-    const live = log.filter(s => !s.hid && !s.res && now < (s.lt || 0) + s.d + s.p + 1).sort((x, y) => y.t - x.t)[0];
+    const live = cfg.mode === 'score' ? null : log.filter(s => !s.hid && !s.res && now < (s.lt || 0) + s.d + 2).sort((x, y) => y.t - x.t)[0];   // 2.20.2: no card once too late
     let h, cls = 'sig';
     if (live) {
       const good = live.rate != null && live.rate > be(live.pay) && live.n >= 30, T = times(live);
@@ -2469,8 +2488,8 @@
     }
     $('sig').className = cls; $('sig').innerHTML = h;
     $('pre').innerHTML = cfg.pre === 'off' ? '' : pres.filter(x => now < x.end + 1 && !log.some(y => !y.hid && y.a === x.a && y.st === x.st && y.t === x.end)).map(x =>
-      `<div class="pre">GET READY · ${x.dir > 0 ? '▲ BUY' : '▼ SELL'} ${nice(x.a)}?<div class="m">${SN[x.st]}${RV(x)} · ${lab(x.st, x.sc)} so far · candle closes ${hms(x.end)} (in ${Math.max(0, Math.ceil(x.end - now))}s). Signal only if it holds.</div></div>`).join('') +
-      pres.filter(x => x.miss && now < x.end + 90).map(x => `<div class="pre" style="border-color:#7a8a93;color:#c9d6dc">NOT CONFIRMED · ${x.dir > 0 ? 'BUY' : 'SELL'} ${nice(x.a)} (${hms(x.end)}, closed ${x.cl})<div class="m">${esc(x.miss)}. No signal, do not trade it.</div></div>`).join('');
+      `<div class="pre">GET READY · ${x.dir > 0 ? '▲ BUY' : '▼ SELL'} ${nice(x.a)}?<div style="font-size:15px;font-weight:800;color:#ffd84a">Enter the ${hms(x.end)} candle · in ${Math.max(0, Math.ceil(x.end - now))}s</div><div class="m">${SN[x.st]}${RV(x)} · ${lab(x.st, x.sc)} so far. Only if the signal comes.</div></div>`).join('') +
+      pres.filter(x => x.miss && now < x.end + 8).map(x => `<div class="pre" style="border-color:#7a8a93;color:#c9d6dc">NOT CONFIRMED · ${x.dir > 0 ? 'BUY' : 'SELL'} ${nice(x.a)} (${hms(x.end)}, closed ${x.cl})<div class="m">${esc(x.miss)}. No signal, do not trade it.</div></div>`).join('');
 
     $('scan').innerHTML = names.map(n => {
       const s = P[n], open = log.find(x => !x.hid && x.a === n && !x.res && now < (x.lt || 0) + x.d + x.p + 1);
@@ -2488,10 +2507,7 @@
     const shownLog = log.filter(x => !x.hid), done = shownLog.filter(x => x.res === 'win' || x.res === 'loss'), w = done.filter(x => x.res === 'win').length, pl = (w * cfg.pay / 100 - (done.length - w)) * 10;
     const by = ['tb', 'rn', 'pw', 'dr', 'fs', 'bs', 'bsr'].flatMap(g => [5, 15, 60].flatMap(f => [5, 4].map(k => { const d = done.filter(x => (x.st || 'tb') + (x.rev ? 'r' : '') === g && x.sc === k && (x.tf || 15) === f), ww = d.filter(x => x.res === 'win').length; return d.length ? `${g === 'bsr' ? 'Band reverse' : GRP[g]} ${tfn(f)} ${lab(g === 'bsr' ? 'bs' : g, k)}: ${ww}/${d.length} (${pct(ww / d.length)})` : ''; }))).filter(Boolean).join('<br>');
     const pd = pres.filter(x => now > x.end + 3), ph = pd.filter(x => x.hit || log.some(y => !y.hid && y.a === x.a && y.st === x.st && y.t === x.end)).length;
-    if (cfg.resHide) { $('res').innerHTML = `<div class="rh"><b>Results</b><button data-r="hide">Show</button><button data-r="clear">Clear</button></div>`; }
-    else $('res').innerHTML = `<div class="rh"><b>Results</b><button data-r="hide">Hide</button><button data-r="clear">Clear</button></div><div class="m">Log: ${log.length} setups (${shownLog.length} shown) · Export CSV is under Connection details</div>` + (pd.length ? `<div class="m">Get-ready alerts this session: ${pd.length} · became signals: ${ph} (${pct(ph / pd.length)})</div>` : '') + `<div class="row"><span>Live: <b>${w}</b> won / <b>${done.length - w}</b> lost${done.length ? ' · ' + pct(w / done.length) : ''}</span><span class="m">${done.length ? (pl >= 0 ? '+$' : '−$') + Math.abs(pl).toFixed(2) + ' at $10/trade' : ''}</span></div>${by ? `<div class="m">${by}</div>` : ''}${botStats(done)}` +
-      (shownLog.length ? `<table>${shownLog.slice(0, 8).map(x => `<tr><td>${hm(x.t)}</td><td>${nice(x.a)}</td><td>${LET[x.st || 'tb']}${x.rev ? 'r' : ''} ${tfn(x.tf || 15)}</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? 'BUY' : 'SELL'}</td><td>${lab(x.st, x.sc)}</td><td>${pct(x.rate)}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${x.res || 'open'}</td></tr>`).join('')}</table>` : '');
-    if (!cfg.resHide && $('res')) $('res').insertAdjacentHTML('beforeend', scListHTML());
+    { const el = $('res'), h = scResHTML(); if (el.dataset.h !== h) { el.innerHTML = h; el.dataset.h = h; } }   // 2.20.3: score alert results only
     $('tgs').textContent = tgStatus(); $('chs').textContent = chStatus();
     $('dbg').textContent = `This tab: ${msgs} messages, ${ticks} price ticks · ${Object.keys(A).map(n => nice(n) + ' 15s:' + A[n].k[15].length + ' 1m:' + A[n].k[60].length + ' 5m:' + A[n].k[300].length).join(', ') || 'no pairs'} · other tabs: ${Object.keys(R).map(nice).join(', ') || 'none'}`;
     $('raw').textContent = raw.slice(0, 4).join('\n---\n');
