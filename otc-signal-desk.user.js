@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.20.12
+// @version      2.20.13
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -1948,22 +1948,33 @@
     }
     return out;
   }
+  // 2.20.13: result card under the glance card: in the trade (counting down), then WIN / LOSS / DRAW
+  function resCard() {
+    const now = qNow(), L = (cfg.mode === 'score' ? scl : manl).filter(x => x.T && x.T <= now).sort((x, y) => y.T - x.T), x = L[0];
+    if (!x) return '';
+    const exp = x.exp || 60, end = x.T + exp, side = x.dir > 0 ? '▲ CALL' : '▼ PUT', sc = x.dir > 0 ? '#2fd3a0' : '#ff6b70';
+    const tag = cfg.mode === 'score' ? (x.skip ? 'vetoed (not sent)' : x.pct != null ? 'score ' + x.pct + '%' : '') : (x.ok === true ? 'GO' : x.ok === false ? 'NO GO · not taken' : '') + (x.src && x.src !== 'candles' ? ' · 📡 ' + esc(x.src) : '');
+    const what = `<b style="color:${sc}">${side}</b> <b style="color:#e6f4f8">${esc(nice(x.a))}</b> <span class="m">· ${hm(x.T)}${tag ? ' · ' + tag : ''}</span>`;
+    const px = v => v == null ? '' : (+v).toFixed(Math.min(5, Math.max(2, (String(v).split('.')[1] || '').length)));
+    const box = (bd, bg, body) => `<div style="border:2px solid ${bd};border-radius:12px;padding:6px 10px;margin-bottom:6px;background:${bg};text-align:center">${body}</div>`;
+    if (now < end && !x.res) return box('#4aa3ff', '#0b2a40', `<div style="font-size:18px;font-weight:900;color:#4aa3ff">⏳ IN THE TRADE · result in ${Math.ceil(end - now)}s</div><div style="font-size:13px">${what}</div>`);
+    if (!x.res) return now < end + 30 ? box('#1b4a5c', '#0b3040', `<div style="font-size:15px;font-weight:800;color:#9cc0cc">⌛ Waiting for the result…</div><div style="font-size:13px">${what}</div>`) : '';
+    const R = ({ win: ['✅ WIN', '#2fd3a0'], loss: ['❌ LOSS', '#ff6b70'], draw: ['➖ DRAW', '#ffd84a'] }[x.res] || []).slice(); if (!R.length) return '';
+    const fresh = now < end + 180;
+    const nt = cfg.mode === 'score' ? x.skip : x.ok === false; if (nt) R[0] = { win: '✅ would have WON', loss: '❌ would have LOST', draw: '➖ would have been a DRAW' }[x.res];   // not taken
+    return box(R[1], fresh ? R[1] + '22' : '#0b3040', `<div style="font-size:${fresh ? 24 : 16}px;font-weight:900;color:${R[1]}">${R[0]}${fresh ? '' : ' <span class="m" style="font-size:12px">· last result</span>'}</div><div style="font-size:13px">${what}</div>${x.en != null && x.ex != null ? `<div class="m" style="font-size:12px">${px(x.en)} → ${px(x.ex)}${x.src === 'candles' ? ' · from candles' : ''}</div>` : ''}`);
+  }
   function drawCard() {
     const el = $('card'); if (!el) return;
-    const on = cfg.mode === 'score' || cfg.mode === 'man'; if ($('sig')) $('sig').style.display = on ? 'none' : '';
-    if (!on) { if (el.innerHTML) el.innerHTML = ''; const c2 = $('cards'); if (c2 && c2.innerHTML) { c2.innerHTML = ''; c2.dataset.h = ''; } return; }
+    const on = cfg.mode === 'score' || cfg.mode === 'man'; if ($('sig')) $('sig').style.display = on ? 'none' : ''; if ($('pre')) $('pre').style.display = on ? 'none' : '';
+    if (!on) { if (el.innerHTML) el.innerHTML = ''; { const rc = $('rcard'); if (rc && rc.innerHTML) { rc.innerHTML = ''; rc.dataset.h = ''; } } const c2 = $('cards'); if (c2 && c2.innerHTML) { c2.innerHTML = ''; c2.dataset.h = ''; } return; }
     let h = cfg.mode === 'score' ? sigBox() : manBox();
     if (!h) { const n = Object.keys(A).filter(isLive).length;
       h = `<div style="border:2px solid #1b4a5c;border-radius:12px;padding:12px 8px;margin-bottom:8px;text-align:center;background:#0b3040"><div style="font-size:20px;font-weight:900;color:#e6f4f8">${cfg.mode === 'score' ? '⏳ Waiting for a signal' : '✋ Waiting for your signal'}</div>` +
         `<div class="m">${cfg.mode === 'score' ? (+cfg.scAl ? `${n} pair${n === 1 ? '' : 's'} watched · alert at ${cfg.scAl}%+ · get ready from 30 s before the candle` : 'Pick a score level (bottom left) to get alerts') : 'Press ▲ UP or ▼ DOWN below, or a channel signal arrives: the check starts here'}</div></div>`; }
     if (el.dataset.h !== h) { el.innerHTML = h; el.dataset.h = h; }
-    // 2.20.11: the card is as big as fits: its bottom ends level with the bottom of the glance card on the right
-    try { const c2 = $('cards'), z0 = +el.style.zoom || 1, r = el.getBoundingClientRect(), cb = c2 && c2.innerHTML ? c2.getBoundingClientRect().bottom : 0;
-      let z = z0; const now = Date.now(); if (el._capT && now - el._capT > 20000) { el._cap = 0; el._capT = 0; }
-      if (!cb || r.height < 4) z = .9;
-      else if (r.bottom > cb + 1) { z = Math.max(.55, Math.floor(Math.min(z0 - .02, z0 * (cb - r.top) / r.height) * 50) / 50); el._cap = z; el._capT = now; }   // too big: shrink, and stay at most this size for 20 s (text wraps differently at each size)
-      else if (cb - r.bottom > 24 && z0 + .02 <= (el._cap || 1)) z = Math.round((z0 + .02) * 50) / 50;   // room left: grow a step
-      if (z !== z0) el.style.zoom = String(z); } catch (e) {}
+    { const z = cfg.mode === 'score' ? '1' : '.9'; if (el.style.zoom !== z) el.style.zoom = z; }   // 2.20.13: big card, fixed size
+    const rc = $('rcard'); if (rc) { let x = ''; try { x = resCard(); } catch (e) {} if (rc.dataset.h !== x) { rc.innerHTML = x; rc.dataset.h = x; } }
     const c2 = $('cards'); if (c2) { const n = cfg.mode === 'man' && man && !man.late && A[man.a] ? man.a : sel, d = cfg.mode === 'man' && man && n === man.a ? man.dir : 0;
       let x = ''; try { x = n ? infoCards(n, d) : ''; } catch (e) {} if (c2.dataset.h !== x) { c2.innerHTML = x; c2.dataset.h = x; } }
   }
@@ -2395,6 +2406,7 @@
     <div class="rc">
     <div class="cd" id="cd"></div>
     <div id="cards"></div>
+    <div id="rcard"></div>
     <div id="tpa" style="display:none;border:3px solid #ffd84a;border-radius:12px;padding:8px 10px;cursor:pointer;background:#0b3040"></div>
     <div id="scr" style="display:none;border:2px dashed #ffd84a;border-radius:12px;padding:8px 10px;background:#2a2a10;text-align:center"></div>
     <div id="sca" style="display:none;border:3px solid #2fd3a0;border-radius:12px;padding:8px 10px;display:none;gap:3px;cursor:pointer;background:#0b3040"></div>
