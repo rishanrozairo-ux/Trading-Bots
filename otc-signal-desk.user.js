@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.20.16
+// @version      2.20.17
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -1139,7 +1139,7 @@
     if (me && !tgLead) { tgLead = true; tgSince = Date.now() / 1000; for (const x of log) if (x.res) tgDone.add(x.id); tgPoll(); }
     if (!me) tgLead = false;
   }
-  setInterval(tgBeat, 3000); setInterval(() => { try { scFill(); } catch (e) {} try { manFill(); } catch (e) {} try { chFill(); } catch (e) {} try { lrFill(); } catch (e) {} }, 5000);
+  setInterval(tgBeat, 3000); setInterval(() => { try { scFill(); } catch (e) {} try { manFill(); } catch (e) {} try { chFill(); } catch (e) {} try { spFill(); } catch (e) {} }, 5000);
   addEventListener('beforeunload', () => { if (tgLead) put('tglead', null); });
 
   // 2.15.7: a fixed "📋 Pair list" button under the Telegram message box (sent once per chat), and the bot's ☰ Menu commands
@@ -1391,9 +1391,9 @@
     if (!cfg.snd) return;
     try {
       chAC = chAC || new (window.AudioContext || window.webkitAudioContext)(); if (chAC.state === 'suspended') chAC.resume();
-      const seq = kind === 'lr' ? [[392, 0], [784, .22], [587, .44], [784, .66], [1175, .95]] : kind === 'st' ? [[1319, 0], [1760, .12], [2093, .24], [2637, .36], [1319, .7], [1760, .82], [2093, .94], [2637, 1.06]] : kind === 'tp' ? [[1568, 0], [1568, .1], [1568, .2], [1568, .45], [1568, .55], [1568, .65]] : kind === 'tpr' ? [[587, 0], [784, .18]] : kind === 'sc' ? [[523, 0], [659, .14], [784, .28], [1047, .42], [523, .9], [659, 1.04], [784, 1.18], [1047, 1.32]] : kind === 'open' ? [[740, 0], [740, .3]] : kind === 'ok' ? [[660, 0], [880, .22], [1100, .44]] : [[330, 0]];
-      for (const [fq, at] of seq) { const o = chAC.createOscillator(), g = chAC.createGain(), t0 = chAC.currentTime + at, len = kind === 'lr' ? .45 : .2; if (kind === 'lr') o.type = 'triangle'; o.frequency.value = fq; g.gain.setValueAtTime(kind === 'lr' ? .3 : .2, t0); g.gain.exponentialRampToValueAtTime(.001, t0 + len); o.connect(g).connect(chAC.destination); o.start(t0); o.stop(t0 + len + .02); }
-      navigator.vibrate && navigator.vibrate(kind === 'ok' ? [120, 60, 120, 60, 120] : kind === 'lr' ? [300, 100, 300] : [150]);
+      const seq = kind === 'lr' ? [[392, 0], [784, .22], [587, .44], [784, .66], [1175, .95]] : kind === 'dr' ? [[988, 0], [740, .2], [988, .4], [740, .6]] : kind === 'st' ? [[1319, 0], [1760, .12], [2093, .24], [2637, .36], [1319, .7], [1760, .82], [2093, .94], [2637, 1.06]] : kind === 'tp' ? [[1568, 0], [1568, .1], [1568, .2], [1568, .45], [1568, .55], [1568, .65]] : kind === 'tpr' ? [[587, 0], [784, .18]] : kind === 'sc' ? [[523, 0], [659, .14], [784, .28], [1047, .42], [523, .9], [659, 1.04], [784, 1.18], [1047, 1.32]] : kind === 'open' ? [[740, 0], [740, .3]] : kind === 'ok' ? [[660, 0], [880, .22], [1100, .44]] : [[330, 0]];
+      for (const [fq, at] of seq) { const o = chAC.createOscillator(), g = chAC.createGain(), t0 = chAC.currentTime + at, sp = kind === 'lr' || kind === 'dr', len = sp ? (kind === 'dr' ? .3 : .45) : .2; if (kind === 'lr') o.type = 'triangle'; if (kind === 'dr') o.type = 'square'; o.frequency.value = fq; g.gain.setValueAtTime(kind === 'lr' ? .3 : kind === 'dr' ? .12 : .2, t0); g.gain.exponentialRampToValueAtTime(.001, t0 + len); o.connect(g).connect(chAC.destination); o.start(t0); o.stop(t0 + len + .02); }
+      navigator.vibrate && navigator.vibrate(kind === 'ok' ? [120, 60, 120, 60, 120] : kind === 'lr' ? [300, 100, 300] : kind === 'dr' ? [100, 60, 100, 60, 400] : [150]);
     } catch (e) {}
   }
   function chHide() { if (!chA) return; chA = null; if (root) { $('chb').className = 'chb'; if (!alertSig) closeAlert(); } }
@@ -1917,43 +1917,78 @@
   }
   // 2.20.7: the card under the candle counter (Score and Manual): waiting -> get ready / checking -> skip, signal or strong
   // 2.20.8: two compact cards under the signal card: your 5 checks (CALL and PUT side by side) and the chart glance (7 chips)
-  const LRS = {};   // 2.20.14 level + round number banner state (for its pop up / pop down)
-  // 2.20.16 💎 results: every pop-up is measured as if taken (no other filter): its direction on the NEXT 1m candle, open → close.
-  // One per pop-up; if it stays on and a NEW forming candle (30 s+) shows the setup again, that is counted as well (not the same
-  // setup carried over on the just-closed candle). 'gone' = it popped down before the entry candle opened.
-  let lrl = get('lrl', []); const lrSave = () => { lrl = lrl.slice(-500); put('lrl', lrl); };
-  function lrRec(n, g, t) { const T = Math.floor(t / 60) * 60 + 60, id = 'lr:' + n + ':' + T; { const y0 = lrl.find(x => x.id === id); if (y0 && y0.dir === g.d) return; } lrl = get('lrl', lrl);
-    const y = lrl.find(x => x.id === id); if (y) { if (y.dir !== g.d && !y.res) { y.dir = g.d; y.flip = 1; delete y.gone; lrSave(); } return; }
-    lrl.push({ id, a: n, dir: g.d, T, exp: 60, pay: payOf(n), L: g.L, S: g.S, sec: Math.floor(t % 60) }); lrSave(); }
-  function lrGone(n, t) { lrl = get('lrl', lrl); const y = lrl.find(x => x.a === n && x.T > t && !x.res); if (y) { y.gone = 1; lrSave(); } }
-  function lrFill() {
-    const now = qNow(); let ch = 0;
-    for (const x of lrl) { if (x.res || now < x.T + x.exp + 3) continue;
-      const a = A[x.a], k = a && a.k[60]; if (!k || !k.length) continue; const i = k.findIndex(c => c.t === x.T); if (i < 0) continue;
-      x.en = k[i].o; x.ex = k[i].c; x.res = x.ex === x.en ? 'draw' : Math.sign(x.ex - x.en) === x.dir ? 'win' : 'loss'; ch = 1; }
-    if (ch) lrSave();
+  // 2.20.14 / 2.20.17 special set-ups shown as a pop-up banner in the glance card, each with its own results:
+  //   lr 💎 LEVEL + ROUND NUMBER (purple): trade = the next 1m candle
+  //   dr 🔶 DOUBLE REJECTION (amber): two candles rejected at the same (nearest) line → reversal, trade = 5 min from the next candle
+  // Every pop-up is measured as if taken, other filters and the trend ignored. One per pop-up; if it stays on and a NEW forming
+  // candle (30 s+) shows the setup again, that counts too. 'gone' = it popped down before the entry candle opened.
+  const SPX = { lr: { nm: '💎 Level + round number', col: '#c77dff', exp: 60, key: 'lrl', file: 'level-round' },
+    dr: { nm: '🔶 Double rejection', col: '#ff9f43', exp: 300, key: 'drl', file: 'double-rejection' } };
+  const SPST = { lr: {}, dr: {} }, SPL = { lr: get('lrl', []), dr: get('drl', []) };
+  const spSave = kd => { SPL[kd] = SPL[kd].slice(-500); put(SPX[kd].key, SPL[kd]); };
+  let lrl = SPL.lr; const lrSave = () => { SPL.lr = lrl; spSave('lr'); lrl = SPL.lr; };   // (2.20.16 names kept)
+  function spRec(kd, n, g, t) { const T = Math.floor(t / 60) * 60 + 60, id = kd + ':' + n + ':' + T; { const y0 = SPL[kd].find(x => x.id === id); if (y0 && y0.dir === g.d) return; }
+    SPL[kd] = get(SPX[kd].key, SPL[kd]); const L = SPL[kd], y = L.find(x => x.id === id);
+    if (y) { if (y.dir !== g.d && !y.res) { y.dir = g.d; y.flip = 1; delete y.gone; spSave(kd); } else if (g.col != null && !y.res && y.cm !== (g.col ? 1 : 0)) { y.cm = g.col ? 1 : 0; spSave(kd); } }
+    else { L.push({ id, a: n, dir: g.d, T, exp: SPX[kd].exp, pay: payOf(n), L: g.L, S: g.S, on: g.on || undefined, cm: g.col == null ? undefined : g.col ? 1 : 0, sec: Math.floor(t % 60) }); spSave(kd); }
+    if (kd === 'lr') lrl = SPL.lr; }
+  function spGone(kd, n, t) { SPL[kd] = get(SPX[kd].key, SPL[kd]); const y = SPL[kd].find(x => x.a === n && x.T > t && !x.res); if (y) { y.gone = 1; spSave(kd); } if (kd === 'lr') lrl = SPL.lr; }
+  function spFill() {
+    const now = qNow();
+    for (const kd in SPX) { let ch = 0;
+      for (const x of SPL[kd]) { if (x.res || now < x.T + x.exp + 3) continue;
+        const a = A[x.a], k = a && a.k[60]; if (!k || !k.length) continue; const nC = Math.max(1, Math.round(x.exp / 60)), i = k.findIndex(c => c.t === x.T);
+        if (i < 0 || i + nC - 1 >= k.length || k[i + nC - 1].t !== x.T + (nC - 1) * 60) continue;
+        x.en = k[i].o; x.ex = k[i + nC - 1].c; x.res = x.ex === x.en ? 'draw' : Math.sign(x.ex - x.en) === x.dir ? 'win' : 'loss';
+        if (nC > 1) x.r1 = k[i].c === k[i].o ? 'draw' : Math.sign(k[i].c - k[i].o) === x.dir ? 'win' : 'loss';   // the same pop-up on the next 1m candle alone
+        ch = 1; }
+      if (ch) spSave(kd); }
+    lrl = SPL.lr;
   }
-  function lrResHTML() {
-    if (!lrl.length) return `<div class="rh" style="margin-top:10px"><b style="color:${STC}">💎 Level + round number</b></div><div class="m">No pop-ups yet. Each one is measured as if taken: its direction on the next 1m candle, other filters ignored.</div>`;
+  const lrFill = spFill;
+  function spResHTML(kd) {
+    const X = SPX[kd], L0 = SPL[kd], tl = X.exp === 60 ? '1 min' : X.exp / 60 + ' min', bg = kd === 'lr' ? '#2a164533' : '#3a240033';
+    if (!L0.length) return `<div class="rh" style="margin-top:10px"><b style="color:${X.col}">${X.nm}</b></div><div class="m">No pop-ups yet. Each one is measured as if taken: its direction, ${tl} from the next 1m candle, other filters and the trend ignored.</div>`;
     const M = L => L.filter(x => x.res === 'win' || x.res === 'loss'), W = L => L.filter(x => x.res === 'win').length;
-    const pays = lrl.filter(x => x.pay).map(x => x.pay), B = be(pays.length ? pays.reduce((a, b) => a + b, 0) / pays.length : cfg.pay);
+    const pays = L0.filter(x => x.pay).map(x => x.pay), B = be(pays.length ? pays.reduce((a, b) => a + b, 0) / pays.length : cfg.pay);
     const rate = L => L.length ? `<b class="${W(L) / L.length > B ? 'up' : 'dn'}">${W(L)}W ${L.length - W(L)}L · ${pct(W(L) / L.length)}</b>` : '<span class="m">none yet</span>';
-    const all = M(lrl), kept = all.filter(x => !x.gone), gone = all.filter(x => x.gone), today = new Date().toDateString(), td = all.filter(x => new Date(x.T * 1000).toDateString() === today);
+    const rate1 = L => rate(L.filter(x => x.r1 === 'win' || x.r1 === 'loss').map(x => ({ res: x.r1 })));
+    const all = M(L0), kept = all.filter(x => !x.gone), gone = all.filter(x => x.gone), today = new Date().toDateString(), td = all.filter(x => new Date(x.T * 1000).toDateString() === today);
     let run = 0, mx = 0; for (const x of all) { if (x.res === 'loss') { run++; mx = Math.max(mx, run); } else run = 0; }
+    const units = all.reduce((u, x) => u + (x.res === 'win' ? (x.pay || cfg.pay) / 100 : -1), 0);
+    const byP = [...new Set(all.map(x => x.a))].map(a => [a, all.filter(x => x.a === a)]).sort((p, q) => q[1].length - p[1].length);
     const dt = t => { const d = new Date(t * 1000); return (d.toDateString() === today ? '' : d.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ') + hm(t); };
     const rt = x => x.res === 'win' ? '✅ WIN' : x.res === 'loss' ? '❌ LOSS' : x.res === 'draw' ? '➖ DRAW' : qNow() < x.T + x.exp + 5 ? '⏳ running' : '… open the pair';
-    return `<div class="rh" style="margin-top:10px"><b style="color:${STC}">💎 Level + round number</b><button data-r="lrcsv">Export CSV</button><button data-r="lrclr">Clear</button></div>` +
-      `<div style="font-size:14px;margin:4px 0;border:1px solid ${STC};border-radius:8px;padding:4px 8px;background:#2a164533">All pop-ups: ${rate(all)} <span class="m">· break-even ${pct(B)} · today ${td.length ? W(td) + 'W ' + (td.length - W(td)) + 'L' : '0'} · longest losing run ${mx}</span></div>` +
-      `<div class="m">Still showing at entry ${rate(kept)} · popped down before entry ${rate(gone)} · measured as if taken, other filters ignored, 1 min from the next candle</div>` +
-      `<div style="max-height:240px;overflow:auto;margin-top:6px"><table><tr class="m"><td>Entry</td><td>Pair</td><td>Side</td><td>Level</td><td>Result</td></tr>${lrl.slice(-200).reverse().map(x =>
-        `<tr${x.gone ? ' style="opacity:.6"' : ''}><td>${dt(x.T)}</td><td>${esc(nice(x.a))}</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? '▲ CALL' : '▼ PUT'}</td><td>${px(A[x.a], x.L)}${x.gone ? ' <span class="m">· gone</span>' : ''}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${rt(x)}</td></tr>`).join('')}</table></div>` +
+    return `<div class="rh" style="margin-top:10px"><b style="color:${X.col}">${X.nm}</b><button data-r="${kd}csv">Export CSV</button><button data-r="${kd}clr">Clear</button></div>` +
+      `<div style="font-size:14px;margin:4px 0;border:1px solid ${X.col};border-radius:8px;padding:4px 8px;background:${bg}">All pop-ups: ${rate(all)} <span class="m">· break-even ${pct(B)} · ${units >= 0 ? '+' : ''}${units.toFixed(2)} units · today ${td.length ? W(td) + 'W ' + (td.length - W(td)) + 'L' : '0'} · longest losing run ${mx}</span></div>` +
+      `<div class="m">Still showing at entry ${rate(kept)} · popped down before entry ${rate(gone)}` + (kd === 'dr' ? ` · on a round price ${rate(all.filter(x => x.on))} · not round ${rate(all.filter(x => !x.on))}</div><div style="font-size:13px;margin:3px 0">Colours match (▼ green→red · ▲ red→green): ${rate(all.filter(x => x.cm === 1))} · don't match ${rate(all.filter(x => x.cm === 0))}</div><div class="m">Same pop-ups on the next 1-min candle only: all ${rate1(L0)} · colours match ${rate1(L0.filter(x => x.cm === 1))} · don't match ${rate1(L0.filter(x => x.cm === 0))} · ▲ CALL ${rate(all.filter(x => x.dir > 0))} · ▼ PUT ${rate(all.filter(x => x.dir < 0))}` : '') + ` · measured as if taken, other filters ignored, ${tl} from the next candle</div>` +
+      (byP.length > 1 ? `<div class="m">By pair: ${byP.map(([a, L]) => esc(nice(a)) + ' ' + rate(L)).join(' · ')}</div>` : '') +
+      `<div style="max-height:240px;overflow:auto;margin-top:6px"><table><tr class="m"><td>Entry</td><td>Pair</td><td>Side</td><td>Line</td><td>Result</td></tr>${L0.slice(-200).reverse().map(x =>
+        `<tr${x.gone ? ' style="opacity:.6"' : ''}><td>${dt(x.T)}</td><td>${esc(nice(x.a))}</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? '▲ CALL' : '▼ PUT'}</td><td>${px(A[x.a], x.L)}${kd === 'dr' && x.on ? ' <span class="m">· round</span>' : ''}${kd === 'dr' && x.cm != null ? (x.cm ? ' <span class="up">· colours ✓</span>' : ' <span class="m">· colours ✗</span>') : ''}${x.gone ? ' <span class="m">· gone</span>' : ''}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${rt(x)}${x.en != null && x.ex != null ? ' <span class="m">' + px(A[x.a], x.en) + ' → ' + px(A[x.a], x.ex) + '</span>' : ''}${x.r1 ? ' <span class="m">· 1 min ' + (x.r1 === 'win' ? 'won' : x.r1 === 'loss' ? 'lost' : 'draw') + '</span>' : ''}</td></tr>`).join('')}</table></div>` +
       `<div class="m">Faded rows: the banner popped down before the entry candle.</div>`;
   }
-  function lrCSV() { const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
-    const out = [['date', 'entry_time', 'pair', 'side', 'level', 'popped_at_sec', 'gone_before_entry', 'result', 'entry', 'exit', 'payout']].concat(lrl.map(x => { const d = new Date(x.T * 1000);
-      return [d.toLocaleDateString(), d.toLocaleTimeString(), nice(x.a), x.dir > 0 ? 'CALL' : 'PUT', x.L, x.sec, x.gone ? 'yes' : '', x.res || '', x.en ?? '', x.ex ?? '', x.pay ?? '']; }));
+  const lrResHTML = () => spResHTML('lr') + spResHTML('dr');
+  function spCSV(kd) { const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+    const out = [['date', 'entry_time', 'pair', 'side', 'line', 'on_round_price', 'colours_match', 'result_1min', 'trade_min', 'popped_at_sec', 'gone_before_entry', 'result', 'entry', 'exit', 'payout']].concat(SPL[kd].map(x => { const d = new Date(x.T * 1000);
+      return [d.toLocaleDateString(), d.toLocaleTimeString(), nice(x.a), x.dir > 0 ? 'CALL' : 'PUT', x.L, x.on ? 'yes' : '', x.cm == null ? '' : x.cm ? 'yes' : 'no', x.r1 || '', (x.exp || 60) / 60, x.sec, x.gone ? 'yes' : '', x.res || '', x.en ?? '', x.ex ?? '', x.pay ?? '']; }));
     const u = URL.createObjectURL(new Blob([out.map(r => r.map(q).join(',')).join('\n')], { type: 'text/csv' })), el = document.createElement('a');
-    el.href = u; el.download = 'level-round-' + new Date().toISOString().slice(0, 10) + '.csv'; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000); }
+    el.href = u; el.download = SPX[kd].file + '-' + new Date().toISOString().slice(0, 10) + '.csv'; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000); }
+  // the banner for one set-up: pops up when it appears, pops down when it goes (offset animations: the card is redrawn every second)
+  function spBanner(kd, n, a, dir, G) {
+    const S0 = SPST[kd], g0 = G[kd], t = qNow();
+    if (g0) { if (!S0.on || S0.n !== n || S0.d !== g0.d) { Object.assign(S0, { on: 1, n, d: g0.d, since: t }); chBeep(kd + ':' + n + ':' + Math.floor(t / 60) + ':' + g0.d, kd); spRec(kd, n, g0, t); }
+      else if (G.live && t % 60 >= GL_LIVE_S) spRec(kd, n, g0, t); S0.g = g0; }
+    else if (S0.on && S0.n === n) { S0.on = 0; S0.gone = t; spGone(kd, n, t); }
+    const sh = g0 || (S0.n === n && S0.gone && t - S0.gone < 1.2 ? S0.g : null); if (!sh) return '';
+    const off = (-(t - (g0 ? S0.since : S0.gone))).toFixed(2), lr = kd === 'lr';
+    const anim = g0 ? `animation:lrin .45s cubic-bezier(.2,1.6,.4,1) ${off}s both,${lr ? 'stp' : 'drg'} .8s ease-in-out ${off}s infinite alternate` : `animation:lrout .9s ease-in ${off}s both`;
+    const head = lr ? '💎 LEVEL + ROUND NUMBER' : '🔶 DOUBLE REJECTION', c1 = lr ? '#e9d2ff' : '#ffe2c2', c2 = lr ? '#d7b8ff' : '#ffc98f';
+    const sub = lr ? `earlier ${sh.d > 0 ? 'support' : 'resistance'} ${px(a, sh.S)} on round ${px(a, sh.L)} · reversal candle turning ${sh.d > 0 ? 'up' : 'down'} · 1 min · info only`
+      : `two candles rejected at ${px(a, sh.L)}${sh.on ? ' (round price)' : ''} · ${sh.cs || ''} ${sh.col ? '✓ colours match' : '✗ colours don\'t match'} · reversal ${sh.d > 0 ? 'up' : 'down'} · 5-minute trade · info only`;
+    return `<div style="margin:0 0 5px;padding:5px 8px;border-radius:10px;border:2px solid ${SPX[kd].col};background:${lr ? 'linear-gradient(135deg,#3a1a5c,#1d0f30)' : 'linear-gradient(135deg,#5a3200,#2a1600)'};text-align:center;${anim}">
+        <div style="font-size:15px;font-weight:900;color:${c1};letter-spacing:.02em">${head} · <span style="color:${sh.d > 0 ? '#2fd3a0' : '#ff6b70'}">${sh.d > 0 ? '▲ CALL' : '▼ PUT'}</span>${dir ? (sh.d === dir ? ' ✓' : ' ✗') : ''}</div>
+        <div style="font-size:11px;color:${c2}">${sub}</div></div>`;
+  }
   function infoCards(n, dir) {
     const a = A[n]; if (!a || !isLive(n)) return '';
     const cardS = 'border:1px solid #1b4a5c;border-radius:10px;padding:6px 8px;margin-bottom:6px;background:#0b3040';
@@ -1980,14 +2015,7 @@
       const chip = x => { const h = x.hit, w = glRole(x.g) === 'w', c = h ? (h.d > 0 ? '#2fd3a0' : '#ff6b70') : '#1b4a5c', ag = h && dir ? (h.d === dir ? ' ✓' : ' ✗') : '';
         return `<div style="display:flex;justify-content:space-between;align-items:center;gap:4px;border:1px solid ${c};border-radius:8px;padding:2px 6px;font-size:12px;background:${h ? c + '1f' : 'transparent'}">
           <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:${h ? '#e6f4f8' : '#7f9fab'}">${w ? '⚠' : '👍'} ${SH[x.g] || GLN[x.g] || x.g}</span><b style="color:${h ? c : '#4f6f7b'};white-space:nowrap">${h ? (h.d > 0 ? '▲ CALL' : '▼ PUT') + ag : '–'}</b></div>`; };
-      // 2.20.14: the LEVEL + ROUND NUMBER banner pops up when the setup appears and pops down when it goes (the card is redrawn
-      // every second, so the animation is offset by the time since it changed to play only once)
-      const t = qNow(), g0 = G.lr;
-      if (g0) { if (!LRS.on || LRS.n !== n || LRS.d !== g0.d) { Object.assign(LRS, { on: 1, n, d: g0.d, since: t }); chBeep('lr:' + n + ':' + Math.floor(t / 60) + ':' + g0.d, 'lr'); lrRec(n, g0, t); } else if (G.live && t % 60 >= GL_LIVE_S) lrRec(n, g0, t); LRS.lr = g0; } else if (LRS.on && LRS.n === n) { LRS.on = 0; LRS.gone = t; lrGone(n, t); }
-      const gl = !g0 && LRS.n === n && LRS.gone && t - LRS.gone < 1.2 ? LRS.lr : null, sh = g0 || gl;
-      const lrB = !sh ? '' : `<div style="margin:0 0 5px;padding:5px 8px;border-radius:10px;border:2px solid ${STC};background:linear-gradient(135deg,#3a1a5c,#1d0f30);text-align:center;${g0 ? `animation:lrin .45s cubic-bezier(.2,1.6,.4,1) ${(-(t - LRS.since)).toFixed(2)}s both,stp .8s ease-in-out ${(-(t - LRS.since)).toFixed(2)}s infinite alternate` : `animation:lrout .9s ease-in ${(-(t - LRS.gone)).toFixed(2)}s both`}">
-        <div style="font-size:15px;font-weight:900;color:#e9d2ff;letter-spacing:.02em">💎 LEVEL + ROUND NUMBER · <span style="color:${sh.d > 0 ? '#2fd3a0' : '#ff6b70'}">${sh.d > 0 ? '▲ CALL' : '▼ PUT'}</span>${dir ? (sh.d === dir ? ' ✓' : ' ✗') : ''}</div>
-        <div style="font-size:11px;color:#d7b8ff">earlier ${sh.d > 0 ? 'support' : 'resistance'} ${px(a, sh.S)} on round ${px(a, sh.L)} · reversal candle turning ${sh.d > 0 ? 'up' : 'down'} · info only</div></div>`;
+      const lrB = spBanner('lr', n, a, dir, G) + spBanner('dr', n, a, dir, G);   // 2.20.14 / 2.20.17 special set-ups
       out += `<div style="${cardS}">${lrB}<div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px"><b style="color:#e6f4f8;font-size:13px">Chart glance</b><span class="m">${G.live ? 'forming ' + Math.floor(qNow() % 60) + 's' : 'just closed'} · <b style="color:#2fd3a0">▲ ${up}</b> · <b style="color:#ff6b70">▼ ${dn}</b></span></div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px">${G.out.filter(x => SH[x.g]).map(chip).join('')}</div><div class="m" style="font-size:11px;margin-top:3px">👍 support (counts in the score) · ⚠ warn (vetoes when against)</div></div>`;
     }
@@ -2171,7 +2199,10 @@
     let lr = null; { const sw = (out.find(x => x.g === 'sw') || {}).hit, rn = (out.find(x => x.g === 'rn') || {}).hit;
       if (sw && rn && sw.d === rn.d && sw.L != null && rn.L != null) { const i = k.length - 1, { st } = stepOf(a, I, i), at = I.at[i] || I.at[i - 1] || 0;
         if (Math.abs(sw.L - rn.L) <= Math.max(st * 0.15, 0.3 * at)) lr = { d: sw.d, L: rn.L, S: sw.L }; } }
-    glC = { k: key, v: { out, live, lr } }; return glC.v;
+    // 2.20.17 DOUBLE REJECTION: two candles rejected at the same (nearest) line → reversal; info only
+    let dr = null; { const h = (out.find(x => x.g === 'dr') || {}).hit; if (h && h.L != null) { const i = k.length - 1, G1 = k[i - 1].c > k[i - 1].o, R1 = k[i - 1].c < k[i - 1].o, G2 = k[i].c > k[i].o, R2 = k[i].c < k[i].o;
+      dr = { d: h.d, L: h.L, on: !!h.strong, col: h.d < 0 ? G1 && R2 : R1 && G2, cs: (G1 ? 'green' : R1 ? 'red' : 'doji') + ' → ' + (G2 ? 'green' : R2 ? 'red' : 'doji') }; } }   // 2.20.17 colours: PUT green→red, CALL red→green
+    glC = { k: key, v: { out, live, lr, dr } }; return glC.v;
   }
   // one clear line: chart patterns AGAINST your signal (or with it)
   function glWarn(gl, dir) {
@@ -2437,7 +2468,7 @@
   .chb.op{border-color:#ffd84a}.chb.op b{color:#ffd84a}.chb.bu{border-color:#2fd3a0}.chb.bu b{color:#2fd3a0}.chb.se{border-color:#ff6b70}.chb.se b{color:#ff6b70}
   .scg{animation:scgo .7s ease-in-out infinite alternate}
   .stp{animation:stp .8s ease-in-out infinite alternate}@keyframes stp{from{box-shadow:0 0 6px #c77dff}to{box-shadow:0 0 26px #e0aaff}}
-  @keyframes lrin{0%{transform:scale(.3);opacity:0}100%{transform:scale(1);opacity:1}}@keyframes lrout{0%{transform:scale(1);opacity:1}100%{transform:scale(.3);opacity:0;max-height:0;padding:0;margin:0}}
+  @keyframes drg{from{box-shadow:0 0 6px #ff9f43}to{box-shadow:0 0 26px #ffc98f}}@keyframes lrin{0%{transform:scale(.3);opacity:0}100%{transform:scale(1);opacity:1}}@keyframes lrout{0%{transform:scale(1);opacity:1}100%{transform:scale(.3);opacity:0;max-height:0;padding:0;margin:0}}
   #sca.scgo{animation:scgo .7s ease-in-out infinite alternate}@keyframes scgo{from{box-shadow:0 0 0 0 #ffd84a00}to{box-shadow:0 0 0 5px #ffd84acc}}
   @media (prefers-reduced-motion:no-preference){.al.on .box{animation:pop .25s ease-out}@keyframes pop{from{transform:scale(.85)}to{transform:scale(1)}}}
   `;
@@ -2492,7 +2523,7 @@
       </div>
       <label class="chk" data-s="tb"><input id="mt" type="checkbox"><span id="mtl">Higher timeframe trend must agree</span></label>
       <label class="chk"><input id="ed" type="checkbox">Hide signals with no measured edge</label>
-      <label class="chk"><input id="sn" type="checkbox">Sound on signal (also channel alerts, and a bell for 💎 Level + round number)</label>
+      <label class="chk"><input id="sn" type="checkbox">Sound on signal (also channel alerts, a bell for 💎 Level + round number and a chime for 🔶 Double rejection)</label>
       <label style="margin-top:6px">Signal alert<select id="bg"><option value="window">Whole window</option><option value="panel">In the panel</option><option value="off">Off</option></select></label>
       <label class="chk"><input id="dn" type="checkbox">Desktop notification (shows over other windows)</label>
       <label style="margin-top:6px">Get-ready alert (before the candle closes)<select id="pr"><option value="desk">Panel + desktop notification</option><option value="panel">Panel only</option><option value="off">Off</option></select></label>
@@ -2616,8 +2647,8 @@
       if (b.dataset.r === 'hide') { cfg.resHide = !cfg.resHide; put('cfg2', cfg); render(); }
       else if (b.dataset.r === 'sccsv') scCsv();
       else if (b.dataset.r === 'manclr') { if (confirm('Clear your manual check results?')) { manl = []; manSave(); render(); } }
-      else if (b.dataset.r === 'lrclr') { if (confirm('Clear all 💎 Level + round number results? Export CSV first if you want to keep them.')) { lrl = []; lrSave(); render(); } }
-      else if (b.dataset.r === 'lrcsv') lrCSV();
+      else if (b.dataset.r === 'lrclr' || b.dataset.r === 'drclr') { const kd = b.dataset.r.slice(0, 2); if (confirm('Clear all ' + SPX[kd].nm + ' results? Export CSV first if you want to keep them.')) { SPL[kd] = []; spSave(kd); if (kd === 'lr') lrl = SPL.lr; render(); } }
+      else if (b.dataset.r === 'lrcsv' || b.dataset.r === 'drcsv') spCSV(b.dataset.r.slice(0, 2));
       else if (b.dataset.r === 'scclr') { if (confirm('Clear all score alert results? Export CSV first if you want to keep them.')) { scl = []; scSave(); render(); } }
       else if (confirm('Clear all results: your signal log and the channel signal results? Export CSV first (Connection details) if you want to keep them.')) { log = []; put('log2', log); chl.length = 0; chSave(); scl = []; scSave(); for (const n in A) for (const g in A[n].st) A[n].st[g] = newSt(); render(); } });
     $('chon').addEventListener('change', () => { cfg.chOn = $('chon').checked; put('cfg2', cfg); chStat = {}; if (cfg.chOn) chRead().catch(() => {}); });
