@@ -95,7 +95,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:6px 4px;t
 <div id="gate"><div class="box">
   <div class="arrow up" style="margin:0 auto 14px;width:64px;height:64px;font-size:30px;background:radial-gradient(circle at 35% 30%,#d3a8ff,#7a2fd0);color:#fff">💎</div>
   <h1>Level + Round Bot</h1>
-  <p class="mut">Watches all 25 forex pairs on Deriv's live 5-minute feed for two setups. 💎 <b>Level + round number</b>: price comes back to an earlier swing level (last 120 candles, about 10 hours) sitting on a round number and the candle turns away. 🔶 <b>Double rejection</b>: two candles rejected at the same line (colours shown: PUT green→red, CALL red→green). When a setup is still there 10 s before the candle closes, it alerts for a 5-minute trade the other way. Uses the OTC Signal Desk's own code (Desk v2.20.18). Signals only: you place the trade on Quotex yourself.</p>
+  <p class="mut">Watches all 25 forex pairs on Deriv's live 5-minute feed for two setups. 💎 <b>Level + round number</b>: price comes back to an earlier swing level (last 120 candles, about 10 hours) sitting on a round number and the candle turns away. 🔶 <b>Double rejection</b>: two candles rejected at the same line (colours shown: PUT green→red, CALL red→green). When a setup is still there 10 s before the candle closes, it alerts for a 5-minute trade the other way. Uses the OTC Signal Desk's own code (Desk v2.20.19). Signals only: you place the trade on Quotex yourself.</p>
   <button class="btn" id="startBtn">Start</button>
   <p class="disc">Tested on a year of real forex 5m data (7 majors, Dec 2025 – Dec 2026), 5-minute trades: 💎 won 51.1% of 5,079; 🔶 double rejection won 50.0% of 20,833, and 49.7% of 6,037 with matching colours. All are under the 54.1% break-even at 85% payout, with losing runs of 8–13 in a row. Treat it as a demo test. Trading carries a high risk of losing money.</p></div></div>
 <div class="toast" id="toast"></div>
@@ -471,7 +471,9 @@ function setupAt(k,dec){const I=DK.calc(k),i=k.length-1,a={dec,I:{60:I},k:{60:k}
  for(const d of[1,-1]){DK.setFD(d);try{const J=DK.glSW(a,i,I);if(J&&J.ok&&!sw)sw={d,L:J.L}}catch(e){}try{const J=DK.judgeRN(a,i,I);if(J&&J.C&&J.C[0].ok&&J.C[1].ok&&!rn)rn={d,L:J.L}}catch(e){}DK.setFD(0)}
  const out={sw,rn,hit:null,dr:null};
  // double rejection: two candles rejected at the same (nearest) line → reversal. Colours: PUT green→red, CALL red→green.
- for(const d of[-1,1]){DK.setFD(d);try{const J=DK.judgeDR(a,i,I);if(J&&J.ok&&!out.dr){const G1=k[i-1].c>k[i-1].o,R1=k[i-1].c<k[i-1].o,G2=k[i].c>k[i].o,R2=k[i].c<k[i].o,{st,pt}=DK.stepOf(a,I,i),at=I.at[i]||0;
+ // the 2nd (latest) candle must be a pin bar: wick toward the line ≥ its body and ≥ 40% of the candle (as the Desk 2.20.19)
+ const pin2=(c,d)=>{const rg=c.h-c.l,body=Math.abs(c.c-c.o),wick=d<0?c.h-Math.max(c.o,c.c):Math.min(c.o,c.c)-c.l;return rg>0&&wick>=body&&wick>=.4*rg};
+ for(const d of[-1,1]){DK.setFD(d);try{const J=DK.judgeDR(a,i,I);if(J&&J.ok&&!out.dr&&pin2(k[i],J.d||d)){const G1=k[i-1].c>k[i-1].o,R1=k[i-1].c<k[i-1].o,G2=k[i].c>k[i].o,R2=k[i].c<k[i].o,{st,pt}=DK.stepOf(a,I,i),at=I.at[i]||0;
    out.dr={d:J.d||d,L:J.L,on:Math.abs(J.lv-Math.round(J.lv/st)*st)<=Math.max(2*pt,.12*at)+pt*.01,col:(J.d||d)<0?G1&&R2:R1&&G2,cs:(G1?'green':R1?'red':'doji')+' → '+(G2?'green':R2?'red':'doji')}}}catch(e){}DK.setFD(0)}
  if(sw&&rn&&sw.d===rn.d&&sw.L!=null&&rn.L!=null){const{st}=DK.stepOf(a,I,i),at=I.at[i]||I.at[i-1]||0,gap=Math.abs(sw.L-rn.L);
   if(gap<=Math.max(st*.15,.3*at))out.hit={d:sw.d,L:rn.L,S:sw.L,gap}}
@@ -662,7 +664,7 @@ function settingsHTML(){const sl=(id,label,sub,min,max,step,val,unit='')=>`<div 
  return`<div id="setv"><h1>Settings</h1>
  <div class="lbl">SIGNAL</div><div class="card"><div class="set"><span>Final alert<br><small class="mut">Seconds before the 5m candle closes (the setup must still be there)</small></span><div class="chips" style="margin:0">${[10,20,30].map(v=>`<button data-lead="${v}" class="${S.lead===v?'on':''}">${v} s</button>`).join('')}</div></div>
   <p class="mut" style="font-size:12px;margin:6px 0 0">Setup: an earlier swing high or low from the last 120 five-minute candles (about 10 hours), sitting on a round number (a small gap is allowed: 15% of the round step or 0.3 of a normal candle), touched again with the candle turning away from it. Trade: the next 5m candle, in the turn's direction.</p></div>
- <div class="lbl">SET-UPS TO ALERT</div><div class="card">${tg('lrOn','💎 Level + round number','Earlier swing level on a round number, candle turning away')}${tg('drOn','🔶 Double rejection','Two candles rejected at the same (nearest) line, any trend. Colours shown: PUT green→red, CALL red→green')}<p class="mut" style="font-size:12px;margin:6px 0 0">Both banners always show on the cards; these switches only choose which ones alert and are recorded.</p></div>
+ <div class="lbl">SET-UPS TO ALERT</div><div class="card">${tg('lrOn','💎 Level + round number','Earlier swing level on a round number, candle turning away')}${tg('drOn','🔶 Double rejection','Two candles rejected at the same (nearest) line, the 2nd a pin bar, any trend. Colours shown: PUT green→red, CALL red→green')}<p class="mut" style="font-size:12px;margin:6px 0 0">Both banners always show on the cards; these switches only choose which ones alert and are recorded.</p></div>
  ${autoSetHTML(tg,sl)}
  <div class="lbl">RESULTS</div><div class="card">${sl('pay','Payout used for break-even','% (Quotex live pairs often pay 80–90%)',60,95,1,S.pay,'%')}</div>
  <div class="lbl">ALERTS</div><div class="card">${tg('sound','Bell, chime and vibration','💎 bell · 🔶 chime')}${tg('popup','Big pop-up','On each alert')}${tg('notif','Browser notification','Shows even when this tab is in the background')}</div>
