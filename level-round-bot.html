@@ -141,7 +141,7 @@ function log(s){LOG.unshift(hms(now())+' · '+s);LOG=LOG.slice(0,200);put('log',
 function toast(t){const el=$('#toast');el.textContent=t;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),4000)}
 
 /* ---------- settings ---------- */
-const S=Object.assign({pairs:ALL.slice(),lead:10,lrOn:true,drOn:true,pay:85,sound:true,popup:true,notif:false,tg:false,auto:false,aSet:'drc',aRound:false,stake:1,minp:70,maxn:20,maxl:6},get('cfg',{}));
+const S=Object.assign({pairs:ALL.slice(),lead:10,lrOn:true,drOn:true,pay:85,sound:true,popup:true,notif:false,tg:false,one:true,auto:false,aSet:'drc',aRound:false,stake:1,minp:70,maxn:20,maxl:6},get('cfg',{}));
 const save=()=>put('cfg',S);
 if(!S.allV){S.pairs=ALL.slice();S.allV=1;save()}   // all pairs on (once, also for saved settings)
 const PUR='#c77dff',AMB='#ff9f43';
@@ -534,7 +534,7 @@ const fxShut=t=>{const d=new Date(t*1000),h=d.getUTCHours(),w=d.getUTCDay();retu
 const aWants=o=>kOf(o)==='dr'?(S.aSet==='dr'||(S.aSet==='drc'&&o.cm))&&(!S.aRound||o.on):S.aSet==='lr';
 const aToday=()=>{const d=dayM(now());return AT.filter(x=>dayM(x.t)===d&&x.res!=='none')};
 // called when the signal candle closes: re-check on the closed candles, then buy
-function autoConfirm(s,o){if(!S.auto||o.ac)return;o.ac=1;const x=P[s];let r=null;try{r=setupAt(x.k.slice(-400),x.pip||5)}catch(e){}
+function autoConfirm(s,o){if(!S.auto||o.ac)return;o.ac=1;if(o.sk){log(`🤖 ${nice(s)} ${o.dir}: skipped signal (one per candle) · no trade`);saveTR();return}const x=P[s];let r=null;try{r=setupAt(x.k.slice(-400),x.pip||5)}catch(e){}
  const st=kOf(o)==='dr'?(r&&r.dr&&(r.dr.d>0?'CALL':'PUT')===o.dir?r.dr:null):(r&&r.hit&&(r.hit.d>0?'CALL':'PUT')===o.dir?r.hit:null);
  if(kOf(o)==='dr'&&st){o.cm=st.col?1:0;o.cs=st.cs;o.on=st.on?1:0}o.cf=st?1:0;saveTR();
  const tag=`${kOf(o)==='dr'?'🔶':'💎'} ${nice(s)} ${o.dir}`;
@@ -572,9 +572,20 @@ let TR=get('trades',[]);const saveTR=()=>{if(TR.length>4000)TR=TR.slice(-4000);p
 // Final check at T − lead seconds: if the setup is on the forming candle, signal for the 5-minute candle opening at T.
 function evaluate(s){const x=P[s],r=scan(s);x.su=r;const T=x.f.t+TF;if(x.done===T)return;x.done=T;if(!r)return;const dg=x.pip||5;
  if(r.hit&&S.lrOn){const h=r.hit,o={id:s+':'+T,k:'lr',s,dir:h.d>0?'CALL':'PUT',T,t:Math.floor(now()),L:+h.L.toFixed(dg),S:+h.S.toFixed(dg),res:null};
-  TR.push(o);saveTR();log(`💎 ${nice(s)} ${o.dir}: ${h.d>0?'support':'resistance'} ${o.S} on round ${o.L}, 5-minute trade at ${hm(T)}`);alertSig(o)}
+  TR.push(o);saveTR();log(`💎 ${nice(s)} ${o.dir}: ${h.d>0?'support':'resistance'} ${o.S} on round ${o.L}, 5-minute trade at ${hm(T)}`)}
  if(r.dr&&S.drOn){const h=r.dr,o={id:s+':'+T+':dr',k:'dr',s,dir:h.d>0?'CALL':'PUT',T,t:Math.floor(now()),L:+(+h.L).toFixed(dg),on:h.on?1:0,cm:h.col?1:0,pb:h.pb?1:0,cs:h.cs,res:null};
-  TR.push(o);saveTR();log(`🔶 ${nice(s)} ${o.dir}: double rejection at ${o.L}${h.on?' (round)':''}, ${h.cs} ${h.col?'✓':'✗'} colours, 5-minute trade at ${hm(T)}`);if(!(r.hit&&S.lrOn))alertSig(o)}}
+  TR.push(o);saveTR();log(`🔶 ${nice(s)} ${o.dir}: double rejection at ${o.L}${h.on?' (round)':''}, ${h.cs} ${h.col?'✓':'✗'} colours, 5-minute trade at ${hm(T)}`)}}
+// One signal per candle: of all the set-ups found for the candle opening at T, alert only one.
+// 1) the pair of the trade running now (the last alerted one) if it signals again; 2) otherwise the best set-up:
+// 💎 first, then 🔶 colours ✓ + round, 🔶 colours ✓, 🔶 round, other 🔶 (ties: majors first). The others are recorded as skipped.
+const rank=o=>kOf(o)==='lr'?100:10+(o.cm?40:0)+(o.on?20:0)+(o.pb?5:0);
+function pickSig(T){const C=TR.filter(o=>o.T===T&&o.al==null&&o.sk==null);if(!C.length)return;
+ if(!S.one){for(const o of C){o.al=1;alertSig(o)}saveTR();return}
+ const done=TR.some(o=>o.T===T&&o.al);const cur=TR.filter(o=>o.al&&o.T===T-TF).map(o=>o.s);
+ const ord=(a,b)=>rank(b)-rank(a)||ALL.indexOf(a.s)-ALL.indexOf(b.s);
+ const mine=C.filter(o=>cur.includes(o.s)).sort(ord),best=done?null:(mine[0]||C.slice().sort(ord)[0]);
+ for(const o of C){if(o===best){o.al=1;if(mine[0]===o)o.cur=1}else{o.sk=1;log(`⏭ ${kOf(o)==='dr'?'🔶':'💎'} ${nice(o.s)} ${o.dir} skipped: ${done?'a signal was already given for this candle':mine[0]===best?'priority to '+nice(best.s)+', the pair you are trading':'priority to the better set-up on '+nice(best.s)}`)}}
+ saveTR();if(best){log(`🔔 ${kOf(best)==='dr'?'🔶':'💎'} ${nice(best.s)} ${best.dir} alerted${best.cur?' (same pair as the running trade)':C.length>1?` (best of ${C.length})`:''}`);alertSig(best)}}
 function onClose(s,c){for(const o of TR)if(o.s===s&&o.T===c.t+TF&&!o.ac)try{autoConfirm(s,o)}catch(e){log('auto error '+e.message)}
  for(const o of TR)if(o.s===s&&o.T===c.t&&!o.res){const mv=(c.c-c.o)*(o.dir==='CALL'?1:-1),dg=P[s].pip||5;
   Object.assign(o,{en:+c.o.toFixed(dg),ex:+c.c.toFixed(dg),res:mv>0?'win':mv<0?'loss':'draw'});saveTR();
@@ -633,18 +644,18 @@ function autoResHTML(){if(!AT.length)return'';const L=AT.filter(x=>x.res==='win'
  return`<div class="lbl">🤖 DEMO AUTO-TRADES (DERIV, 15 MIN)</div><div class="card"><table><tr><th>Won / lost</th><th>Win rate</th><th>Profit</th><th>Run</th></tr><tr><td>${w}W ${n-w}L</td><td class="${n&&w/n*100>be?'up-t':'dn-t'}">${n?(100*w/n).toFixed(1)+'%':'–'}</td><td class="${pl>=0?'up-t':'dn-t'}">${pl>=0?'+':''}${pl.toFixed(2)}</td><td>${mx}</td></tr></table>
  <p class="mut" style="font-size:12px;margin:6px 0 0">${n?`Average payout ${avgPay.toFixed(0)}% → break-even ${be.toFixed(1)}% · staked $${st.toFixed(2)}`:'No finished demo trades yet'}${run?` · ${run} running`:''}${np?` · ${np} not placed`:''}</p>
  ${AT.slice(-15).reverse().map(o=>`<div class="mut" style="font-size:12px;border-top:1px solid #ffffff14;padding:4px 0">${dayM(o.t).slice(5)} ${hm(o.t)} · ${o.k==='dr'?'🔶':'💎'} ${nice(o.s)} <b class="${o.dir==='CALL'?'up-t':'dn-t'}">${o.dir}</b> · $${o.stake}${o.pp?' · '+o.pp+'%':''} · ${o.res==='win'?'<b class="up-t">WIN +'+o.pl+'</b>':o.res==='loss'?'<b class="dn-t">LOSS '+o.pl+'</b>':o.res==='none'?esc(o.note||'not placed'):'⏳ running'}</div>`).join('')}</div>`}
-function resultsHTML(){const sel=resK,td=dayM(now()),L=TR.filter(x=>sel==='today'?dayM(x.T)===td:sel==='lr'?kOf(x)==='lr':sel==='dr'?kOf(x)==='dr':sel==='drc'?kOf(x)==='dr'&&x.cm:sel==='drn'?kOf(x)==='dr'&&!x.cm:sel==='call'?x.dir==='CALL':sel==='put'?x.dir==='PUT':true),b=statBlock(L);
- const KB=[['💎 Level + round',TR.filter(x=>kOf(x)==='lr')],['🔶 Double rejection',TR.filter(x=>kOf(x)==='dr')],['🔶 colours match',TR.filter(x=>kOf(x)==='dr'&&x.cm)],['🔶 colours don\'t match',TR.filter(x=>kOf(x)==='dr'&&!x.cm)],['🔶 on a round price',TR.filter(x=>kOf(x)==='dr'&&x.on)],['🔶 2nd candle a pin bar (new rule)',TR.filter(x=>kOf(x)==='dr'&&x.pb)],['🔶 older, without the pin bar rule',TR.filter(x=>kOf(x)==='dr'&&!x.pb)]].map(([n,X])=>[n,statBlock(X)]);
+function resultsHTML(){const sel=resK,td=dayM(now()),L=TR.filter(x=>sel==='today'?dayM(x.T)===td:sel==='lr'?kOf(x)==='lr':sel==='dr'?kOf(x)==='dr':sel==='drc'?kOf(x)==='dr'&&x.cm:sel==='drn'?kOf(x)==='dr'&&!x.cm:sel==='call'?x.dir==='CALL':sel==='put'?x.dir==='PUT':sel==='al'?x.al&&!x.sk:sel==='sk'?x.sk:true),b=statBlock(L);
+ const KB=[['💎 Level + round',TR.filter(x=>kOf(x)==='lr')],['🔶 Double rejection',TR.filter(x=>kOf(x)==='dr')],['🔶 colours match',TR.filter(x=>kOf(x)==='dr'&&x.cm)],['🔶 colours don\'t match',TR.filter(x=>kOf(x)==='dr'&&!x.cm)],['🔶 on a round price',TR.filter(x=>kOf(x)==='dr'&&x.on)],['🔔 alerted (one per candle)',TR.filter(x=>x.al&&!x.sk)],['⏭ skipped (another took the candle)',TR.filter(x=>x.sk)],['🔶 2nd candle a pin bar (new rule)',TR.filter(x=>kOf(x)==='dr'&&x.pb)],['🔶 older, without the pin bar rule',TR.filter(x=>kOf(x)==='dr'&&!x.pb)]].map(([n,X])=>[n,statBlock(X)]);
  const verdict=b.n<30?['Collecting data','mut',`Wait for at least 30 results (${b.n} so far) before judging.`]:b.wr>b.be?['Above break-even so far','up-t',`Win rate ${b.wr.toFixed(1)}% vs break-even ${b.be.toFixed(1)}% at ${S.pay}% payout.`]:['Below break-even','dn-t',`Win rate ${b.wr.toFixed(1)}% is under break-even ${b.be.toFixed(1)}% at ${S.pay}% payout. Do not trade it with real money.`];
  const byP=[...new Set(L.map(x=>x.s))].map(s=>[s,statBlock(L.filter(x=>x.s===s))]).filter(([,x])=>x.n).sort((a,c)=>c[1].n-a[1].n);
  return`<h1>Results</h1><div class="sub"><span>Every 💎 and 🔶 signal, measured on the next 5m candle (Deriv feed)</span></div>
- <div class="chips">${[['all','All'],['lr','💎'],['dr','🔶'],['drc','🔶 colours ✓'],['drn','🔶 colours ✗'],['today','Today'],['call','CALL'],['put','PUT']].map(([k,l])=>`<button data-rk="${k}" class="${k===sel?'on':''}">${l}</button>`).join('')}</div>
+ <div class="chips">${[['all','All'],['lr','💎'],['dr','🔶'],['drc','🔶 colours ✓'],['drn','🔶 colours ✗'],['today','Today'],['call','CALL'],['put','PUT'],['al','🔔 Alerted'],['sk','⏭ Skipped']].map(([k,l])=>`<button data-rk="${k}" class="${k===sel?'on':''}">${l}</button>`).join('')}</div>
  <div class="card"><div class="${verdict[1]}" style="font-size:20px;font-weight:800">${verdict[0]}</div><p class="mut" style="font-size:13px;margin:4px 0 0">${verdict[2]}</p></div>
  <div class="grid"><div class="tile"><small>Won / lost</small><b class="${b.n&&b.wr>b.be?'up-t':b.n?'dn-t':''}">${b.w}W ${b.l}L</b><p>${b.n?b.wr.toFixed(1)+'%':'–'} · break-even ${b.be.toFixed(1)}%</p></div><div class="tile"><small>Units (stake 1)</small><b class="${b.pl>=0?'up-t':'dn-t'}">${b.pl>=0?'+':''}${b.pl.toFixed(2)}</b><p>Longest losing run ${b.mx}${b.dr?' · draws '+b.dr:''}</p></div></div>
  ${autoResHTML()}
  <div class="lbl">BY SET-UP</div><div class="card"><table><tr><th>Set-up</th><th>W–L</th><th>Win rate</th><th>Units</th><th>Run</th></tr>${KB.map(([n,x])=>`<tr><td>${n}</td><td>${x.w}–${x.l}</td><td class="${x.n&&x.wr>x.be?'up-t':'dn-t'}">${x.n?x.wr.toFixed(1)+'%':'–'}</td><td class="${x.pl>=0?'up-t':'dn-t'}">${x.pl>=0?'+':''}${x.pl.toFixed(2)}</td><td>${x.mx}</td></tr>`).join('')}</table></div>
  ${byP.length?`<div class="lbl">BY PAIR</div><div class="card"><table><tr><th>Pair</th><th>W–L</th><th>Win rate</th><th>Units</th><th>Run</th></tr>${byP.map(([s,x])=>`<tr><td>${nice(s)}</td><td>${x.w}–${x.l}</td><td class="${x.wr>x.be?'up-t':'dn-t'}">${x.wr.toFixed(1)}%</td><td class="${x.pl>=0?'up-t':'dn-t'}">${x.pl>=0?'+':''}${x.pl.toFixed(2)}</td><td>${x.mx}</td></tr>`).join('')}</table></div>`:''}
- <div class="lbl">HISTORY</div>${L.length?L.slice(-80).reverse().map(o=>`<div class="card row" data-d="${esc(o.s)}">${arrow(o.dir)}<div style="flex:1"><div class="pair">${nice(o.s)} <span class="${o.dir==='CALL'?'up-t':'dn-t'}" style="font-size:13px">${o.dir}</span> <span style="font-size:13px">${kOf(o)==='dr'?'🔶':'💎'}</span></div><div class="mut" style="font-size:12px">${dayM(o.T).slice(5)} ${hm(o.T)} · ${kOf(o)==='dr'?`double rejection at ${o.L}${o.on?' (round)':''} · ${o.cs||''} ${o.cm?'✓':'✗'}`:`level ${o.S} on ${o.L}`} · ${o.en??''}${o.ex!=null?' → '+o.ex:''}</div></div><span class="status" style="background:#241e10;color:${o.res==='win'?'var(--up)':o.res==='loss'?'var(--dn)':'var(--mut)'}">${o.res==='win'?'WIN':o.res==='loss'?'LOSS':o.res==='draw'?'DRAW':o.res==='none'?'NO DATA':o.T>now()?'AT '+hm(o.T):'…'}</span></div>`).join(''):'<div class="card empty">No signals yet.</div>'}
+ <div class="lbl">HISTORY</div>${L.length?L.slice(-80).reverse().map(o=>`<div class="card row" data-d="${esc(o.s)}">${arrow(o.dir)}<div style="flex:1"><div class="pair">${nice(o.s)} <span class="${o.dir==='CALL'?'up-t':'dn-t'}" style="font-size:13px">${o.dir}</span> <span style="font-size:13px">${kOf(o)==='dr'?'🔶':'💎'}</span>${o.sk?' <span class="mut" style="font-size:12px">⏭ skipped</span>':o.al?' <span style="font-size:12px">🔔</span>':''}</div><div class="mut" style="font-size:12px">${dayM(o.T).slice(5)} ${hm(o.T)} · ${kOf(o)==='dr'?`double rejection at ${o.L}${o.on?' (round)':''} · ${o.cs||''} ${o.cm?'✓':'✗'}`:`level ${o.S} on ${o.L}`} · ${o.en??''}${o.ex!=null?' → '+o.ex:''}</div></div><span class="status" style="background:#241e10;color:${o.res==='win'?'var(--up)':o.res==='loss'?'var(--dn)':'var(--mut)'}">${o.res==='win'?'WIN':o.res==='loss'?'LOSS':o.res==='draw'?'DRAW':o.res==='none'?'NO DATA':o.T>now()?'AT '+hm(o.T):'…'}</span></div>`).join(''):'<div class="card empty">No signals yet.</div>'}
  ${AT.length?'<button class="btn ghost" id="acsv">Export demo trades CSV</button>':''}${TR.length?'<button class="btn ghost" id="csv">Export CSV</button><button class="btn ghost" id="clr">Clear finished results</button>':''}
  <div class="lbl">ACTIVITY LOG</div><div class="card log">${LOG.length?LOG.slice(0,80).map(x=>`<div>${esc(x)}</div>`).join(''):'<div>Nothing yet.</div>'}</div>`}
 function autoSetHTML(tg,sl){const a=acct(),dm=ACC.filter(x=>x.account_type==='demo');
@@ -666,7 +677,7 @@ function settingsHTML(){const sl=(id,label,sub,min,max,step,val,unit='')=>`<div 
  return`<div id="setv"><h1>Settings</h1>
  <div class="lbl">SIGNAL</div><div class="card"><div class="set"><span>Final alert<br><small class="mut">Seconds before the 5m candle closes (the setup must still be there)</small></span><div class="chips" style="margin:0">${[10,20,30].map(v=>`<button data-lead="${v}" class="${S.lead===v?'on':''}">${v} s</button>`).join('')}</div></div>
   <p class="mut" style="font-size:12px;margin:6px 0 0">Setup: an earlier swing high or low from the last 120 five-minute candles (about 10 hours), sitting on a round number (a small gap is allowed: 15% of the round step or 0.3 of a normal candle), touched again with the candle turning away from it. Trade: the next 5m candle, in the turn's direction.</p></div>
- <div class="lbl">SET-UPS TO ALERT</div><div class="card">${tg('lrOn','💎 Level + round number','Earlier swing level on a round number, candle turning away')}${tg('drOn','🔶 Double rejection','Two candles rejected at the same (nearest) line, the second a pin bar, any trend. Colours shown: PUT green→red, CALL red→green')}<p class="mut" style="font-size:12px;margin:6px 0 0">Both banners always show on the cards; these switches only choose which ones alert and are recorded.</p></div>
+ <div class="lbl">SET-UPS TO ALERT</div><div class="card">${tg('lrOn','💎 Level + round number','Earlier swing level on a round number, candle turning away')}${tg('drOn','🔶 Double rejection','Two candles rejected at the same (nearest) line, the second a pin bar, any trend. Colours shown: PUT green→red, CALL red→green')}${tg('one','One signal per candle','Alert only one set-up for each 5-minute candle: the pair you are trading if it signals again, otherwise the best one (💎, then 🔶 colours ✓ + round, colours ✓, round). The others are still recorded, marked skipped. Auto-trade takes only the alerted one.')}<p class="mut" style="font-size:12px;margin:6px 0 0">Both banners always show on the cards; these switches only choose which ones alert and are recorded.</p></div>
  ${autoSetHTML(tg,sl)}
  <div class="lbl">RESULTS</div><div class="card">${sl('pay','Payout used for break-even','% (Quotex live pairs often pay 80–90%)',60,95,1,S.pay,'%')}</div>
  <div class="lbl">ALERTS</div><div class="card">${tg('sound','Bell, chime and vibration','💎 bell · 🔶 chime')}${tg('popup','Big pop-up','On each alert')}${tg('notif','Browser notification','Shows even when this tab is in the background')}</div>
@@ -739,11 +750,12 @@ setInterval(()=>{const t=now(),sec=t%TF;$('#clock').textContent=hms(t)+' MVT';
  for(const s of S.pairs){const x=P[s];if(!x||!x.f||stale(x))continue;
   if(fin&&x.done!==x.f.t+TF){try{evaluate(s)}catch(e){log(nice(s)+': error '+e.message)}}
   else if(t-lastSc>=5){try{x.su=scan(s)}catch(e){}}}
+ if(fin)try{pickSig(Math.floor(t/TF)*TF+TF)}catch(e){log('pick error '+e.message)}
  if(t-lastSc>=5)lastSc=t;
  render();
  if(ovOn){const left=ovOn.T-t;$('#ovC').textContent=left>0?'Enter in '+Math.ceil(left)+' s':'Trade running · '+mmss(ovOn.T+TF-t);if(t>ovOn.T+TF){$('#ov').classList.remove('show');ovOn=null}}},1000);
 render();
-window.__lrb={P,S,AT:()=>AT,autoConfirm,setAcc:(l,id)=>{ACC=l;accSel=id},TR:()=>TR,scan,evaluate,onClose,setupAt,DK};
+window.__lrb={P,S,pickSig,AT:()=>AT,autoConfirm,setAcc:(l,id)=>{ACC=l;accSel=id},TR:()=>TR,scan,evaluate,onClose,setupAt,DK};
 
 }
 </script>
