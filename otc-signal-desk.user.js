@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.20.13
+// @version      2.20.14
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -1917,6 +1917,7 @@
   }
   // 2.20.7: the card under the candle counter (Score and Manual): waiting -> get ready / checking -> skip, signal or strong
   // 2.20.8: two compact cards under the signal card: your 5 checks (CALL and PUT side by side) and the chart glance (7 chips)
+  const LRS = {};   // 2.20.14 level + round number banner state (for its pop up / pop down)
   function infoCards(n, dir) {
     const a = A[n]; if (!a || !isLive(n)) return '';
     const cardS = 'border:1px solid #1b4a5c;border-radius:10px;padding:6px 8px;margin-bottom:6px;background:#0b3040';
@@ -1943,7 +1944,15 @@
       const chip = x => { const h = x.hit, w = glRole(x.g) === 'w', c = h ? (h.d > 0 ? '#2fd3a0' : '#ff6b70') : '#1b4a5c', ag = h && dir ? (h.d === dir ? ' ✓' : ' ✗') : '';
         return `<div style="display:flex;justify-content:space-between;align-items:center;gap:4px;border:1px solid ${c};border-radius:8px;padding:2px 6px;font-size:12px;background:${h ? c + '1f' : 'transparent'}">
           <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:${h ? '#e6f4f8' : '#7f9fab'}">${w ? '⚠' : '👍'} ${SH[x.g] || GLN[x.g] || x.g}</span><b style="color:${h ? c : '#4f6f7b'};white-space:nowrap">${h ? (h.d > 0 ? '▲ CALL' : '▼ PUT') + ag : '–'}</b></div>`; };
-      out += `<div style="${cardS}"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px"><b style="color:#e6f4f8;font-size:13px">Chart glance</b><span class="m">${G.live ? 'forming ' + Math.floor(qNow() % 60) + 's' : 'just closed'} · <b style="color:#2fd3a0">▲ ${up}</b> · <b style="color:#ff6b70">▼ ${dn}</b></span></div>
+      // 2.20.14: the LEVEL + ROUND NUMBER banner pops up when the setup appears and pops down when it goes (the card is redrawn
+      // every second, so the animation is offset by the time since it changed to play only once)
+      const t = qNow(), g0 = G.lr;
+      if (g0) { if (!LRS.on || LRS.n !== n || LRS.d !== g0.d) Object.assign(LRS, { on: 1, n, d: g0.d, since: t }); LRS.lr = g0; } else if (LRS.on && LRS.n === n) { LRS.on = 0; LRS.gone = t; }
+      const gl = !g0 && LRS.n === n && LRS.gone && t - LRS.gone < 1.2 ? LRS.lr : null, sh = g0 || gl;
+      const lrB = !sh ? '' : `<div style="margin:0 0 5px;padding:5px 8px;border-radius:10px;border:2px solid ${STC};background:linear-gradient(135deg,#3a1a5c,#1d0f30);text-align:center;${g0 ? `animation:lrin .45s cubic-bezier(.2,1.6,.4,1) ${(-(t - LRS.since)).toFixed(2)}s both,stp .8s ease-in-out ${(-(t - LRS.since)).toFixed(2)}s infinite alternate` : `animation:lrout .9s ease-in ${(-(t - LRS.gone)).toFixed(2)}s both`}">
+        <div style="font-size:15px;font-weight:900;color:#e9d2ff;letter-spacing:.02em">💎 LEVEL + ROUND NUMBER · <span style="color:${sh.d > 0 ? '#2fd3a0' : '#ff6b70'}">${sh.d > 0 ? '▲ CALL' : '▼ PUT'}</span>${dir ? (sh.d === dir ? ' ✓' : ' ✗') : ''}</div>
+        <div style="font-size:11px;color:#d7b8ff">earlier ${sh.d > 0 ? 'support' : 'resistance'} ${px(a, sh.S)} on round ${px(a, sh.L)} · reversal candle turning ${sh.d > 0 ? 'up' : 'down'} · info only</div></div>`;
+      out += `<div style="${cardS}">${lrB}<div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px"><b style="color:#e6f4f8;font-size:13px">Chart glance</b><span class="m">${G.live ? 'forming ' + Math.floor(qNow() % 60) + 's' : 'just closed'} · <b style="color:#2fd3a0">▲ ${up}</b> · <b style="color:#ff6b70">▼ ${dn}</b></span></div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px">${G.out.filter(x => SH[x.g]).map(chip).join('')}</div><div class="m" style="font-size:11px;margin-top:3px">👍 support (counts in the score) · ⚠ warn (vetoes when against)</div></div>`;
     }
     return out;
@@ -2118,10 +2127,15 @@
               else if (g === 'rn' || g === 'dr') { const { st, pt } = stepOf(a, I, i), at = I.at[i] || I.at[i - 1] || 0, L = J.L, R0 = Math.round(L / st) * st, on = Math.abs(L - R0) <= Math.max(2 * pt, 0.12 * at) + pt * 0.01;
                 if (g === 'rn') ln = 'round price ' + px(a, J.L) + ' (every ' + Math.round(st / pt) + ' pts)';
                 else { ln = on ? 'on round price ' + px(a, R0) : 'at ' + px(a, L) + ', not a round price'; strong = on; } }
-              hit = { d, ago, live: live && ago === 0, strong, ln }; break; } } }
+              hit = { d, ago, live: live && ago === 0, strong, ln, L: J.L }; break; } } }
       out.push({ g, nm, hit });
     }
-    glC = { k: key, v: { out, live } }; return glC.v;
+    // 2.20.14 LEVEL + ROUND NUMBER: the swing level being touched (an earlier trend's top or bottom, from the last 120 1m candles)
+    // sits on the round line being rejected, both turning the same way. Info only: it adds nothing to the score.
+    let lr = null; { const sw = (out.find(x => x.g === 'sw') || {}).hit, rn = (out.find(x => x.g === 'rn') || {}).hit;
+      if (sw && rn && sw.d === rn.d && sw.L != null && rn.L != null) { const i = k.length - 1, { st } = stepOf(a, I, i), at = I.at[i] || I.at[i - 1] || 0;
+        if (Math.abs(sw.L - rn.L) <= Math.max(st * 0.15, 0.3 * at)) lr = { d: sw.d, L: rn.L, S: sw.L }; } }
+    glC = { k: key, v: { out, live, lr } }; return glC.v;
   }
   // one clear line: chart patterns AGAINST your signal (or with it)
   function glWarn(gl, dir) {
@@ -2152,12 +2166,12 @@
   function glanceHTML(n, dir, saved) {
     const G = saved || glance(n);
     if (G.wait != null) return `<div class="m">Chart glance: collecting 1m candles ${G.wait}/58</div>`;
-    return (saved ? '' : miniChart(n)) + `<div class="m" style="margin-top:4px"><b style="color:#e6f4f8">Chart glance</b> · ${G.at ? 'as at FINAL ' + hms(G.at) + ' · ' : ''}${G.live ? 'forming candle (' + (G.sec != null ? G.sec : Math.floor(qNow() % 60)) + 's)' : 'just-closed candle'} + the one before · info only</div>` + G.out.map(x => !x.hit ? `<div class="m">· ${x.nm}: none</div>` :
+    return (saved ? '' : miniChart(n)) + (G.lr ? `<div style="margin-top:4px;padding:4px 8px;border-radius:8px;border:2px solid ${STC};background:#2a1645;color:#e9d2ff;font-weight:800">💎 Level + round number: ${G.lr.d > 0 ? '▲ CALL' : '▼ PUT'} · earlier ${G.lr.d > 0 ? 'support' : 'resistance'} ${px(A[n], G.lr.S)} on round ${px(A[n], G.lr.L)} · info only</div>` : '') + `<div class="m" style="margin-top:4px"><b style="color:#e6f4f8">Chart glance</b> · ${G.at ? 'as at FINAL ' + hms(G.at) + ' · ' : ''}${G.live ? 'forming candle (' + (G.sec != null ? G.sec : Math.floor(qNow() % 60)) + 's)' : 'just-closed candle'} + the one before · info only</div>` + G.out.map(x => !x.hit ? `<div class="m">· ${x.nm}: none</div>` :
       `<div style="font-size:13px"><b class="${x.hit.d > 0 ? 'up' : 'dn'}">${x.hit.d > 0 ? '▲' : '▼'} ${x.nm}</b> ${x.hit.d > 0 ? 'CALL' : 'PUT'}${x.hit.strong ? ' · strong' : ''}${x.hit.ln ? ' · <span class="m">' + x.hit.ln + '</span>' : ''} · ${x.hit.live ? 'forming candle' : 'just-closed candle'}${dir ? (x.hit.d === dir ? ' · <span class="up">same as your signal</span>' : ' · <span class="dn">opposite to your signal</span>') : ''}</div>`).join('');
   }
   // what the glance says about one signal: patterns pointing the same way, and the opposite way (null = not enough candles)
   function glTag(n, dir) { const G = glance(n); if (!G || G.wait != null) return null; const s = [], o = [];
-    for (const x of G.out) if (x.hit) (x.hit.d === dir ? s : o).push(x.g); return { s, o }; }
+    for (const x of G.out) if (x.hit) (x.hit.d === dir ? s : o).push(x.g); return G.lr ? { s, o, lr: G.lr.d === dir ? 1 : -1 } : { s, o }; }
   const GLN = { rn: 'Round number', sw: 'Swing-level touch', rh: 'RSI hook', pw: 'Long-wick pin bar', dr: 'Double rejection', en: 'Engulfing', ep: 'EMA 20 pullback', bk: 'Break of last candle (retired)', bb: 'Bollinger stretch (retired)', bc: 'Big candle (retired)' };
   const glGrp = gl => !gl ? 'un' : gl.s.length && !gl.o.length ? 'same' : gl.o.length && !gl.s.length ? 'opp' : gl.s.length ? 'mixed' : 'none';
   const glTxt = gl => !gl ? 'not enough 1m candles' : glGrp(gl) === 'none' ? 'no pattern' : [gl.s.length ? 'same way: ' + gl.s.map(g => GLN[g]).join(', ') : '', gl.o.length ? 'opposite: ' + gl.o.map(g => GLN[g]).join(', ') : ''].filter(Boolean).join(' · ');
@@ -2231,7 +2245,9 @@
   }
   function glStatsTxt(L) { const S = glStats(L), f = o => `${o.w}/${o.n}${o.n ? ' (' + pct(o.w / o.n) + ')' : ''}`;
     const sc = scStatsTxt(L);
-    return S.same.n + S.opp.n + S.mixed.n + S.none.n ? (sc ? sc + ' · ' : '') + `Glance: same way ${f(S.same)} · opposite ${f(S.opp)} · no pattern ${f(S.none)}${S.mixed.n ? ' · both ways ' + f(S.mixed) : ''}` : ''; }
+    const lr = (v => { const d = L.filter(x => (x.res === 'win' || x.res === 'loss') && x.gl && x.gl.lr === v); return { w: d.filter(x => x.res === 'win').length, n: d.length }; });
+    const lt = lr(1).n || lr(-1).n ? ` · <span style="color:#c77dff">💎 Level + round number: same way ${f(lr(1))}${lr(-1).n ? ' · against ' + f(lr(-1)) : ''}</span>` : '';
+    return S.same.n + S.opp.n + S.mixed.n + S.none.n ? (sc ? sc + ' · ' : '') + `Glance: same way ${f(S.same)} · opposite ${f(S.opp)} · no pattern ${f(S.none)}${S.mixed.n ? ' · both ways ' + f(S.mixed) : ''}${lt}` : ''; }
   function manStatsTxt() {
     const L = manl.filter(x => x.res === 'win' || x.res === 'loss'), f = d => { const w = d.filter(x => x.res === 'win').length; return d.length ? `${w}/${d.length} (${pct(w / d.length)})` : '–'; };
     const pays = manl.filter(x => x.pay).map(x => x.pay), avg = pays.length ? pays.reduce((a, b) => a + b, 0) / pays.length : null;
@@ -2385,6 +2401,7 @@
   .chb.op{border-color:#ffd84a}.chb.op b{color:#ffd84a}.chb.bu{border-color:#2fd3a0}.chb.bu b{color:#2fd3a0}.chb.se{border-color:#ff6b70}.chb.se b{color:#ff6b70}
   .scg{animation:scgo .7s ease-in-out infinite alternate}
   .stp{animation:stp .8s ease-in-out infinite alternate}@keyframes stp{from{box-shadow:0 0 6px #c77dff}to{box-shadow:0 0 26px #e0aaff}}
+  @keyframes lrin{0%{transform:scale(.3);opacity:0}100%{transform:scale(1);opacity:1}}@keyframes lrout{0%{transform:scale(1);opacity:1}100%{transform:scale(.3);opacity:0;max-height:0;padding:0;margin:0}}
   #sca.scgo{animation:scgo .7s ease-in-out infinite alternate}@keyframes scgo{from{box-shadow:0 0 0 0 #ffd84a00}to{box-shadow:0 0 0 5px #ffd84acc}}
   @media (prefers-reduced-motion:no-preference){.al.on .box{animation:pop .25s ease-out}@keyframes pop{from{transform:scale(.85)}to{transform:scale(1)}}}
   `;
