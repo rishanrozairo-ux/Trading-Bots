@@ -80,6 +80,10 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:6px 4px;t
 .lrb small{display:block;font-weight:500;font-size:11px;color:#d7b8ff;margin-top:2px}
 .card.lrhot{border:2px solid #c77dff;box-shadow:0 0 0 3px rgba(199,125,255,.22)}
 @keyframes lrin{0%{transform:scale(.3);opacity:0}100%{transform:scale(1);opacity:1}}@keyframes lrout{0%{transform:scale(1);opacity:1}100%{transform:scale(.3);opacity:0}}
+#ov.dr{background:radial-gradient(circle at 50% 35%,rgba(255,159,67,.42),rgba(12,10,6,.96) 70%)}
+#ov.dr .box{border-color:#ff9f43;background:linear-gradient(180deg,#5a3200,#1a0f02);box-shadow:0 0 60px rgba(255,159,67,.4)}#ov.dr .tag{background:#ff9f43;color:#2a1600}
+.lrb.drb{border-color:#ff9f43;background:linear-gradient(135deg,#5a3200,#2a1600);color:#ffe2c2}.lrb.drb small{color:#ffc98f}
+@keyframes drg{from{box-shadow:0 0 6px #ff9f43}to{box-shadow:0 0 22px #ffc98f}}
 @keyframes lrg{from{box-shadow:0 0 6px #c77dff}to{box-shadow:0 0 22px #e0aaff}}
 .pill{display:inline-block;font-size:12px;padding:4px 9px;border-radius:999px;background:var(--card);border:1px solid var(--line);color:var(--mut);margin:2px}.pill.on{background:#2a1645;border-color:#c77dff;color:#e9d2ff}
 </style>
@@ -91,9 +95,9 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:6px 4px;t
 <div id="gate"><div class="box">
   <div class="arrow up" style="margin:0 auto 14px;width:64px;height:64px;font-size:30px;background:radial-gradient(circle at 35% 30%,#d3a8ff,#7a2fd0);color:#fff">💎</div>
   <h1>Level + Round Bot</h1>
-  <p class="mut">Watches real forex pairs on Deriv's live 5-minute feed for one setup: price comes back to an earlier swing level (support or resistance from the last 120 candles, about 10 hours) that sits on a round number, and the candle turns away from it. When the setup is still there 10 s before the candle closes, it fires a purple alert for a 5-minute trade the other way. It uses the OTC Signal Desk's own swing-level and round-number code (Desk v2.20.17). Signals only: you place the trade on Quotex yourself.</p>
+  <p class="mut">Watches real forex pairs on Deriv's live 5-minute feed for two setups. 💎 <b>Level + round number</b>: price comes back to an earlier swing level (last 120 candles, about 10 hours) sitting on a round number and the candle turns away. 🔶 <b>Double rejection</b>: two candles rejected at the same line (colours shown: PUT green→red, CALL red→green). When a setup is still there 10 s before the candle closes, it alerts for a 5-minute trade the other way. Uses the OTC Signal Desk's own code (Desk v2.20.17). Signals only: you place the trade on Quotex yourself.</p>
   <button class="btn" id="startBtn">Start</button>
-  <p class="disc">Tested on a year of real forex 5m data (7 majors, Dec 2025 – Dec 2026): the setup won 51.1% of 5,079 five-minute trades, under the 54.1% break-even at 85% payout, with losing runs of 8–13 in a row. USD/JPY did best (53.8%). Treat it as a demo test. Trading carries a high risk of losing money.</p></div></div>
+  <p class="disc">Tested on a year of real forex 5m data (7 majors, Dec 2025 – Dec 2026), 5-minute trades: 💎 won 51.1% of 5,079; 🔶 double rejection won 50.0% of 20,833, and 49.7% of 6,037 with matching colours. All are under the 54.1% break-even at 85% payout, with losing runs of 8–13 in a row. Treat it as a demo test. Trading carries a high risk of losing money.</p></div></div>
 <div class="toast" id="toast"></div>
 <div id="ov"><div class="box"><span class="tag" id="ovT">SIGNAL</span><div class="pr" id="ovP"></div><div class="dirr" id="ovD"></div><div class="mut" id="ovI"></div><div class="ct" id="ovC"></div><div class="mut" style="font-size:13px">Tap anywhere to close</div></div></div>
 
@@ -136,9 +140,10 @@ function log(s){LOG.unshift(hms(now())+' · '+s);LOG=LOG.slice(0,200);put('log',
 function toast(t){const el=$('#toast');el.textContent=t;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),4000)}
 
 /* ---------- settings ---------- */
-const S=Object.assign({pairs:ALL.slice(0,7),lead:10,pay:85,sound:true,popup:true,notif:false,tg:false},get('cfg',{}));
+const S=Object.assign({pairs:ALL.slice(0,7),lead:10,lrOn:true,drOn:true,pay:85,sound:true,popup:true,notif:false,tg:false},get('cfg',{}));
 const save=()=>put('cfg',S);
-const PUR='#c77dff';
+const PUR='#c77dff',AMB='#ff9f43';
+const KN={lr:'💎 Level + round number',dr:'🔶 Double rejection'},kOf=o=>o.k||'lr';
 
 /* ---------- the OTC Signal Desk's own swing-level and round-number code (copied unchanged from otc-signal-desk.user.js) ---------- */
 const DK=(function(){const cfg=Object.assign({ chOn: false, quiet: false, mode: 'bot', resHide: false, chAl: 'banner', chName: '', chLast: {}, chTz: {}, strat: 'tb', dTol: 0, dMin: 5, dStr: false, fTrend: 'sig', f3: true, pStep: 10, pStepP: {}, pTrend: 'sig', rStep: 0, rTol: 2, rTrend: true, rRsi: 'room', bExp: 15, bRev: false, tf: 15, exp: 15, del: 3, minS: 5, mtf: true, pay: 85, edge: false, snd: false, big: true, alw: 'window', dn: false, pre: 'desk', tgTok: '', tgName: '', tgChat: null, tgSig: true, tgPre: true, manExp: 60, stratBy: null, tgRes: true, minPay: 0, min: false, x: null, y: 80 },{bStep:0,rStep:0,mtf:false});
@@ -456,13 +461,16 @@ const SP=()=>60,SPg=()=>60,CP=()=>60,tfn=s=>s+'s',px=(a,v)=>String(v);
       J = { d, ok: true, L: b.lvl, sc: wk >= body ? 5 : 4 }; break; } }
     return J;
   }
-return{calc,glSW,judgeRN,stepOf,setFD:v=>{FD=v}}})();
+return{calc,glSW,judgeRN,judgeDR,stepOf,setFD:v=>{FD=v}}})();
 
 // The setup on candle i of 5m candles k (as the Desk's 💎 banner): a swing-level touch and a round-number rejection,
 // both turning the same way, with the swing level on the round line (gap at most 15% of the round step or 0.3 ATR).
 function setupAt(k,dec){const I=DK.calc(k),i=k.length-1,a={dec,I:{60:I},k:{60:k},J:{},f:{}};let sw=null,rn=null;
  for(const d of[1,-1]){DK.setFD(d);try{const J=DK.glSW(a,i,I);if(J&&J.ok&&!sw)sw={d,L:J.L}}catch(e){}try{const J=DK.judgeRN(a,i,I);if(J&&J.C&&J.C[0].ok&&J.C[1].ok&&!rn)rn={d,L:J.L}}catch(e){}DK.setFD(0)}
- const out={sw,rn,hit:null};
+ const out={sw,rn,hit:null,dr:null};
+ // double rejection: two candles rejected at the same (nearest) line → reversal. Colours: PUT green→red, CALL red→green.
+ for(const d of[-1,1]){DK.setFD(d);try{const J=DK.judgeDR(a,i,I);if(J&&J.ok&&!out.dr){const G1=k[i-1].c>k[i-1].o,R1=k[i-1].c<k[i-1].o,G2=k[i].c>k[i].o,R2=k[i].c<k[i].o,{st,pt}=DK.stepOf(a,I,i),at=I.at[i]||0;
+   out.dr={d:J.d||d,L:J.L,on:Math.abs(J.lv-Math.round(J.lv/st)*st)<=Math.max(2*pt,.12*at)+pt*.01,col:(J.d||d)<0?G1&&R2:R1&&G2,cs:(G1?'green':R1?'red':'doji')+' → '+(G2?'green':R2?'red':'doji')}}}catch(e){}DK.setFD(0)}
  if(sw&&rn&&sw.d===rn.d&&sw.L!=null&&rn.L!=null){const{st}=DK.stepOf(a,I,i),at=I.at[i]||I.at[i-1]||0,gap=Math.abs(sw.L-rn.L);
   if(gap<=Math.max(st*.15,.3*at))out.hit={d:sw.d,L:rn.L,S:sw.L,gap}}
  return out}
@@ -474,6 +482,8 @@ function scan(s){const x=P[s];if(!x||!x.f||x.k.length<NEED)return null;const age
 let actx=null;
 function bell(){if(S.sound&&actx)try{[[392,0],[784,.22],[587,.44],[784,.66],[1175,.95]].forEach(([v,at])=>{const o=actx.createOscillator(),g=actx.createGain(),t0=actx.currentTime+at;o.type='triangle';o.frequency.value=v;g.gain.setValueAtTime(.3,t0);g.gain.exponentialRampToValueAtTime(.001,t0+.45);o.connect(g);g.connect(actx.destination);o.start(t0);o.stop(t0+.47)})}catch(e){}
  if(S.sound)try{navigator.vibrate&&navigator.vibrate([300,100,300])}catch(e){}}
+function chime(){if(S.sound&&actx)try{[[988,0],[740,.2],[988,.4],[740,.6]].forEach(([v,at])=>{const o=actx.createOscillator(),g=actx.createGain(),t0=actx.currentTime+at;o.type='square';o.frequency.value=v;g.gain.setValueAtTime(.12,t0);g.gain.exponentialRampToValueAtTime(.001,t0+.3);o.connect(g);g.connect(actx.destination);o.start(t0);o.stop(t0+.32)})}catch(e){}
+ if(S.sound)try{navigator.vibrate&&navigator.vibrate([100,60,100,60,400])}catch(e){}}
 function notify(t,b){if(!S.notif||!('Notification'in window)||Notification.permission!=='granted')return;try{new Notification(t,{body:b,tag:'lrb'})}catch(e){}}
 function tgSend(txt){if(!S.tg)return;const tok=get('tgtok',''),chat=get('tgchat','');if(!tok||!chat)return;
  fetch('https://api.telegram.org/bot'+tok+'/sendMessage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:chat,text:txt,parse_mode:'HTML'})}).catch(()=>{})}
@@ -500,20 +510,27 @@ const stale=x=>x.k.length>0&&now()-(x.pt||0)>150;
 /* ---------- signals and results ---------- */
 let TR=get('trades',[]);const saveTR=()=>{if(TR.length>4000)TR=TR.slice(-4000);put('trades',TR)};
 // Final check at T − lead seconds: if the setup is on the forming candle, signal for the 5-minute candle opening at T.
-function evaluate(s){const x=P[s],r=scan(s);x.su=r;const T=x.f.t+TF;if(x.done===T)return;x.done=T;if(!r||!r.hit)return;
- const h=r.hit,dg=x.pip||5,o={id:s+':'+T,s,dir:h.d>0?'CALL':'PUT',T,t:Math.floor(now()),L:+h.L.toFixed(dg),S:+h.S.toFixed(dg),res:null};
- TR.push(o);saveTR();log(`💎 ${nice(s)} ${o.dir}: ${h.d>0?'support':'resistance'} ${o.S} on round ${o.L}, 5-minute trade at ${hm(T)}`);alertSig(o)}
+function evaluate(s){const x=P[s],r=scan(s);x.su=r;const T=x.f.t+TF;if(x.done===T)return;x.done=T;if(!r)return;const dg=x.pip||5;
+ if(r.hit&&S.lrOn){const h=r.hit,o={id:s+':'+T,k:'lr',s,dir:h.d>0?'CALL':'PUT',T,t:Math.floor(now()),L:+h.L.toFixed(dg),S:+h.S.toFixed(dg),res:null};
+  TR.push(o);saveTR();log(`💎 ${nice(s)} ${o.dir}: ${h.d>0?'support':'resistance'} ${o.S} on round ${o.L}, 5-minute trade at ${hm(T)}`);alertSig(o)}
+ if(r.dr&&S.drOn){const h=r.dr,o={id:s+':'+T+':dr',k:'dr',s,dir:h.d>0?'CALL':'PUT',T,t:Math.floor(now()),L:+(+h.L).toFixed(dg),on:h.on?1:0,cm:h.col?1:0,cs:h.cs,res:null};
+  TR.push(o);saveTR();log(`🔶 ${nice(s)} ${o.dir}: double rejection at ${o.L}${h.on?' (round)':''}, ${h.cs} ${h.col?'✓':'✗'} colours, 5-minute trade at ${hm(T)}`);if(!(r.hit&&S.lrOn))alertSig(o)}}
 function onClose(s,c){for(const o of TR)if(o.s===s&&o.T===c.t&&!o.res){const mv=(c.c-c.o)*(o.dir==='CALL'?1:-1),dg=P[s].pip||5;
   Object.assign(o,{en:+c.o.toFixed(dg),ex:+c.c.toFixed(dg),res:mv>0?'win':mv<0?'loss':'draw'});saveTR();
   const R=o.res==='win'?'✅ WIN':o.res==='loss'?'❌ LOSS':'➖ DRAW';log(`${nice(s)} ${o.dir}: ${R} · ${o.en} → ${o.ex}`);toast(`${nice(s)} ${R}`);
-  tgSend(`${R} 💎 ${nice(s)} ${o.dir} · ${hm(o.T)} · ${o.en} → ${o.ex}`)}}
+  tgSend(`${R} ${kOf(o)==='dr'?'🔶':'💎'} ${nice(s)} ${o.dir} · ${hm(o.T)} · ${o.en} → ${o.ex}`)}}
 setInterval(()=>{const t=now();let ch=0;for(const o of TR)if(!o.res&&t>o.T+TF+900){o.res='none';ch=1}if(ch)saveTR()},30000);
 
 let ovOn=null;
-function alertSig(o){const arr=o.dir==='CALL'?'▲ CALL':'▼ PUT',lv=o.dir==='CALL'?'support':'resistance';bell();
+function alertSig(o){const arr=o.dir==='CALL'?'▲ CALL':'▼ PUT',lv=o.dir==='CALL'?'support':'resistance';
+ if(kOf(o)==='dr'){chime();toast(`🔶 ${arr} ${nice(o.s)}`);notify(`🔶 ${arr} ${nice(o.s)}`,`Double rejection · enter at ${hm(o.T)} MVT · 5 min`);
+  tgSend(`🔶 <b>DOUBLE REJECTION</b>\n${o.dir==='CALL'?'🟢':'🔴'} <b>${arr} ${nice(o.s)}</b>\nTwo candles rejected at ${o.L}${o.on?' (round)':''} · ${o.cs} ${o.cm?'✓ colours match':'✗ colours don\'t match'}\nEnter at ${hm(o.T)}:00 MVT · 5-minute trade`);
+  if(!S.popup)return;ovOn=o;const ov=$('#ov');ov.classList.remove('lr');ov.classList.add('dr');$('#ovT').textContent='🔶 DOUBLE REJECTION';$('#ovP').textContent=nice(o.s);
+  $('#ovD').innerHTML=o.dir==='CALL'?'<span class="up-t">▲ UP</span>':'<span class="dn-t">▼ DOWN</span>';$('#ovI').textContent=`Rejected twice at ${o.L} · ${o.cs} ${o.cm?'✓ colours match':'✗ colours don\'t match'} · 5-minute trade at ${hm(o.T)}:00`;ov.classList.add('show');return}
+ bell();
  toast(`💎 ${arr} ${nice(o.s)}`);notify(`💎 ${arr} ${nice(o.s)}`,`Level + round number · enter at ${hm(o.T)} MVT · 5 min`);
  tgSend(`💎 <b>LEVEL + ROUND NUMBER</b>\n${o.dir==='CALL'?'🟢':'🔴'} <b>${arr} ${nice(o.s)}</b>\nEarlier ${lv} ${o.S} on round ${o.L}\nEnter at ${hm(o.T)}:00 MVT · 5-minute trade`);
- if(!S.popup)return;ovOn=o;const ov=$('#ov');ov.classList.add('lr');$('#ovT').textContent='💎 LEVEL + ROUND NUMBER';$('#ovP').textContent=nice(o.s);
+ if(!S.popup)return;ovOn=o;const ov=$('#ov');ov.classList.remove('dr');ov.classList.add('lr');$('#ovT').textContent='💎 LEVEL + ROUND NUMBER';$('#ovP').textContent=nice(o.s);
  $('#ovD').innerHTML=o.dir==='CALL'?'<span class="up-t">▲ UP</span>':'<span class="dn-t">▼ DOWN</span>';$('#ovI').textContent=`Earlier ${lv} ${o.S} on round ${o.L} · 5-minute trade at ${hm(o.T)}:00`;ov.classList.add('show')}
 
 /* ---------- display ---------- */
@@ -523,39 +540,43 @@ const pxOf=x=>{const v=x.px||(x.f&&x.f.c);return v?(+v).toFixed(x.pip||5):'–'}
 function statBlock(L){const d=L.filter(x=>x.res==='win'||x.res==='loss'),w=d.filter(x=>x.res==='win').length,dr=L.filter(x=>x.res==='draw').length,be=100/(1+S.pay/100),wr=d.length?w/d.length*100:0,pl=w*S.pay/100-(d.length-w);
  let run=0,mx=0;for(const x of d){if(x.res==='loss'){run++;mx=Math.max(mx,run)}else run=0}return{n:d.length,w,l:d.length-w,dr,wr,be,pl,mx}}
 const todayL=()=>{const d=dayM(now());return TR.filter(x=>dayM(x.T)===d)};
-function sessHTML(){const t=now(),ps=S.pairs.filter(s=>P[s]),live=ps.filter(s=>!stale(P[s])).length,sec=t%TF,on=ps.filter(s=>P[s].su&&P[s].su.hit).length;
+function sessHTML(){const t=now(),ps=S.pairs.filter(s=>P[s]),live=ps.filter(s=>!stale(P[s])).length,sec=t%TF,on=ps.filter(s=>P[s].su&&P[s].su.hit).length,on2=ps.filter(s=>P[s].su&&P[s].su.dr).length;
  const open=pubOK&&live>0;
- return`<div class="sess ${open?'open':''}"><div><b>${!pubOK?'Connecting…':open?'Live forex market open':'No prices (market closed?)'}</b><small>${live}/${ps.length} pairs live · 5m chart · alert ${S.lead} s before the candle closes · Maldives time${on?` · <span style="color:${PUR}">💎 ${on} forming</span>`:''}</small></div><div style="text-align:right"><small>Next 5m candle</small><b>${mmss(TF-sec)}</b></div></div>`}
-// the purple banner pops up when the setup appears on a pair and pops down when it goes
-function banner(s,x){const r=x.su,t=now();
- if(r&&r.hit){if(!x.bon||x.bd!==r.hit.d){x.bon=1;x.bd=r.hit.d;x.bsince=t}x.bh=r.hit}else if(x.bon){x.bon=0;x.bgone=t}
- const h=x.bon?x.bh:x.bgone&&t-x.bgone<1.2?x.bh:null;if(!h)return'';const off=x.bon?-(t-x.bsince):-(t-x.bgone);
- return`<div class="lrb" style="animation:${x.bon?`lrin .45s cubic-bezier(.2,1.6,.4,1) ${off.toFixed(2)}s both,lrg .8s ease-in-out ${off.toFixed(2)}s infinite alternate`:`lrout .9s ease-in ${off.toFixed(2)}s both`}">💎 LEVEL + ROUND NUMBER · <span class="${h.d>0?'up-t':'dn-t'}">${h.d>0?'▲ CALL':'▼ PUT'}</span><small>earlier ${h.d>0?'support':'resistance'} ${h.S.toFixed(x.pip||5)} on round ${h.L.toFixed(x.pip||5)} · ${r&&r.live?'forming candle':'just-closed candle'}</small></div>`}
+ return`<div class="sess ${open?'open':''}"><div><b>${!pubOK?'Connecting…':open?'Live forex market open':'No prices (market closed?)'}</b><small>${live}/${ps.length} pairs live · 5m chart · alert ${S.lead} s before the candle closes · Maldives time${on?` · <span style="color:${PUR}">💎 ${on} forming</span>`:''}${on2?` · <span style="color:${AMB}">🔶 ${on2} forming</span>`:''}</small></div><div style="text-align:right"><small>Next 5m candle</small><b>${mmss(TF-sec)}</b></div></div>`}
+// the banners pop up when a set-up appears on a pair and pop down when it goes (💎 purple, 🔶 amber)
+function banner(s,x,kd){const r=x.su,t=now(),B=x.bn=x.bn||{},st=B[kd]=B[kd]||{},h0=r&&(kd==='lr'?r.hit:r.dr);
+ if(h0){if(!st.on||st.d!==h0.d){st.on=1;st.d=h0.d;st.since=t}st.h=h0}else if(st.on){st.on=0;st.gone=t}
+ const h=st.on?st.h:st.gone&&t-st.gone<1.2?st.h:null;if(!h)return'';const off=st.on?-(t-st.since):-(t-st.gone),dp=x.pip||5,lr=kd==='lr';
+ const an=st.on?`lrin .45s cubic-bezier(.2,1.6,.4,1) ${off.toFixed(2)}s both,${lr?'lrg':'drg'} .8s ease-in-out ${off.toFixed(2)}s infinite alternate`:`lrout .9s ease-in ${off.toFixed(2)}s both`;
+ const sub=lr?`earlier ${h.d>0?'support':'resistance'} ${h.S.toFixed(dp)} on round ${h.L.toFixed(dp)}`:`rejected twice at ${(+h.L).toFixed(dp)}${h.on?' (round)':''} · ${h.cs} ${h.col?'✓ colours match':'✗ colours don\'t match'}`;
+ return`<div class="${lr?'lrb':'lrb drb'}" style="animation:${an}">${lr?'💎 LEVEL + ROUND NUMBER':'🔶 DOUBLE REJECTION'} · <span class="${h.d>0?'up-t':'dn-t'}">${h.d>0?'▲ CALL':'▼ PUT'}</span><small>${sub} · ${r&&r.live?'forming candle':'just-closed candle'}</small></div>`}
 function pairCard(s){const x=P[s];if(!x)return'';
  if(x.err)return`<div class="card"><div class="row">${logo(s)}<div class="pair">${nice(s)}</div></div><div class="mut" style="font-size:12px">${esc(x.err)}</div></div>`;
- const r=x.su,last=TR.filter(o=>o.s===s).slice(-1)[0],run=last&&!last.res&&last.T+TF>now()?last:null,h=r&&r.hit;
- const st=stale(x)?'<span class="status st-w">No prices</span>':x.k.length<NEED?`<span class="status st-w">Loading ${x.k.length}/${NEED}</span>`:run?`<span class="status st-re">💎 ${run.dir} ${run.T>now()?'at '+hm(run.T):'running · '+mmss(run.T+TF-now())}</span>`:h?'<span class="status st-re">💎 Setup forming</span>':'<span class="status st-w">Watching</span>';
+ const r=x.su,last=TR.filter(o=>o.s===s).slice(-1)[0],run=last&&!last.res&&last.T+TF>now()?last:null,h=r&&(r.hit||r.dr);
+ const st=stale(x)?'<span class="status st-w">No prices</span>':x.k.length<NEED?`<span class="status st-w">Loading ${x.k.length}/${NEED}</span>`:run?`<span class="status st-re">${kOf(run)==='dr'?'🔶':'💎'} ${run.dir} ${run.T>now()?'at '+hm(run.T):'running · '+mmss(run.T+TF-now())}</span>`:h?`<span class="status st-re">${r.hit?'💎':'🔶'} Setup forming</span>`:'<span class="status st-w">Watching</span>';
  const pl=(k,on,txt)=>`<span class="pill${on?' on':''}">${k} ${txt}</span>`;
- const sw=r&&r.sw,rn=r&&r.rn;
+ const sw=r&&r.sw,rn=r&&r.rn,dr=r&&r.dr;
  return`<div class="card${h||run?' lrhot':''}" data-d="${esc(s)}"><div class="row">${logo(s,run?run.dir:h?(h.d>0?'CALL':'PUT'):null)}<div><div class="pair">${nice(s)}</div><div style="font-size:12px">${st}</div></div><div class="conf"><div class="price mut">${pxOf(x)}</div></div></div>`+
-  `<div style="margin-top:6px">${pl('Swing level',!!sw,sw?(sw.d>0?'▲':'▼')+' '+sw.L.toFixed(x.pip||5):'–')}${pl('Round number',!!rn,rn?(rn.d>0?'▲':'▼')+' '+rn.L.toFixed(x.pip||5):'–')}</div>${banner(s,x)}</div>`}
-function scanHTML(){const ps=S.pairs.filter(s=>P[s]).sort((a,c)=>((P[c].su&&P[c].su.hit)?1:0)-((P[a].su&&P[a].su.hit)?1:0)),tb=statBlock(todayL());
- return`<h1>Scanner</h1><div class="sub"><span class="status st-re">💎 Level + round number · 5m</span><span>Today ${tb.w}W ${tb.l}L</span></div>`+
+  `<div style="margin-top:6px">${pl('Swing level',!!sw,sw?(sw.d>0?'▲':'▼')+' '+sw.L.toFixed(x.pip||5):'–')}${pl('Round number',!!rn,rn?(rn.d>0?'▲':'▼')+' '+rn.L.toFixed(x.pip||5):'–')}${pl('Double rejection',!!dr,dr?(dr.d>0?'▲':'▼')+' '+(+dr.L).toFixed(x.pip||5):'–')}</div>${banner(s,x,'lr')}${banner(s,x,'dr')}</div>`}
+function scanHTML(){const ps=S.pairs.filter(s=>P[s]).sort((a,c)=>((P[c].su&&(P[c].su.hit||P[c].su.dr))?1:0)-((P[a].su&&(P[a].su.hit||P[a].su.dr))?1:0)),tb=statBlock(todayL());
+ return`<h1>Scanner</h1><div class="sub"><span class="status st-re">💎 Level + round · 🔶 Double rejection · 5m</span><span>Today ${tb.w}W ${tb.l}L</span></div>`+
   `<div class="lbl">EACH PAIR'S 5-MINUTE CHART</div>`+
   (!S.pairs.length?'<div class="card empty">No pairs chosen. Pick some in the Pairs tab.</div>':!pubOK?'<div class="card empty">Connecting to Deriv\'s price feed…</div>':ps.map(pairCard).join(''))+
   `<p class="disc">Signals only: you place the 5-minute trade on Quotex yourself. The setup is read on the forming candle from its half-way point; the alert fires only if it is still there ${S.lead} s before the candle closes. Results are measured on Deriv's next 5m candle, which is close to Quotex's live pairs but not identical.</p>`}
 function pairsHTML(){return`<h1>Pairs</h1><div class="sub"><span>Tap a pair to scan or skip it</span><span>${S.pairs.length} of ${ALL.length} chosen</span></div>
  <div class="card"><div class="pc">${ALL.map(s=>`<button data-pair="${s}" style="${pcol(s)}" class="${S.pairs.includes(s)?'on':''}">${logo(s)}${nice(s)}</button>`).join('')}</div>
  <div class="row" style="margin-top:12px;gap:6px;flex-wrap:wrap"><button class="status toggle st-w" id="pMaj">7 majors</button><button class="status toggle st-w" id="pAll">All 13</button><button class="status toggle st-w" id="pNone">None</button></div></div>`}
-function resultsHTML(){const sel=resK,td=dayM(now()),L=TR.filter(x=>sel==='today'?dayM(x.T)===td:sel==='call'?x.dir==='CALL':sel==='put'?x.dir==='PUT':true),b=statBlock(L);
+function resultsHTML(){const sel=resK,td=dayM(now()),L=TR.filter(x=>sel==='today'?dayM(x.T)===td:sel==='lr'?kOf(x)==='lr':sel==='dr'?kOf(x)==='dr':sel==='drc'?kOf(x)==='dr'&&x.cm:sel==='drn'?kOf(x)==='dr'&&!x.cm:sel==='call'?x.dir==='CALL':sel==='put'?x.dir==='PUT':true),b=statBlock(L);
+ const KB=[['💎 Level + round',TR.filter(x=>kOf(x)==='lr')],['🔶 Double rejection',TR.filter(x=>kOf(x)==='dr')],['🔶 colours match',TR.filter(x=>kOf(x)==='dr'&&x.cm)],['🔶 colours don\'t match',TR.filter(x=>kOf(x)==='dr'&&!x.cm)],['🔶 on a round price',TR.filter(x=>kOf(x)==='dr'&&x.on)]].map(([n,X])=>[n,statBlock(X)]);
  const verdict=b.n<30?['Collecting data','mut',`Wait for at least 30 results (${b.n} so far) before judging.`]:b.wr>b.be?['Above break-even so far','up-t',`Win rate ${b.wr.toFixed(1)}% vs break-even ${b.be.toFixed(1)}% at ${S.pay}% payout.`]:['Below break-even','dn-t',`Win rate ${b.wr.toFixed(1)}% is under break-even ${b.be.toFixed(1)}% at ${S.pay}% payout. Do not trade it with real money.`];
  const byP=[...new Set(L.map(x=>x.s))].map(s=>[s,statBlock(L.filter(x=>x.s===s))]).filter(([,x])=>x.n).sort((a,c)=>c[1].n-a[1].n);
- return`<h1>Results</h1><div class="sub"><span>Every 💎 signal, measured on the next 5m candle (Deriv feed)</span></div>
- <div class="chips">${[['all','All'],['today','Today'],['call','CALL'],['put','PUT']].map(([k,l])=>`<button data-rk="${k}" class="${k===sel?'on':''}">${l}</button>`).join('')}</div>
+ return`<h1>Results</h1><div class="sub"><span>Every 💎 and 🔶 signal, measured on the next 5m candle (Deriv feed)</span></div>
+ <div class="chips">${[['all','All'],['lr','💎'],['dr','🔶'],['drc','🔶 colours ✓'],['drn','🔶 colours ✗'],['today','Today'],['call','CALL'],['put','PUT']].map(([k,l])=>`<button data-rk="${k}" class="${k===sel?'on':''}">${l}</button>`).join('')}</div>
  <div class="card"><div class="${verdict[1]}" style="font-size:20px;font-weight:800">${verdict[0]}</div><p class="mut" style="font-size:13px;margin:4px 0 0">${verdict[2]}</p></div>
  <div class="grid"><div class="tile"><small>Won / lost</small><b class="${b.n&&b.wr>b.be?'up-t':b.n?'dn-t':''}">${b.w}W ${b.l}L</b><p>${b.n?b.wr.toFixed(1)+'%':'–'} · break-even ${b.be.toFixed(1)}%</p></div><div class="tile"><small>Units (stake 1)</small><b class="${b.pl>=0?'up-t':'dn-t'}">${b.pl>=0?'+':''}${b.pl.toFixed(2)}</b><p>Longest losing run ${b.mx}${b.dr?' · draws '+b.dr:''}</p></div></div>
+ <div class="lbl">BY SET-UP</div><div class="card"><table><tr><th>Set-up</th><th>W–L</th><th>Win rate</th><th>Units</th><th>Run</th></tr>${KB.map(([n,x])=>`<tr><td>${n}</td><td>${x.w}–${x.l}</td><td class="${x.n&&x.wr>x.be?'up-t':'dn-t'}">${x.n?x.wr.toFixed(1)+'%':'–'}</td><td class="${x.pl>=0?'up-t':'dn-t'}">${x.pl>=0?'+':''}${x.pl.toFixed(2)}</td><td>${x.mx}</td></tr>`).join('')}</table></div>
  ${byP.length?`<div class="lbl">BY PAIR</div><div class="card"><table><tr><th>Pair</th><th>W–L</th><th>Win rate</th><th>Units</th><th>Run</th></tr>${byP.map(([s,x])=>`<tr><td>${nice(s)}</td><td>${x.w}–${x.l}</td><td class="${x.wr>x.be?'up-t':'dn-t'}">${x.wr.toFixed(1)}%</td><td class="${x.pl>=0?'up-t':'dn-t'}">${x.pl>=0?'+':''}${x.pl.toFixed(2)}</td><td>${x.mx}</td></tr>`).join('')}</table></div>`:''}
- <div class="lbl">HISTORY</div>${L.length?L.slice(-80).reverse().map(o=>`<div class="card row" data-d="${esc(o.s)}">${arrow(o.dir)}<div style="flex:1"><div class="pair">${nice(o.s)} <span class="${o.dir==='CALL'?'up-t':'dn-t'}" style="font-size:13px">${o.dir}</span></div><div class="mut" style="font-size:12px">${dayM(o.T).slice(5)} ${hm(o.T)} · level ${o.S} on ${o.L} · ${o.en??''}${o.ex!=null?' → '+o.ex:''}</div></div><span class="status" style="background:#241e10;color:${o.res==='win'?'var(--up)':o.res==='loss'?'var(--dn)':'var(--mut)'}">${o.res==='win'?'WIN':o.res==='loss'?'LOSS':o.res==='draw'?'DRAW':o.res==='none'?'NO DATA':o.T>now()?'AT '+hm(o.T):'…'}</span></div>`).join(''):'<div class="card empty">No signals yet.</div>'}
+ <div class="lbl">HISTORY</div>${L.length?L.slice(-80).reverse().map(o=>`<div class="card row" data-d="${esc(o.s)}">${arrow(o.dir)}<div style="flex:1"><div class="pair">${nice(o.s)} <span class="${o.dir==='CALL'?'up-t':'dn-t'}" style="font-size:13px">${o.dir}</span> <span style="font-size:13px">${kOf(o)==='dr'?'🔶':'💎'}</span></div><div class="mut" style="font-size:12px">${dayM(o.T).slice(5)} ${hm(o.T)} · ${kOf(o)==='dr'?`double rejection at ${o.L}${o.on?' (round)':''} · ${o.cs||''} ${o.cm?'✓':'✗'}`:`level ${o.S} on ${o.L}`} · ${o.en??''}${o.ex!=null?' → '+o.ex:''}</div></div><span class="status" style="background:#241e10;color:${o.res==='win'?'var(--up)':o.res==='loss'?'var(--dn)':'var(--mut)'}">${o.res==='win'?'WIN':o.res==='loss'?'LOSS':o.res==='draw'?'DRAW':o.res==='none'?'NO DATA':o.T>now()?'AT '+hm(o.T):'…'}</span></div>`).join(''):'<div class="card empty">No signals yet.</div>'}
  ${TR.length?'<button class="btn ghost" id="csv">Export CSV</button><button class="btn ghost" id="clr">Clear finished results</button>':''}
  <div class="lbl">ACTIVITY LOG</div><div class="card log">${LOG.length?LOG.slice(0,80).map(x=>`<div>${esc(x)}</div>`).join(''):'<div>Nothing yet.</div>'}</div>`}
 function settingsHTML(){const sl=(id,label,sub,min,max,step,val,unit='')=>`<div class="set"><span>${label}${sub?`<br><small class="mut">${sub}</small>`:''}</span><span style="white-space:nowrap"><input type="range" min="${min}" max="${max}" step="${step}" value="${val}" data-k="${id}"> <b id="v_${id}">${val}</b>${unit}</span></div>`;
@@ -563,8 +584,9 @@ function settingsHTML(){const sl=(id,label,sub,min,max,step,val,unit='')=>`<div 
  return`<div id="setv"><h1>Settings</h1>
  <div class="lbl">SIGNAL</div><div class="card"><div class="set"><span>Final alert<br><small class="mut">Seconds before the 5m candle closes (the setup must still be there)</small></span><div class="chips" style="margin:0">${[10,20,30].map(v=>`<button data-lead="${v}" class="${S.lead===v?'on':''}">${v} s</button>`).join('')}</div></div>
   <p class="mut" style="font-size:12px;margin:6px 0 0">Setup: an earlier swing high or low from the last 120 five-minute candles (about 10 hours), sitting on a round number (a small gap is allowed: 15% of the round step or 0.3 of a normal candle), touched again with the candle turning away from it. Trade: the next 5m candle, in the turn's direction.</p></div>
+ <div class="lbl">SET-UPS TO ALERT</div><div class="card">${tg('lrOn','💎 Level + round number','Earlier swing level on a round number, candle turning away')}${tg('drOn','🔶 Double rejection','Two candles rejected at the same (nearest) line, any trend. Colours shown: PUT green→red, CALL red→green')}<p class="mut" style="font-size:12px;margin:6px 0 0">Both banners always show on the cards; these switches only choose which ones alert and are recorded.</p></div>
  <div class="lbl">RESULTS</div><div class="card">${sl('pay','Payout used for break-even','% (Quotex live pairs often pay 80–90%)',60,95,1,S.pay,'%')}</div>
- <div class="lbl">ALERTS</div><div class="card">${tg('sound','Bell and vibration','On each 💎 alert')}${tg('popup','Big pop-up','On each alert')}${tg('notif','Browser notification','Shows even when this tab is in the background')}</div>
+ <div class="lbl">ALERTS</div><div class="card">${tg('sound','Bell, chime and vibration','💎 bell · 🔶 chime')}${tg('popup','Big pop-up','On each alert')}${tg('notif','Browser notification','Shows even when this tab is in the background')}</div>
  <div class="lbl">TELEGRAM (OPTIONAL)</div><div class="card">${tg('tg','Send alerts to Telegram','Uses your own bot. The token stays on this device only.')}
   <div class="set" style="display:block"><span>Bot token<br><small class="mut">Type it only here, never share it</small></span><input class="txt" id="tgtok" type="password" autocomplete="off" placeholder="${get('tgtok','')?'saved: leave empty to keep it':'token from @BotFather'}"></div>
   <div class="set" style="display:block"><span>Chat ID</span><input class="txt" id="tgchat" inputmode="numeric" value="${esc(get('tgchat',''))}" placeholder="your chat ID"></div>
@@ -614,7 +636,7 @@ document.addEventListener('click',e=>{const T=e.target;
   if(k==='notif'&&S[k]&&'Notification'in window&&Notification.permission!=='granted')Notification.requestPermission();return}
  if(T.id==='tgsave'){const tv=$('#tgtok').value.trim();if(tv)put('tgtok',tv);put('tgchat',$('#tgchat').value.trim());if(!get('tgtok','')||!get('tgchat','')){toast('Enter the token and chat ID first');return}
   const was=S.tg;S.tg=true;tgSend('✅ Level + Round Bot connected');S.tg=was;toast('Test message sent');redraw();return}
- if(T.id==='csv'){const h='date_mvt,candle_mvt,pair,side,swing_level,round_line,entry,exit,result\n'+TR.map(o=>[dayM(o.T),hm(o.T),nice(o.s),o.dir,o.S,o.L,o.en??'',o.ex??'',o.res??''].join(',')).join('\n');
+ if(T.id==='csv'){const h='date_mvt,candle_mvt,pair,setup,side,swing_level,line,on_round,colours,colours_match,entry,exit,result\n'+TR.map(o=>[dayM(o.T),hm(o.T),nice(o.s),kOf(o)==='dr'?'double rejection':'level+round',o.dir,o.S??'',o.L,o.on?'yes':'',o.cs||'',kOf(o)==='dr'?(o.cm?'yes':'no'):'',o.en??'',o.ex??'',o.res??''].join(',')).join('\n');
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([h],{type:'text/csv'}));a.download='level-round-results.csv';a.click();return}
  if(T.id==='clr'){if(confirm('Clear all finished results? Export the CSV first if you want to keep them.')){TR=TR.filter(x=>!x.res);saveTR();redraw()}return}
 });
