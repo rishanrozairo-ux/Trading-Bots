@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.20.20
+// @version      2.21.0
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -188,15 +188,20 @@
   const get = (k, d) => { try { const v = localStorage.getItem(KEY + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
   const put = (k, v) => { try { localStorage.setItem(KEY + k, JSON.stringify(v)); } catch (e) {} };
 
-  const DEF = { chOn: false, quiet: false, mode: 'bot', resHide: false, chAl: 'banner', chName: '', chLast: {}, chTz: {}, strat: 'tb', dTol: 0, dMin: 5, dStr: false, fTrend: 'sig', f3: true, pStep: 10, pStepP: {}, pTrend: 'sig', rStep: 0, rTol: 2, rTrend: true, rRsi: 'room', bExp: 15, bRev: false, tf: 15, exp: 15, del: 3, minS: 5, mtf: true, pay: 85, edge: false, snd: false, big: true, alw: 'window', dn: false, pre: 'desk', tgTok: '', tgName: '', tgChat: null, tgSig: true, tgPre: true, manExp: 60, stratBy: null, tgRes: true, minPay: 0, min: false, x: null, y: 80 };
+  const DEF = { chOn: false, quiet: false, mode: 'man', resHide: false, chAl: 'banner', chName: '', chLast: {}, chTz: {}, strat: 'tb', dTol: 0, dMin: 5, dStr: false, fTrend: 'sig', f3: true, pStep: 10, pStepP: {}, pTrend: 'sig', rStep: 0, rTol: 2, rTrend: true, rRsi: 'room', bExp: 15, bRev: false, tf: 15, exp: 15, del: 3, minS: 5, mtf: true, pay: 85, edge: false, snd: false, big: true, alw: 'window', dn: false, pre: 'desk', tgTok: '', tgName: '', tgChat: null, tgSig: true, tgPre: true, manExp: 60, stratBy: null, tgRes: true, minPay: 0, min: false, x: null, y: 80 };
   const cfg = Object.assign({}, DEF, get('cfg2', {}));
   const SP = () => cfg.tf === 60 ? 60 : 15;          // signal candles
   const CP = () => SP() === 15 ? 60 : 300;            // confirmation candles, one timeframe up
+  // 2.21.0 📈 LIVE PAIR mode: the Manual check on 5m candles for the next 5m candle (trend 5m + 15m, RSI and MACD on 5m,
+  // glance on 5m). The forming 5m candle counts once it is half done. No OTC parts (bot signals, special set-ups, channels).
+  const LIVE = () => cfg.mode === 'live', MM = () => cfg.mode === 'man' || cfg.mode === 'live';
+  const BT = () => LIVE() ? 300 : 60, BTN = () => LIVE() ? '5m' : '1m', GLS = () => LIVE() ? 150 : GL_LIVE_S;
   const SN = { tb: 'Trend bounce', rn: 'Round-number rejection', pw: 'Long-wick pin bar', bs: 'Band + Stochastic reversal', dr: 'Double rejection at one line', fs: 'Fib pullback + SAR flip', pd: 'Pin bar + double rejection' };
   const LET = { tb: 'B', rn: 'R', pw: 'P', bs: 'S', dr: 'D', fs: 'F' }, GRP = { tb: 'Bounce', rn: 'Round', pw: 'Pin', bs: 'Band', dr: 'Double', fs: 'FibSAR' };
   if (!['tb', 'pw', 'dr', 'pd', 'fs'].includes(cfg.strat)) cfg.strat = 'tb';
   if (cfg.quiet) { cfg.mode = 'man'; cfg.quiet = false; }   // the 2.12 'silence my own alerts' box (later TG mode, now Manual)
-  if (cfg.mode === 'tg') cfg.mode = 'man';   // 2.16.9: TG mode removed, Manual receives the channel signals
+  if (cfg.mode === 'tg') cfg.mode = 'man';
+  if (cfg.mode === 'bot') cfg.mode = 'man';   // 2.21.0: the Bot tab is gone (its signals still run unseen)   // 2.16.9: TG mode removed, Manual receives the channel signals
   // each mode keeps its own strategy: Bot trades starts on pin bar + double rejection, TG and Manual on trend bounce (2.14.2)
   if (!cfg.stratBy || typeof cfg.stratBy !== 'object') cfg.stratBy = { bot: 'pd', tg: 'tb', man: 'tb', score: 'tb' };
   for (const m of ['bot', 'tg', 'man', 'score']) if (!['tb', 'pw', 'dr', 'pd', 'fs'].includes(cfg.stratBy[m])) cfg.stratBy[m] = m === 'bot' ? 'pd' : 'tb';
@@ -373,22 +378,22 @@
   // send their alerts as before. Replies to your Telegram commands (Pair list, /pairs …) always work.
   function setAway(on) { cfg.away = !!on; put('cfg2', cfg); drawMode(); }
   const tgA = (t, kb, ex) => cfg.away ? tgSend(t, kb, ex) : Promise.resolve();
-  function drawMode() { if (!root) return; { const w = $('awy'); if (w) { w.textContent = cfg.away ? '📱 Phone on' : '📵 Phone off'; w.className = cfg.away ? 'awy' : ''; } } for (const x of root.querySelectorAll('[data-mode]')) x.className = x.dataset.mode === cfg.mode ? 'on ' + cfg.mode : ''; const b = $('md'); b.className = 'md ' + cfg.mode; b.textContent = cfg.mode === 'man' ? '✋ Manual' : cfg.mode === 'score' ? '📊 Score' : '🤖 Bot trades'; const mb = $('man'); if (mb) mb.style.display = cfg.mode === 'man' ? '' : 'none'; const bs = $('bst'); if (bs) { bs.style.display = 'none'; $('bStep').value = String(+cfg.bStep || 0); $('bstm').innerHTML = +cfg.bStep ? (cfg.mode === 'bot' ? 'Bot: pin bar wick across 2+ of these lines, closing beyond the nearest; double rejection on one of them; both with the 5m trend. ' : '') + 'The glance and its mini chart use these lines too. Change it when you switch pairs.' : '<span style="color:#ffd84a">Set this to the gap between your chart\'s price lines (e.g. 0.92000 → 0.92050 = 50 pts). Auto guesses from the candle size.</span>'; } const sg = $('sig'); if (sg) sg.style.display = cfg.mode === 'man' ? 'none' : ''; }
+  function drawMode() { if (!root) return; { const w = $('awy'); if (w) { w.textContent = cfg.away ? '📱 Phone on' : '📵 Phone off'; w.className = cfg.away ? 'awy' : ''; } } for (const x of root.querySelectorAll('[data-mode]')) x.className = x.dataset.mode === cfg.mode ? 'on ' + cfg.mode : ''; const b = $('md'); b.className = 'md ' + cfg.mode; b.textContent = cfg.mode === 'man' ? '✋ Manual' : cfg.mode === 'live' ? '📈 Live' : cfg.mode === 'score' ? '📊 Score' : '🤖 Bot trades'; const mb = $('man'); if (mb) mb.style.display = MM() ? '' : 'none'; { const xl = $('manxl'), lt = $('manlv'), tw = $('tpw'); if (xl) xl.style.display = LIVE() ? 'none' : 'flex'; if (lt) lt.style.display = LIVE() ? '' : 'none'; if (tw && BDX) tw.style.display = LIVE() ? 'none' : ''; } const bs = $('bst'); if (bs) { bs.style.display = 'none'; $('bStep').value = String(+cfg.bStep || 0); $('bstm').innerHTML = +cfg.bStep ? (cfg.mode === 'bot' ? 'Bot: pin bar wick across 2+ of these lines, closing beyond the nearest; double rejection on one of them; both with the 5m trend. ' : '') + 'The glance and its mini chart use these lines too. Change it when you switch pairs.' : '<span style="color:#ffd84a">Set this to the gap between your chart\'s price lines (e.g. 0.92000 → 0.92050 = 50 pts). Auto guesses from the candle size.</span>'; } const sg = $('sig'); if (sg) sg.style.display = cfg.mode === 'man' ? 'none' : ''; }
   function drawClock() {
     if (!root) return; const el = $('clk'); if (!el) return;
     const live = srvOff != null && offS.length && offS[offS.length - 1][0] > Date.now() - 20000, now = Date.now() / 1000 + (live ? srvOff : 0), d = new Date(now * 1000);
     const hms2 = [d.getHours(), d.getMinutes(), d.getSeconds()].map(v => String(v).padStart(2, '0')).join(':'), left = 60 - Math.floor(now % 60);
     const off = live && Math.abs(srvOff) >= 1 ? ` · PC ${srvOff > 0 ? 'behind' : 'ahead'} ${Math.abs(srvOff).toFixed(1)}s` : '';
     el.innerHTML = `${hms2}`;
-    const cd = $('cd'); if (cd) { const fin = cfg.mode === 'man' && man && !man.late && !man.frozen && man.T - now > 0;
+    const cd = $('cd'); if (cd) { const fin = MM() && man && !man.late && !man.frozen && man.T - now > 0;
       // 2.18.3: with ⚡ Trend pause on (Binodex), the big countdown is the 15s candle; the 1m candle shows under it
       // 2.18.5: otherwise on Binodex it follows the timeframe you picked on the chart (15s, 1m, 5m ...)
-      const TF = BDX ? (+cfg.tp ? 15 : bdxIv) : 0;
+      const TF = LIVE() ? 300 : BDX ? (+cfg.tp ? 15 : bdxIv) : 0;
       if (TF && TF !== 60 && TF <= 86400) { const lt = TF - Math.floor(now % TF), tn = TF < 60 ? TF + 's' : TF < 3600 ? TF / 60 + 'm' : TF / 3600 + 'h';
         const fmt = x => x >= 3600 ? Math.floor(x / 3600) + 'h ' + String(Math.floor(x % 3600 / 60)).padStart(2, '0') + 'm' : x >= 60 ? Math.floor(x / 60) + ':' + String(x % 60).padStart(2, '0') : x + 's';
         const now1 = TF <= 15 ? 3 : TF <= 60 ? 10 : 30, soon1 = TF <= 15 ? 5 : TF <= 60 ? 20 : 60;
         cd.className = 'cd' + (lt <= now1 ? ' now' : lt <= soon1 ? ' soon' : '');
-        cd.innerHTML = `<div class="t">Next ${tn} candle opens in</div><div class="n">${fmt(lt)}</div><div class="t">1m candle in ${left}s${+cfg.tp && bdxIv && bdxIv !== 15 ? ' · ⚡ Trend pause: open the 15s chart' : ''}</div>`; }
+        cd.innerHTML = `<div class="t">Next ${tn} candle opens in</div><div class="n">${fmt(lt)}</div><div class="t">${fin ? `final answer in ${Math.max(0, Math.ceil(man.T - FINAL_S - now))}s` : ''}${LIVE() ? '' : (fin ? ' · ' : '') + `1m candle in ${left}s`}${!LIVE() && +cfg.tp && bdxIv && bdxIv !== 15 ? ' · ⚡ Trend pause: open the 15s chart' : ''}</div>`; }
       else {
       cd.className = 'cd' + (left <= 10 ? ' now' : left <= 20 ? ' soon' : '');
       cd.innerHTML = `<div class="t">Next candle opens in</div><div class="n">${left}s</div>` + (fin ? `<div class="t">final answer in ${Math.max(0, Math.ceil(man.T - FINAL_S - now))}s</div>` : ''); } } el.title = (live ? PLAT + ' time' : 'PC time (no prices yet)') + off + ' · the small number is seconds to the next 1-minute candle';
@@ -1326,7 +1331,24 @@
   const chName = x => { const live = Object.keys(A).concat(Object.keys(R)); return live.find(n => n.replace(/_otc$/i, 'OTC').toUpperCase().replace(/[^A-Z]/g, '') === x.key + (x.otc ? 'OTC' : '')) || live.find(n => pairKey(n) === x.key + (x.otc ? 'OTC' : '')) || null; };
   const chLabel = x => nice(x.a || x.key + (x.otc ? '_otc' : ''));
   const N5 = 30;
+  // 2.21.0: 5m candles with the forming one once it is half done, and 15m candles built from them (Live mode)
+  function lvSets(a) { const k0 = a.k[300] || [], f = a.f[300], live = !!f && k0.length && f.t > k0[k0.length - 1].t && qNow() - f.t >= 150;
+    const key = k0.length + ':' + (k0.length ? k0[k0.length - 1].t : 0) + (live ? ':' + f.t + ':' + f.c + ':' + f.h + ':' + f.l : ''); if (a.lv && a.lv.key === key) return a.lv;
+    const k = live ? k0.concat([{ t: f.t, o: f.o, h: f.h, l: f.l, c: f.c }]) : k0, m = new Map();
+    for (const c of k) { const b = Math.floor(c.t / 900) * 900, g = m.get(b); if (!g) m.set(b, { t: b, o: c.o, h: c.h, l: c.l, c: c.c }); else { g.h = Math.max(g.h, c.h); g.l = Math.min(g.l, c.l); g.c = c.c; } }
+    const k15 = [...m.values()].sort((x, y) => x.t - y.t);
+    return (a.lv = { key, live, k, I: k.length >= 2 ? calc(k) : null, k15, I15: k15.length >= 2 ? calc(k15) : null }); }
   function chJudge(a, d) {
+    if (LIVE()) { const L = lvSets(a), I1 = L.I, I5 = L.I15, n1 = I1 ? I1.c.length : 0, n5 = I5 ? I5.c.length : 0, up = d > 0, C = [];
+      if (n1 < 52) return { wait: true, n1 };
+      const i = n1 - 1, tu = I1.e20[i] > I1.e50[i];
+      C.push({ k: `5m trend ${tu ? 'up' : 'down'} (EMA 20 ${tu ? '>' : '<'} 50)`, ok: up ? tu : !tu });
+      if (n5 >= 20) { const j = n5 - 1, u5 = I5.c[j] > I5.e20[j] && I5.e20[j] > I5.e50[j], d5 = I5.c[j] < I5.e20[j] && I5.e20[j] < I5.e50[j];
+        C.push({ k: `15m trend ${u5 ? 'up' : d5 ? 'down' : 'mixed'}${n5 < 52 ? ` (${n5} candles)` : ''}`, ok: up ? u5 : d5 }); }
+      else C.push({ k: `15m trend: only ${n5}/20 candles, skipped`, ok: true, opt: true });
+      const rs = I1.rsi[i]; C.push({ k: `RSI ${isNaN(rs) ? '--' : rs.toFixed(0)} (${up ? 'needs 50 to 75' : 'needs 25 to 50'})`, ok: up ? rs > 50 && rs < 75 : rs < 50 && rs > 25 });
+      const mc = I1.macd[i] - I1.sig[i]; C.push({ k: `MACD ${mc > 0 ? 'above' : 'below'} its signal line`, ok: up ? mc > 0 : mc < 0 });
+      return { C, ok: C.every(c => c.ok) }; }
     const I1 = a.I[60], I5 = a.I[300], n1 = I1 ? I1.c.length : 0, n5 = I5 ? I5.c.length : 0, up = d > 0, C = [];
     if (n1 < 52) return { wait: true, n1 };
     const i = n1 - 1, tu = I1.e20[i] > I1.e50[i];
@@ -1551,16 +1573,16 @@
   const manSave = () => { manl = manl.slice(0, 500); put('manl', manl); };
   function manPress(dir) {
     const n = sel, a = n && A[n];
-    if (!n) { manNote = 'Open the pair\'s chart in Quotex (1m) first.'; return drawMan(); }
-    if (!isLive(n)) { manNote = `${nice(n)} has no prices in this tab: open its chart here (1m) and press again.`; return drawMan(); }
-    const now = qNow(), T = Math.ceil(now / 60) * 60;
+    if (!n) { manNote = `Open the pair's chart in Quotex (${BTN()}) first.`; return drawMan(); }
+    if (!isLive(n)) { manNote = `${nice(n)} has no prices in this tab: open its chart here (${BTN()}) and press again.`; return drawMan(); }
+    const now = qNow(), B = BT(), T = Math.ceil(now / B) * B, ex = LIVE() ? 300 : +cfg.manExp || 60;
     manNote = '';
-    if (T - now < 3) { man = { id: 'man:' + n + ':' + T + ':' + dir, a: n, dir, T, exp: +cfg.manExp || 60, late: true }; chBeep(man.id + ':late', 'no'); return drawMan(); }
-    manStart(n, dir, T, +cfg.manExp || 60, null);
+    if (T - now < 3) { man = { id: 'man:' + n + ':' + T + ':' + dir, a: n, dir, T, exp: ex, late: true, lv: LIVE() ? 1 : undefined }; chBeep(man.id + ':late', 'no'); return drawMan(); }
+    manStart(n, dir, T, ex, null);
     manCheck(); if (!man.frozen && man.kind !== 'wait') chBeep(man.id + ':first', man.kind); drawMan();
   }
   // 2.16.9: one Manual check, from your UP/DOWN press (src null) or from a Telegram channel signal (src = channel name)
-  function manStart(n, dir, T, exp, src) { manNote = ''; man = { id: 'man:' + n + ':' + T + ':' + dir, a: n, dir, T, exp, pay: payOf(n), at: qNow(), src }; manCheck(); }
+  function manStart(n, dir, T, exp, src) { manNote = ''; man = { id: (LIVE() ? 'lv:' : 'man:') + n + ':' + T + ':' + dir, a: n, dir, T, exp, pay: payOf(n), at: qNow(), src, lv: LIVE() && !src ? 1 : undefined }; manCheck(); }
   const FINAL_S = 5;    // the final answer comes 5 s before the candle opens (10 s before 2.15.5)
   function manCheck() {   // checked again every second until 5 s before the candle opens: the answer can change, the final one beeps
     if (!man || man.late || man.frozen) return;
@@ -1569,7 +1591,7 @@
     man.r = r; man.kind = kind;
     if (qNow() >= man.T - FINAL_S) {   // final: freeze the answer, record it and measure the result from the prices
       man.frozen = true; if (kind !== 'wait') chBeep(man.id + ':final', kind);
-      const rec = { id: man.id, a: man.a, dir: man.dir, T: man.T, exp: man.exp, pay: man.pay, gl: glTag(man.a, man.dir), glv: (G0 => G0 && G0.out ? { out: G0.out, live: G0.live, sec: Math.floor(qNow() % 60), at: qNow() } : null)(glance(man.a)), src: man.src || null, ok: r.wait ? null : r.ok, chk: r.wait ? [] : r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k) };
+      const rec = { id: man.id, a: man.a, dir: man.dir, T: man.T, exp: man.exp, pay: man.pay, gl: glTag(man.a, man.dir), glv: (G0 => G0 && G0.out ? { out: G0.out, live: G0.live, sec: Math.floor(qNow() % 60), at: qNow() } : null)(glance(man.a)), src: man.src || null, lv: man.lv, ok: r.wait ? null : r.ok, chk: r.wait ? [] : r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k) };
       manl.unshift(rec); manSave();
       chTrack[man.id] = { x: { id: man.id, T: man.T, exp: man.exp, dir: man.dir }, n: man.a, lastQ: a.px, man: true };
     }
@@ -1694,8 +1716,8 @@
     const now = qNow(); manl = get('manl', manl);
     for (const x of manl) {
       if (x.res || now < x.T + x.exp + 3) continue;
-      const a = A[x.a], k = a && a.k[60]; if (!k || !k.length) continue;
-      const n = Math.max(1, Math.round(x.exp / 60)), i = k.findIndex(c => c.t === x.T); if (i < 0 || i + n - 1 >= k.length) continue;
+      const a = A[x.a], P = x.lv && a && a.k[300] && a.k[300].some(c => c.t === x.T) ? 300 : 60, k = a && a.k[P]; if (!k || !k.length) continue;   // 2.21.0: Live checks from the 5m candle
+      const n = Math.max(1, Math.round(x.exp / P)), i = k.findIndex(c => c.t === x.T); if (i < 0 || i + n - 1 >= k.length) continue;
       const en = k[i].o, ex = k[i + n - 1].c, res = ex === en ? 'draw' : Math.sign(ex - en) === x.dir ? 'win' : 'loss';
       delete chTrack[x.id]; manRes({ id: x.id, en, ex, res, src: 'candles' });
     }
@@ -1747,8 +1769,23 @@
         `<tr><td>${dt(x.T)}</td><td>${esc((x.ch || 'forwarded').slice(0, 18))}</td><td>${esc(chLabel(x))}</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? '▲ CALL' : '▼ PUT'}</td><td class="${x.ok === true ? 'up' : x.ok === false ? 'dn' : ''}">${x.ok === true ? '✅ PROCEED' : x.ok === false ? '✖ SKIP' : 'not checked'}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${res(x)}${x.src === 'candles' ? ' ·c' : ''}</td></tr>`).join('')}</table></div>` +
       `<div class="m">Every channel signal gets a result: from live prices, or from the pair's candles when you open its chart again (·c), so moving to the next signal's pair does not lose it.</div>`;
   }
+  // 2.21.0: Live mode results: your Live checks only (5m trades), by FINAL answer and by score
+  function lvResHTML() {
+    const L = manl.filter(x => x.lv), M = L => L.filter(x => x.res === 'win' || x.res === 'loss'), W = L => L.filter(x => x.res === 'win').length, B = be(cfg.pay);
+    const rate = L => L.length ? `<b class="${W(L) / L.length > B ? 'up' : 'dn'}">${W(L)}/${L.length} · ${pct(W(L) / L.length)}</b>` : '<span class="m">none yet</span>';
+    const today = new Date().toDateString(), dt = t => { const d = new Date(t * 1000); return (d.toDateString() === today ? '' : d.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ') + hm(t); };
+    const res = x => x.res === 'win' ? '✅ WIN' : x.res === 'loss' ? '❌ LOSS' : x.res === 'draw' ? '➖ DRAW' : qNow() < x.T + x.exp + 5 ? '⏳ running' : '… open the pair';
+    const top = `<div class="rh"><b>📈 Live pair checks (5m)</b><button data-r="hide">${cfg.resHide ? 'Show' : 'Hide'}</button><button data-r="lvclr">Clear</button></div>`;
+    if (cfg.resHide) return top;
+    if (!L.length) return top + '<div class="m">No Live checks yet. Pick the pair, press ▲ UP or ▼ DOWN: each FINAL answer is listed here with its 5-minute result.</div>';
+    const lvl = +cfg.scAl || 80, sc = x => { const S = scoreOf(x.chk, x.gl); return S ? S.pct : null; };
+    return top + `<div style="font-size:14px;margin:4px 0">GO ${rate(M(L.filter(x => x.ok === true)))} <span class="m">· NO GO ${rate(M(L.filter(x => x.ok === false)))} · score ${lvl}%+ ${rate(M(L.filter(x => sc(x) >= lvl)))} · under ${lvl}% ${rate(M(L.filter(x => sc(x) != null && sc(x) < lvl)))} · all ${rate(M(L))} · break-even ${pct(B)}</span></div>` +
+      `<div style="max-height:300px;overflow:auto"><table><tr class="m"><td>Time</td><td>Pair</td><td>Side</td><td>Check</td><td>Score</td><td>Result</td></tr>${L.slice(0, 200).map(x => { const p = sc(x);
+        return `<tr><td>${dt(x.T)}</td><td>${esc(nice(x.a))}</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? '▲ CALL' : '▼ PUT'}</td><td class="${x.ok === true ? 'up' : x.ok === false ? 'dn' : ''}">${x.ok === true ? '✅ GO' : x.ok === false ? '✖ NO GO' : '–'}</td><td>${p != null ? p + '%' : '–'}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${res(x)}${x.src === 'candles' ? ' ·c' : ''}</td></tr>`; }).join('')}</table></div>` +
+      '<div class="m">The result is the 5m candle you entered on (open → close). The score is the one frozen at the FINAL answer, 5 s before the candle.</div>';
+  }
   function manResHTML() {
-    const own = manl.filter(x => !x.src); if (!own.length) return chResHTML();
+    const own = manl.filter(x => !x.src && !x.lv); if (!own.length) return chResHTML();
     const M = L => L.filter(x => x.res === 'win' || x.res === 'loss'), W = L => L.filter(x => x.res === 'win').length, B = be(cfg.pay);
     const rate = L => L.length ? `<b class="${W(L) / L.length > B ? 'up' : 'dn'}">${W(L)}/${L.length} · ${pct(W(L) / L.length)}</b>` : '<span class="m">none yet</span>';
     const today = new Date().toDateString(), dt = t => { const d = new Date(t * 1000); return (d.toDateString() === today ? '' : d.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ') + hm(t); };
@@ -1891,7 +1928,7 @@
   // 2.20.6: the same card for Manual mode (your UP / DOWN or a channel signal): CHECKING -> GO (CALL/PUT %, 💎 STRONG at 94%+)
   // or NO GO, cleared soon after
   function manBox() {
-    if (cfg.mode !== 'man' || !man || manNote) return '';
+    if (!MM() || !man || manNote) return '';
     const now = qNow(), up = man.dir > 0, side = up ? '▲ CALL' : '▼ PUT', src = man.src ? `<div style="font-weight:800;color:#4aa3ff">📡 from ${esc(man.src)}</div>` : '';
     const card = (bd, bg, inner, cls) => `<div class="${cls || ''}" style="border:3px ${bd};border-radius:12px;padding:8px;margin-bottom:8px;background:${bg};text-align:center">${src}${inner}</div>`;
     if (man.late) return now < man.T + 8 ? card('solid #7a8a93', '#1d2529', `<div style="font-size:22px;font-weight:900;color:#ffd84a">⏱ TOO LATE</div><div style="font-size:16px;font-weight:800;color:#e6f4f8">${side} ${nice(man.a)} · skip the ${hms(man.T)} candle</div>`) : '';
@@ -1901,7 +1938,7 @@
     if (!man.frozen) return card('dashed #ffd84a', '#2a2a10',
       `<div style="font-size:15px;font-weight:900;color:#ffd84a">⏳ CHECKING · final answer at ${hms(man.T - FINAL_S)} (in ${Math.max(0, Math.ceil(man.T - FINAL_S - now))}s)</div>
        <div style="font-size:22px;font-weight:900;color:${up ? '#2fd3a0' : '#ff6b70'}">${side} ${p != null ? p + '%' : ''} <span style="color:#e6f4f8;font-size:16px">${nice(man.a)}</span></div>
-       <div style="font-size:15px;font-weight:800;color:${k === 'ok' ? '#2fd3a0' : k === 'no' ? '#ff6b70' : '#9cc0cc'}">${k === 'ok' ? 'GO so far' : k === 'no' ? 'NO GO so far' : r.wait ? 'collecting 1m candles…' : 'checking…'}</div>
+       <div style="font-size:15px;font-weight:800;color:${k === 'ok' ? '#2fd3a0' : k === 'no' ? '#ff6b70' : '#9cc0cc'}">${k === 'ok' ? 'GO so far' : k === 'no' ? 'NO GO so far' : r.wait ? `collecting ${BTN()} candles…` : 'checking…'}</div>
        <div style="font-size:24px;font-weight:900;color:#fff">${enter}</div>`);
     if (k === 'ok' && now < man.T + 10) { const st = isStrong(p), col = st ? STC : up ? '#2fd3a0' : '#ff6b70';
       return card('solid ' + col, st ? '#2a1640' : up ? '#0c3a2e' : '#3a1418',
@@ -2026,17 +2063,17 @@
     let out = '';
     const U = chJudge(a, 1), D = chJudge(a, -1);
     if (!U.wait && !D.wait) {
-      const NM = ['1m trend', '5m trend', 'RSI', 'MACD', 'Strategy'];
+      const NM = LIVE() ? ['5m trend', '15m trend', 'RSI', 'MACD'] : ['1m trend', '5m trend', 'RSI', 'MACD', 'Strategy'];
       const det = i => { const u = U.C[i], d = D.C[i]; if (!u) return '';
         if (i === 2) return u.k.replace(/\s*\(.*\)/, '').replace(/^RSI /, '');
         if (i === 3) return u.k.replace(/^MACD /, '').replace(/its signal line/, 'signal');
         if (i === 4) return u.ok && d.ok ? 'none against' : (u.ok ? d.k : u.k).replace(/^Your strategy (shows the )?/i, '');
-        return u.k.replace(/^(1m|5m) trend:? ?/, '').replace(/\s*\(EMA.*\)/, '').replace(/\s*\(\d+ candles\)/, ''); };
+        return u.k.replace(/^(1m|5m|15m) trend:? ?/, '').replace(/\s*\(EMA.*\)/, '').replace(/\s*\(\d+ candles\)/, ''); };
       const mk = c => c.opt ? '<span style="color:#9cc0cc;font-size:11px">skip</span>' : `<span style="display:inline-block;width:18px;height:18px;line-height:18px;border-radius:9px;font-weight:900;font-size:12px;background:${c.ok ? '#2fd3a033' : '#ff6b7026'};color:${c.ok ? '#2fd3a0' : '#ff6b70'}">${c.ok ? '✓' : '✗'}</span>`;
       const pu = U.C.filter(c => c.ok && !c.opt).length, pd = D.C.filter(c => c.ok && !c.opt).length, tu = U.C.filter(c => !c.opt).length;
       const hl = d => dir === d ? 'background:#ffffff14;border-radius:6px;' : '';
       out += `<div style="${cardS}"><div style="display:grid;grid-template-columns:1fr 46px 46px;align-items:center;font-size:12px;gap:2px 0">
-        <b style="color:#e6f4f8;font-size:13px">Your 5 checks</b><b style="text-align:center;color:#2fd3a0;${hl(1)}">▲ ${pu}/${tu}</b><b style="text-align:center;color:#ff6b70;${hl(-1)}">▼ ${pd}/${tu}</b>` +
+        <b style="color:#e6f4f8;font-size:13px">Your ${NM.length} checks${LIVE() ? ' · 5m' : ''}</b><b style="text-align:center;color:#2fd3a0;${hl(1)}">▲ ${pu}/${tu}</b><b style="text-align:center;color:#ff6b70;${hl(-1)}">▼ ${pd}/${tu}</b>` +
         NM.map((nm, i) => U.C[i] ? `<div style="border-top:1px solid #1b4a5c;padding-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><span style="color:#e6f4f8">${nm}</span> <span class="m">${esc(det(i))}</span></div><div style="text-align:center;border-top:1px solid #1b4a5c;padding-top:2px;${hl(1)}">${mk(U.C[i])}</div><div style="text-align:center;border-top:1px solid #1b4a5c;padding-top:2px;${hl(-1)}">${mk(D.C[i])}</div>` : '').join('') + '</div></div>';
     }
     const G = glance(n);
@@ -2046,8 +2083,8 @@
       const chip = x => { const h = x.hit, w = glRole(x.g) === 'w', c = h ? (h.d > 0 ? '#2fd3a0' : '#ff6b70') : '#1b4a5c', ag = h && dir ? (h.d === dir ? ' ✓' : ' ✗') : '';
         return `<div style="display:flex;justify-content:space-between;align-items:center;gap:4px;border:1px solid ${c};border-radius:8px;padding:2px 6px;font-size:12px;background:${h ? c + '1f' : 'transparent'}">
           <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:${h ? '#e6f4f8' : '#7f9fab'}">${w ? '⚠' : '👍'} ${SH[x.g] || GLN[x.g] || x.g}</span><b style="color:${h ? c : '#4f6f7b'};white-space:nowrap">${h ? (h.d > 0 ? '▲ CALL' : '▼ PUT') + ag : '–'}</b></div>`; };
-      const lrB = spBanner('lr', n, a, dir, G) + spBanner('dr', n, a, dir, G);   // 2.20.14 / 2.20.17 special set-ups
-      out += `<div style="${cardS}">${lrB}<div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px"><b style="color:#e6f4f8;font-size:13px">Chart glance</b><span class="m">${G.live ? 'forming ' + Math.floor(qNow() % 60) + 's' : 'just closed'} · <b style="color:#2fd3a0">▲ ${up}</b> · <b style="color:#ff6b70">▼ ${dn}</b></span></div>
+      const lrB = LIVE() ? '' : spBanner('lr', n, a, dir, G) + spBanner('dr', n, a, dir, G);   // 2.20.14 / 2.20.17 special set-ups (OTC modes only)
+      out += `<div style="${cardS}">${lrB}<div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px"><b style="color:#e6f4f8;font-size:13px">Chart glance</b><span class="m">${LIVE() ? '5m · ' : ''}${G.live ? 'forming ' + Math.floor(qNow() % BT()) + 's' : 'just closed'} · <b style="color:#2fd3a0">▲ ${up}</b> · <b style="color:#ff6b70">▼ ${dn}</b></span></div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px">${G.out.filter(x => SH[x.g]).map(chip).join('')}</div><div class="m" style="font-size:11px;margin-top:3px">👍 support (counts in the score) · ⚠ warn (vetoes when against)</div></div>`;
     }
     return out;
@@ -2070,7 +2107,7 @@
   }
   function drawCard() {
     const el = $('card'); if (!el) return;
-    const on = cfg.mode === 'score' || cfg.mode === 'man'; if ($('sig')) $('sig').style.display = on ? 'none' : ''; if ($('pre')) $('pre').style.display = on ? 'none' : '';
+    const on = cfg.mode === 'score' || MM(); if ($('sig')) $('sig').style.display = on ? 'none' : ''; if ($('pre')) $('pre').style.display = on ? 'none' : '';
     if (!on) { if (el.innerHTML) el.innerHTML = ''; { const rc = $('rcard'); if (rc && rc.innerHTML) { rc.innerHTML = ''; rc.dataset.h = ''; } } const c2 = $('cards'); if (c2 && c2.innerHTML) { c2.innerHTML = ''; c2.dataset.h = ''; } return; }
     let h = cfg.mode === 'score' ? sigBox() : manBox();
     if (!h) { const n = Object.keys(A).filter(isLive).length;
@@ -2079,7 +2116,7 @@
     if (el.dataset.h !== h) { el.innerHTML = h; el.dataset.h = h; }
     { const z = cfg.mode === 'score' ? '1' : '.9'; if (el.style.zoom !== z) el.style.zoom = z; }   // 2.20.13: big card, fixed size
     const rc = $('rcard'); if (rc) { let x = ''; try { x = resCard(); } catch (e) {} if (rc.dataset.h !== x) { rc.innerHTML = x; rc.dataset.h = x; } }
-    const c2 = $('cards'); if (c2) { const n = cfg.mode === 'man' && man && !man.late && A[man.a] ? man.a : sel, d = cfg.mode === 'man' && man && n === man.a ? man.dir : 0;
+    const c2 = $('cards'); if (c2) { const n = MM() && man && !man.late && A[man.a] ? man.a : sel, d = MM() && man && n === man.a ? man.dir : 0;
       let x = ''; try { x = n ? infoCards(n, d) : ''; } catch (e) {} if (c2.dataset.h !== x) { c2.innerHTML = x; c2.dataset.h = x; } }
   }
   function sigBox() {
@@ -2202,9 +2239,9 @@
   // one; engulfing = this one covering the one before. (Before: a pattern could also end on the candle before.)
   const GL_LIVE_S = 30;
   function glance(n) {
-    const a = A[n], I0 = a && a.I[60], k0 = a && a.k[60]; if (!I0 || !k0 || k0.length < 58) return { wait: k0 ? k0.length : 0 };
-    const f = a.f[60], live = !!f && f.t > k0[k0.length - 1].t && qNow() - f.t >= GL_LIVE_S;
-    const key = n + ':' + (+cfg.bStep || 0) + ':' + k0.length + ':' + k0[k0.length - 1].c + (live ? ':' + f.t + ':' + f.h + ':' + f.l + ':' + f.c : ''); if (glC.k === key) return glC.v;
+    const B = BT(), a = A[n], I0 = a && a.I[B], k0 = a && a.k[B]; if (!I0 || !k0 || k0.length < (B === 60 ? 58 : 52)) return { wait: k0 ? k0.length : 0 };
+    const f = a.f[B], live = !!f && f.t > k0[k0.length - 1].t && qNow() - f.t >= GLS();
+    const key = B + ':' + n + ':' + (+cfg.bStep || 0) + ':' + k0.length + ':' + k0[k0.length - 1].c + (live ? ':' + f.t + ':' + f.h + ':' + f.l + ':' + f.c : ''); if (glC.k === key) return glC.v;
     const k = live ? k0.concat([{ t: f.t, o: f.o, h: f.h, l: f.l, c: f.c }]) : k0, I = live ? calc(k) : I0;
     const out = [];
     for (const [g, nm, fn] of GL) {
@@ -2251,8 +2288,8 @@
   // 2.16.3: the two candles the glance reads (closed + forming, or the last two closed) with the round lines across them;
   // a line that a wick tip or body edge touches is lit amber
   function miniChart(n) {
-    const a = A[n], k0 = a && a.k[60], I0 = a && a.I[60]; if (!k0 || k0.length < 3 || !I0) return '';
-    const f = a.f[60], live = !!f && f.t > k0[k0.length - 1].t && qNow() - f.t >= GL_LIVE_S;
+    const B = BT(), a = A[n], k0 = a && a.k[B], I0 = a && a.I[B]; if (!k0 || k0.length < 3 || !I0) return '';
+    const f = a.f[B], live = !!f && f.t > k0[k0.length - 1].t && qNow() - f.t >= GLS();
     const C = live ? [...k0.slice(-2), f] : k0.slice(-3), i = I0.c.length - 1;   // 2.16.8: 2 closed + the forming candle
     const { st, pt } = stepOf(a, I0, i), at = I0.at[i] || 0, tol = Math.max(Math.max(1, +cfg.rTol || 2) * pt, 0.12 * at);
     let lo = Math.min(...C.map(c => c.l)), hi = Math.max(...C.map(c => c.h));
@@ -2264,11 +2301,11 @@
       g += `<line x1="0" x2="${W - 70}" y1="${yy}" y2="${yy}" stroke="${hitT ? '#ffd84a' : '#2b5f74'}" stroke-width="${hitT ? 2 : 1}" ${hitT ? '' : 'stroke-dasharray="3 3"'}/><text x="${W - 66}" y="${(+yy + 4).toFixed(1)}" fill="${hitT ? '#ffd84a' : '#8fb3c2'}" font-size="11" font-family="monospace">${hitT || (m - L0) % every === 0 ? px(a, v) : ''}</text>`; }
     C.forEach((c, j) => { const x = 45 + j * 85, up = c.c >= c.o, col = up ? '#2fd3a0' : '#ff6b70', b1 = y(Math.max(c.o, c.c)), b2 = y(Math.min(c.o, c.c));
       g += `<line x1="${x}" x2="${x}" y1="${y(c.h).toFixed(1)}" y2="${y(c.l).toFixed(1)}" stroke="${col}" stroke-width="2"/><rect x="${x - 16}" y="${b1.toFixed(1)}" width="32" height="${Math.max(1.5, b2 - b1).toFixed(1)}" fill="${col}" rx="2"/><text x="${x}" y="${H - 1}" fill="#8fb3c2" font-size="10" text-anchor="middle">${j === C.length - 1 ? (live ? 'forming' : 'just closed') : j === C.length - 2 ? (live ? 'closed' : 'before') : 'before'}</text>`; });
-    return `<div style="margin:4px 0"><svg viewBox="0 0 ${W} ${H + 4}" width="100%" style="max-width:${W}px;${cfg.mode === 'score' || cfg.mode === 'man' ? 'max-height:92px;display:block;margin:0 auto;' : ''}background:#071c26;border-radius:8px">${g}</svg><div style="display:flex;flex-wrap:wrap;gap:2px;align-items:center;margin-top:3px"><span class="m" style="margin-right:2px;font-size:11px">Lines</span>${[0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map(v => `<button data-pts="${v}" style="padding:0 3px;min-height:0;height:18px;line-height:16px;min-width:0;font-size:10px;border-radius:6px;border:1px solid ${(+cfg.bStep || 0) === v ? '#ffd84a' : '#2b5f74'};background:${(+cfg.bStep || 0) === v ? '#ffd84a' : '#0b3040'};color:${(+cfg.bStep || 0) === v ? '#1e1400' : '#cfe7ef'};font-weight:${(+cfg.bStep || 0) === v ? 800 : 500};cursor:pointer">${v || 'Auto'}</button>`).join('')}${cfg.mode === 'score' || cfg.mode === 'man' ? '' : `<span class="m" style="font-size:11px">${+cfg.bStep ? 'pts' : '(Auto: ' + Math.round(st / pt) + ')'}</span>`}</div>${cfg.mode === 'bot' ? `<div style="display:flex;flex-wrap:wrap;gap:2px;align-items:center;margin-top:3px"><span class="m" style="margin-right:2px">Bot market</span>${[['range', 'Range (ATR)'], ['trend', 'Trend (5m)'], ['off', 'Off']].map(([v, t]) => { const on = (cfg.mkt || 'range') === v; return `<button data-mkt="${v}" style="padding:0 6px;min-height:0;height:20px;line-height:18px;min-width:0;font-size:11px;border-radius:6px;border:1px solid ${on ? '#c792ff' : '#2b5f74'};background:${on ? '#c792ff' : '#0b3040'};color:${on ? '#1e0533' : '#cfe7ef'};font-weight:${on ? 800 : 500};cursor:pointer">${t}</button>`; }).join('')}</div>` : ''}</div>`;
+    return `<div style="margin:4px 0"><svg viewBox="0 0 ${W} ${H + 4}" width="100%" style="max-width:${W}px;${cfg.mode === 'score' || MM() ? 'max-height:92px;display:block;margin:0 auto;' : ''}background:#071c26;border-radius:8px">${g}</svg><div style="display:flex;flex-wrap:wrap;gap:2px;align-items:center;margin-top:3px"><span class="m" style="margin-right:2px;font-size:11px">Lines</span>${[0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map(v => `<button data-pts="${v}" style="padding:0 3px;min-height:0;height:18px;line-height:16px;min-width:0;font-size:10px;border-radius:6px;border:1px solid ${(+cfg.bStep || 0) === v ? '#ffd84a' : '#2b5f74'};background:${(+cfg.bStep || 0) === v ? '#ffd84a' : '#0b3040'};color:${(+cfg.bStep || 0) === v ? '#1e1400' : '#cfe7ef'};font-weight:${(+cfg.bStep || 0) === v ? 800 : 500};cursor:pointer">${v || 'Auto'}</button>`).join('')}${cfg.mode === 'score' || cfg.mode === 'man' ? '' : `<span class="m" style="font-size:11px">${+cfg.bStep ? 'pts' : '(Auto: ' + Math.round(st / pt) + ')'}</span>`}</div>${cfg.mode === 'bot' ? `<div style="display:flex;flex-wrap:wrap;gap:2px;align-items:center;margin-top:3px"><span class="m" style="margin-right:2px">Bot market</span>${[['range', 'Range (ATR)'], ['trend', 'Trend (5m)'], ['off', 'Off']].map(([v, t]) => { const on = (cfg.mkt || 'range') === v; return `<button data-mkt="${v}" style="padding:0 6px;min-height:0;height:20px;line-height:18px;min-width:0;font-size:11px;border-radius:6px;border:1px solid ${on ? '#c792ff' : '#2b5f74'};background:${on ? '#c792ff' : '#0b3040'};color:${on ? '#1e0533' : '#cfe7ef'};font-weight:${on ? 800 : 500};cursor:pointer">${t}</button>`; }).join('')}</div>` : ''}</div>`;
   }
   function glanceHTML(n, dir, saved) {
     const G = saved || glance(n);
-    if (G.wait != null) return `<div class="m">Chart glance: collecting 1m candles ${G.wait}/58</div>`;
+    if (G.wait != null) return `<div class="m">Chart glance: collecting ${BTN()} candles ${G.wait}/${LIVE() ? 52 : 58}</div>`;
     return (saved ? '' : miniChart(n)) + (G.lr ? `<div style="margin-top:4px;padding:4px 8px;border-radius:8px;border:2px solid ${STC};background:#2a1645;color:#e9d2ff;font-weight:800">💎 Level + round number: ${G.lr.d > 0 ? '▲ CALL' : '▼ PUT'} · earlier ${G.lr.d > 0 ? 'support' : 'resistance'} ${px(A[n], G.lr.S)} on round ${px(A[n], G.lr.L)} · info only</div>` : '') + `<div class="m" style="margin-top:4px"><b style="color:#e6f4f8">Chart glance</b> · ${G.at ? 'as at FINAL ' + hms(G.at) + ' · ' : ''}${G.live ? 'forming candle (' + (G.sec != null ? G.sec : Math.floor(qNow() % 60)) + 's)' : 'just-closed candle'} + the one before · info only</div>` + G.out.map(x => !x.hit ? `<div class="m">· ${x.nm}: none</div>` :
       `<div style="font-size:13px"><b class="${x.hit.d > 0 ? 'up' : 'dn'}">${x.hit.d > 0 ? '▲' : '▼'} ${x.nm}</b> ${x.hit.d > 0 ? 'CALL' : 'PUT'}${x.hit.strong ? ' · strong' : ''}${x.hit.ln ? ' · <span class="m">' + x.hit.ln + '</span>' : ''} · ${x.hit.live ? 'forming candle' : 'just-closed candle'}${dir ? (x.hit.d === dir ? ' · <span class="up">same as your signal</span>' : ' · <span class="dn">opposite to your signal</span>') : ''}</div>`).join('');
   }
@@ -2311,21 +2348,21 @@
   const scTxt = S => `checks ${S.pass}/${S.tot} · support ${S.s} same way, ${S.o} against, ${S.none} none` + (S.warn && S.warn.length ? ` · ⚠ warn: ${S.warn.map(g => GLN[g] || g).join(', ')}` : '');
   function scoreHTML(n, dir, saved) {
     // 2.19.9: bigger, brighter score boxes; the one at your score level glows
-    const cp = (cfg.mode === 'score' || cfg.mode === 'man') && !dir;   // 2.20.10: compact boxes
+    const cp = (cfg.mode === 'score' || MM()) && !dir;   // 2.20.10: compact boxes
     const box = (lab, S, big, note) => { if (cp) { const st = S && isStrong(S.pct), at = S && +cfg.scAl && S.pct >= +cfg.scAl, c = S ? scCol(S.pct) : '#1b4a5c';
         return `<div class="${st ? 'stp' : ''}" style="flex:1;border-radius:10px;padding:3px 6px;background:${st ? 'linear-gradient(135deg,#5a189a,#240046)' : S ? c + '1f' : '#0b3040'};border:2px solid ${c};text-align:center${at || st ? ';box-shadow:0 0 ' + (st ? 18 : 10) + 'px ' + c : ''}">` +
           `<div style="display:flex;align-items:center;justify-content:center;gap:6px"><span style="font-size:13px;font-weight:800;color:#e6f4f8">${st ? '💎 ' : ''}${lab.replace(/^if /, '')}</span><span style="font:900 30px/1.1 ui-monospace,Menlo,Consolas,monospace;color:${S ? c : '#9cc0cc'}">${S ? S.pct + '%' : '--'}</span></div>` +
           `${S ? `<div style="font-size:11px;line-height:1.2;color:#9cc0cc;white-space:nowrap" title="checks passed · support patterns same way / against">${S.pass}/${S.tot} checks · +${S.s} −${S.o}</div>` : ''}${note || ''}</div>`; }
       const at = S && +cfg.scAl && S.pct >= +cfg.scAl, st = S && isStrong(S.pct), c = S ? scCol(S.pct) : '#1b4a5c'; return `<div class="${st ? 'stp' : ''}" style="flex:1;border-radius:10px;padding:6px 8px;background:${st ? 'linear-gradient(135deg,#5a189a,#240046)' : S ? c + '1f' : '#0b3040'};border:3px solid ${c};text-align:center${at || st ? ';box-shadow:0 0 ' + (st ? 22 : 14) + 'px ' + c : ''}">
       ${st ? '<div style="font-size:15px;font-weight:900;color:#fff;letter-spacing:.5px">💎 STRONG</div>' : ''}<div style="font-size:14px;font-weight:800;color:#e6f4f8">${lab}${at && !st ? ' · at your level' : ''}</div><div style="font:900 ${big ? 46 : 40}px/1.05 ui-monospace,Menlo,Consolas,monospace;color:${S ? c : '#9cc0cc'}">${S ? S.pct + '%' : '--'}</div>${S ? `<div class="m">${big ? scTxt(S) : `checks ${S.pass}/${S.tot} · support ${S.s} same, ${S.o} against`}</div>` : ''}${note || ''}</div>`; };
-    const head = cfg.mode === 'score' || cfg.mode === 'man' ? `<div style="margin-top:4px">` : `<div style="margin-top:6px;padding-top:6px;border-top:1px solid #1b4a5c"><b style="color:#e6f4f8;font-size:16px">Overall score</b> <span class="m">· a glance only</span>`;
+    const head = cfg.mode === 'score' || MM() ? `<div style="margin-top:4px">` : `<div style="margin-top:6px;padding-top:6px;border-top:1px solid #1b4a5c"><b style="color:#e6f4f8;font-size:16px">Overall score</b> <span class="m">· a glance only</span>`;
     if (dir) { const S = saved !== undefined ? saved : liveScore(n, dir); return head + `<div style="display:flex;gap:6px;margin-top:4px">${box((dir > 0 ? '▲ CALL' : '▼ PUT') + (saved !== undefined ? ' · as at FINAL' : ''), S, true)}</div></div>`; }
     const U = liveScore(n, 1), D = liveScore(n, -1);
     // 2.19.9: the score stays live (decide at the last second); during a score alert on this pair its side also shows
     // the score the alert was sent at, with an arrow if the live score is now lower or higher
     const L = cfg.mode === 'score' && scA && scA.a === n && qNow() < scA.T + scA.exp ? scA : null;
     const lk = (d, lab, S) => L && L.dir === d ? box(lab + ' · live', S, false, `<div style="font-size:13px;font-weight:800;color:${scCol(L.pct)}">alert was ${L.pct}%${S && S.pct < L.pct ? ' · now lower ↓' : S && S.pct > L.pct ? ' · now higher ↑' : ''}</div>`) : box(lab, S);
-    return head + `<div style="display:flex;gap:6px;margin-top:4px">${lk(1, 'if ▲ CALL', U)}${lk(-1, 'if ▼ PUT', D)}</div>${U || D ? '' : '<div class="m">Needs 52 1m candles.</div>'}</div>`;
+    return head + `<div style="display:flex;gap:6px;margin-top:4px">${lk(1, 'if ▲ CALL', U)}${lk(-1, 'if ▼ PUT', D)}</div>${U || D ? '' : '<div class="m">Needs 52 ' + BTN() + ' candles.</div>'}</div>`;
   }
   // 2.18.1: Score mode shows your 5 checks for both ways: what passed for CALL and for PUT
   function chkTable(n) {
@@ -2336,7 +2373,7 @@
       if (i === 2) return u.k.replace(/\s*\(.*\)/, '').replace(/^RSI /, '');
       if (i === 3) return u.k.replace(/^MACD /, '').replace(/its signal line/, 'signal');
       if (i === 4) return u.ok && d.ok ? 'no setup against' : (u.ok ? d.k : u.k).replace(/^Your strategy (shows the )?/i, '');
-      return u.k.replace(/^(1m|5m) trend:? ?/, '').replace(/\s*\(EMA.*\)/, '').replace(/its signal line/, 'signal'); };
+      return u.k.replace(/^(1m|5m|15m) trend:? ?/, '').replace(/\s*\(EMA.*\)/, '').replace(/its signal line/, 'signal'); };
     return `<table style="width:100%;border-collapse:collapse;margin-top:5px;font-size:12px"><tr class="m"><td style="text-align:left">Your 5 checks</td><td style="text-align:center;color:#2fd3a0">▲ CALL</td><td style="text-align:center;color:#ff6b70">▼ PUT</td></tr>` +
       NM.map((nm, i) => U.C[i] ? `<tr style="border-top:1px solid #1b4a5c"><td style="text-align:left;padding:2px 0">${nm} <span class="m">${esc(det(i))}</span></td><td style="text-align:center">${mk(U.C[i])}</td><td style="text-align:center">${mk(D.C[i])}</td></tr>` : '').join('') + '</table>';
   }
@@ -2352,18 +2389,18 @@
     const lt = lr(1).n || lr(-1).n ? ` · <span style="color:#c77dff">💎 Level + round number: same way ${f(lr(1))}${lr(-1).n ? ' · against ' + f(lr(-1)) : ''}</span>` : '';
     return S.same.n + S.opp.n + S.mixed.n + S.none.n ? (sc ? sc + ' · ' : '') + `Glance: same way ${f(S.same)} · opposite ${f(S.opp)} · no pattern ${f(S.none)}${S.mixed.n ? ' · both ways ' + f(S.mixed) : ''}${lt}` : ''; }
   function manStatsTxt() {
-    const L = manl.filter(x => x.res === 'win' || x.res === 'loss'), f = d => { const w = d.filter(x => x.res === 'win').length; return d.length ? `${w}/${d.length} (${pct(w / d.length)})` : '–'; };
-    const pays = manl.filter(x => x.pay).map(x => x.pay), avg = pays.length ? pays.reduce((a, b) => a + b, 0) / pays.length : null;
-    return L.length ? `Your manual trades: GO ${f(L.filter(x => x.ok === true))} · NO GO ${f(L.filter(x => x.ok === false))} · all ${f(L)}${avg ? ` · break-even ${pct(be(avg))}` : ''}${glStatsTxt(manl) ? '<br>' + glStatsTxt(manl) : ''} <button data-manclr="1" style="padding:1px 6px;font-size:11px">Clear</button>` : 'Your manual trades: none measured yet. Each press is scored from the prices: GO and NO GO separately.';
+    const ml = manl.filter(x => !!x.lv === LIVE()), L = ml.filter(x => x.res === 'win' || x.res === 'loss'), f = d => { const w = d.filter(x => x.res === 'win').length; return d.length ? `${w}/${d.length} (${pct(w / d.length)})` : '–'; };
+    const pays = ml.filter(x => x.pay).map(x => x.pay), avg = pays.length ? pays.reduce((a, b) => a + b, 0) / pays.length : null;
+    return L.length ? `Your ${LIVE() ? 'Live 5m' : 'manual'} trades: GO ${f(L.filter(x => x.ok === true))} · NO GO ${f(L.filter(x => x.ok === false))} · all ${f(L)}${avg ? ` · break-even ${pct(be(avg))}` : ''}${glStatsTxt(ml) ? '<br>' + glStatsTxt(ml) : ''} <button data-manclr="1" style="padding:1px 6px;font-size:11px">Clear</button>` : 'Your manual trades: none measured yet. Each press is scored from the prices: GO and NO GO separately.';
   }
   function drawMan() {
-    if (!root || cfg.mode !== 'man') return;
+    if (!root || !MM()) return;
     manCheck();
     const now = qNow(), left = 60 - Math.floor(now % 60), s = sel && A[sel];
     $('manp').innerHTML = sel ? `<b style="font-size:14px">${nice(sel)}</b>${payOf(sel) ? ` <span class="m">${payOf(sel)}%</span>` : ''}${isLive(sel) ? '' : ' <span class="dn">no prices in this tab</span>'} ` : '<span class="m">Open the pair\'s chart in Quotex (1m)</span>';
     const el = $('mano'), side = d => d > 0 ? '▲ CALL' : '▼ PUT';
     if (manNote) el.innerHTML = `<div class="mo wt">${esc(manNote)}</div>`;
-    else if (!man || (man.a !== sel && !man.src)) el.innerHTML = `<div class="m">Open the signal's pair in Quotex (1m chart), then press UP or DOWN before the next 1m candle opens. It keeps checking and gives the FINAL GO / NO GO 5 s before the candle (with a beep). GO = your checks agree, NO GO = skip it.</div>`;
+    else if (!man || (man.a !== sel && !man.src)) el.innerHTML = `<div class="m">${LIVE() ? 'Live pair mode: open the pair from your Double Rejection Bot signal in Quotex (5m chart), then press UP or DOWN before the next 5m candle opens. Checked on 5m candles for a 5 min trade: 5m trend, 15m trend, RSI and MACD on 5m, plus the 5m chart glance.' : 'Open the signal\'s pair in Quotex (1m chart), then press UP or DOWN before the next 1m candle opens.'} It keeps checking and gives the FINAL GO / NO GO 5 s before the candle (with a beep). GO = your checks agree, NO GO = skip it.</div>`;
     else if (man.late) el.innerHTML = `<div class="mo no"><div class="big">LATE</div><div>${side(man.dir)} ${nice(man.a)}: under 3 s left before ${hms(man.T)}. Skip this candle.</div>${A[man.a] ? glWarn(glTag(man.a, man.dir), man.dir) : ''}</div>`;
     else {
       const r = man.r || { wait: true }, k = man.kind || 'wait', inT = Math.ceil(man.T - now), end = man.T + man.exp;
@@ -2375,7 +2412,7 @@
         : k === 'no' ? `<div class="vb no"><div class="vt">${fin ? 'FINAL · ' : 'so far · '}NO GO</div><div class="vw">✖ SKIP</div><div class="vt">don't trade <span style="color:${dcol};font-weight:900">${up ? '▲ CALL' : '▼ PUT'}</span> ${nice(man.a)} · ${nFail} check${nFail === 1 ? '' : 's'} against</div></div>`
         : `<div class="vb wt"><div class="vt">checking…</div><div class="vw" style="color:${dcol}">${up ? '▲ CALL' : '▼ PUT'}</div><div class="vt">${nice(man.a)} · answer in ${Math.max(0, Math.ceil(man.T - FINAL_S - now))}s</div></div>`;
       el.innerHTML = `<div class="mo ${k === 'ok' ? 'go' : k === 'no' ? 'no' : 'wt'}"><div class="big" style="font-size:16px">${head} <span style="font-size:15px">${side(man.dir)} ${nice(man.a)}</span></div>${man.src ? `<div style="font-weight:700;color:#4aa3ff">📥 Telegram signal · ${esc(man.src)}</div>` : ''}<div>${when}</div>` +
-        (r.wait ? `<div class="m">Collecting 1m candles: ${r.n1 || 0}/52. Switch this pair's chart to 1m once so Quotex sends the history.</div>` : `<div class="m" style="white-space:pre-line;color:#e6f4f8">${esc(r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k).join('\n'))}</div>`) + (A[man.a] ? glWarn(man.frozen ? (manl.find(y => y.id === man.id) || {}).gl : glTag(man.a, man.dir), man.dir) : '') + `</div>`;
+        (r.wait ? `<div class="m">Collecting ${BTN()} candles: ${r.n1 || 0}/52. Switch this pair's chart to ${BTN()} once so Quotex sends the history.</div>` : `<div class="m" style="white-space:pre-line;color:#e6f4f8">${esc(r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k).join('\n'))}</div>`) + (A[man.a] ? glWarn(man.frozen ? (manl.find(y => y.id === man.id) || {}).gl : glTag(man.a, man.dir), man.dir) : '') + `</div>`;
     }
     $('mans').innerHTML = manStatsTxt(); drawGlp();
   }
@@ -2385,10 +2422,10 @@
     { const tl = $('tmst'); if (tl) tl.innerHTML = tmLine(); }
     { const st = $('scst'); if (st) st.textContent = (cfg.mode === 'score' && +cfg.scAl ? `On: get ready from 30 s before the candle, final alert ${scS()} s before it, for a pair open in this tab at ${cfg.scAl}%+. ` : cfg.mode === 'score' ? 'Pick a level to get alerts. ' : 'Used in 📊 Score mode only: alerts and Telegram when a pair open in this tab reaches this score. A glance only (4-year USD/CAD test: 80%+ won 49%): try it on demo. ') + scAlStats(); }
     const head = n => `<div style="font-size:16px;font-weight:800;margin-bottom:4px">${n ? nice(n) : 'No pair yet'}${n && payOf(n) ? ` <span class="m">${payOf(n)}%</span>` : ''}</div>`;
-    if (cfg.mode === 'man' && man && man.a === sel && !manNote && A[man.a]) { const rec = man.frozen ? manl.find(y => y.id === man.id) || {} : null;
+    if (MM() && man && man.a === sel && !manNote && A[man.a]) { const rec = man.frozen ? manl.find(y => y.id === man.id) || {} : null;
       g.innerHTML = head(man.a) + scoreHTML(man.a, 0) + miniChart(man.a); }   // 2.20.7: both score boxes, like Score mode
-    else if (sel && isLive(sel)) g.innerHTML = head(sel) + (cfg.mode === 'score' || cfg.mode === 'man' ? scoreHTML(sel, 0) + miniChart(sel) : glanceHTML(sel, 0) + scoreHTML(sel, 0));
-    else g.innerHTML = head(sel) + `<div class="m">Open a pair's chart in Quotex (1m) to see the chart glance here.</div>`;
+    else if (sel && isLive(sel)) g.innerHTML = head(sel) + (cfg.mode === 'score' || MM() ? scoreHTML(sel, 0) + miniChart(sel) : glanceHTML(sel, 0) + scoreHTML(sel, 0));
+    else g.innerHTML = head(sel) + `<div class="m">Open a pair's chart in Quotex (${BTN()}) to see the chart glance here.</div>`;
   }
 
   /* ---------------- alerts ---------------- */
@@ -2452,7 +2489,7 @@
   .p{position:fixed;z-index:2147483647;width:680px;max-width:calc(100vw - 16px);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#e6f4f8;background:#06222e;border:1px solid #1b4a5c;border-radius:14px;box-shadow:0 10px 30px #0008;overflow:hidden}
   .p.alerting{overflow:visible;min-height:280px}
   .h{display:flex;align-items:center;gap:8px;padding:10px 12px;background:#0b3040;cursor:move;touch-action:none;user-select:none}
-  .h b{flex:1;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}.md{border:0;border-radius:999px;padding:4px 10px;font-weight:800;font-size:12px;cursor:pointer;white-space:nowrap}.md.bot{background:#2fd3a0;color:#04211b}.md.tg{background:#4aa3ff;color:#031a33}.md.man{background:#ffb74a;color:#2a1600}
+  .h b{flex:1;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}.md{border:0;border-radius:999px;padding:4px 10px;font-weight:800;font-size:12px;cursor:pointer;white-space:nowrap}.md.bot{background:#2fd3a0;color:#04211b}.md.tg{background:#4aa3ff;color:#031a33}.md.man{background:#ffb74a;color:#2a1600}.md.live{background:#4dabf7;color:#031a33}
   .vb{border-radius:12px;padding:8px 10px;text-align:center;margin-bottom:6px}.vb .vt{font-size:13px;font-weight:700}.vb .vw{font-size:34px;font-weight:900;line-height:1.1;letter-spacing:.5px}
   .vb.go{background:#2fd3a0;color:#04211b}.vb.no{background:#2a3138;color:#e6f4f8;border:4px solid #ff6b70}.vb.no .vw{color:#ff6b70}.vb.wt{background:#0b3040;color:#e6f4f8;border:2px dashed #ffd84a}
   #card>div{padding:4px 8px!important;margin-bottom:0!important;line-height:1.15}#card>div>div{margin:0!important}
@@ -2466,7 +2503,7 @@
   .cd{border-radius:12px;padding:8px 12px;background:#0b3040;border:2px solid #1b4a5c;text-align:center}.cd .t{font-size:13px;color:#9cc0cc}.cd .n{font:800 44px/1.05 ui-monospace,Menlo,Consolas,monospace}
   .cd.soon{border-color:#ffd84a}.cd.soon .n{color:#ffd84a}.cd.now{border-color:#ff6b70;background:#3b0d16}.cd.now .n{color:#ff6b70}
   .mds{display:flex;gap:4px}.mds button{white-space:nowrap;padding:5px 10px;min-height:30px;font-size:12px;font-weight:800;border-radius:999px;background:#12384a;color:#9cc0cc}
-  .mds button.on.score{background:#c792ff;color:#1e0533}.mds button.on.bot{background:#2fd3a0;color:#04211b}.mds button.on.tg{background:#4aa3ff;color:#031a33}.mds button.on.man{background:#ffb74a;color:#2a1600}.mds button.awy{background:#2fd3a0;color:#04211b}
+  .mds button.on.score{background:#c792ff;color:#1e0533}.mds button.on.bot{background:#2fd3a0;color:#04211b}.mds button.on.tg{background:#4aa3ff;color:#031a33}.mds button.on.man{background:#ffb74a;color:#2a1600}.mds button.on.live{background:#4dabf7;color:#031a33}.mds button.awy{background:#2fd3a0;color:#04211b}
   .rz{position:absolute;right:0;bottom:0;width:22px;height:22px;cursor:nwse-resize;touch-action:none;z-index:4;color:#9cc0cc;font:700 16px/22px system-ui;text-align:center;background:#0b3040;border-radius:8px 0 12px 0;user-select:none}
   .p.one .top{grid-template-columns:1fr}.p.one .rc{order:-1}
   .h .clk{font-size:20px}.mor{width:100%;background:#0b3040;color:#9cc0cc}
@@ -2508,12 +2545,12 @@
   #sca.scgo{animation:scgo .7s ease-in-out infinite alternate}@keyframes scgo{from{box-shadow:0 0 0 0 #ffd84a00}to{box-shadow:0 0 0 5px #ffd84acc}}
   @media (prefers-reduced-motion:no-preference){.al.on .box{animation:pop .25s ease-out}@keyframes pop{from{transform:scale(.85)}to{transform:scale(1)}}}
   `;
-  const HTML = `<div class="p" id="p"><div class="h" id="h"><span class="dot" id="dot"></span><b title="OTC signal desk">Desk</b><span class="mds" id="mds"><button data-mode="bot" title="The bot's own signals">🤖 Bot</button><button data-mode="man" title="You press UP or DOWN, the bot checks it">✋ Manual</button><button data-mode="score" title="Alerts (and Telegram) only when a pair open in this tab reaches your score level">📊 Score</button></span><span class="mds"><button id="awy" title="Telegram alerts to your phone: off at the laptop, on when you are away (then only Telegram channel signals for pairs open in this tab, and their results)">📵 Phone off</button></span><button id="md" class="md" style="display:none"></button><span id="clk" class="clk" title="Quotex time (from its price ticks), and seconds to the next 1-minute candle"></span><button id="mn">–</button></div>
+  const HTML = `<div class="p" id="p"><div class="h" id="h"><span class="dot" id="dot"></span><b title="OTC signal desk">Desk</b><span class="mds" id="mds"><button data-mode="man" title="You press UP or DOWN, the bot checks it (OTC, 1m)">✋ Manual</button><button data-mode="live" title="Live pairs: you press UP or DOWN, checked on the 5m chart for the next 5m candle">📈 Live</button><button data-mode="score" title="Alerts (and Telegram) only when a pair open in this tab reaches your score level">📊 Score</button></span><span class="mds"><button id="awy" title="Telegram alerts to your phone: off at the laptop, on when you are away (then only Telegram channel signals for pairs open in this tab, and their results)">📵 Phone off</button></span><button id="md" class="md" style="display:none"></button><span id="clk" class="clk" title="Quotex time (from its price ticks), and seconds to the next 1-minute candle"></span><button id="mn">–</button></div>
   <div class="b" id="b">
    <div class="top">
     <div class="lc" id="lc"><div id="glp"></div>
     <div class="man" id="man" style="display:none">
-      <div class="row" style="gap:8px;align-items:center"><span id="manp" style="flex:1;font-size:14px"></span><label class="m" style="display:flex;gap:4px;align-items:center">Trade<select id="manx"><option value="60">1 min</option><option value="120">2 min</option><option value="180">3 min</option><option value="300">5 min</option></select></label></div>
+      <div class="row" style="gap:8px;align-items:center"><span id="manp" style="flex:1;font-size:14px"></span><span id="manlv" class="m" style="display:none">5 min trade · next 5m candle</span><label id="manxl" class="m" style="display:flex;gap:4px;align-items:center">Trade<select id="manx"><option value="60">1 min</option><option value="120">2 min</option><option value="180">3 min</option><option value="300">5 min</option></select></label></div>
       <div class="mb"><button class="u" data-man="1">▲ UP</button><button class="d" data-man="-1">▼ DOWN</button></div>
       <div id="mano" style="display:none"></div>
     </div>
@@ -2641,7 +2678,7 @@
     $('sca').addEventListener('click', () => { scA = null; drawSc(); });
     $('tpa').addEventListener('click', () => { tpA = null; drawTp(); });
     if (BDX) { $('tpw').style.display = ''; $('tpS').value = String(+cfg.tp || 0); $('tpS').addEventListener('change', () => { cfg.tp = +$('tpS').value; put('cfg2', cfg); $('tpst').innerHTML = tpStatsHTML(); }); $('tpst').innerHTML = tpStatsHTML(); setInterval(() => { const e = $('tpst'); if (e) e.innerHTML = tpStatsHTML(); }, 5000); }
-    $('mans').addEventListener('click', e => { if (e.target.closest('[data-manclr]') && confirm('Clear your manual trade results?')) { manl = []; manSave(); drawMan(); } });
+    $('mans').addEventListener('click', e => { if (e.target.closest('[data-manclr]') && confirm('Clear your ' + (LIVE() ? 'Live 5m' : 'manual') + ' trade results?')) { manl = manl.filter(x => !!x.lv !== LIVE()); manSave(); drawMan(); } });
     $('mn').addEventListener('click', () => { cfg.min = !cfg.min; $('b').style.display = cfg.min ? 'none' : ''; put('cfg2', cfg); });
 
     const save = () => {
@@ -2672,17 +2709,18 @@
     $('awy').addEventListener('pointerdown', e => e.stopPropagation());   // 2.17.1: the header (drag handle) took the press
     $('awy').addEventListener('click', e => { e.stopPropagation(); setAway(!cfg.away); });
     $('mds').addEventListener('click', e => { const x = e.target.closest('[data-mode]'); if (!x || x.dataset.mode === cfg.mode) return; e.stopPropagation(); setMode(x.dataset.mode); });
-    $('md').addEventListener('click', e => { e.stopPropagation(); setMode(cfg.mode === 'bot' ? 'man' : cfg.mode === 'man' ? 'score' : 'bot'); });
-    function setMode(mode) { cfg.mode = mode; if (mode === 'score' && !+cfg.scAl) { cfg.scAl = 80; $('scAl').value = '80'; } const st = cfg.stratBy[cfg.mode]; if (st !== cfg.strat) { cfg.strat = st; for (const n in A) { backtest(A[n]); A[n].J = {}; for (const g of ACT()) { const k = A[n].k[SPg(g)]; if (k.length) A[n].J[g] = judge(A[n], k.length - 1, g); } } syncControls(); } put('cfg2', cfg); if (cfg.mode !== 'bot' && alertSig) closeAlert(); if (cfg.mode !== 'tg') chHide(); drawMode(); render(); drawGlp(); }
+    $('md').addEventListener('click', e => { e.stopPropagation(); setMode(cfg.mode === 'man' ? 'live' : cfg.mode === 'live' ? 'score' : 'man'); });
+    function setMode(mode) { cfg.mode = mode; if (man && !!man.lv !== LIVE()) { man = null; manNote = ''; }   /* 2.21.0: a Live check stays in Live mode */ if (mode === 'score' && !+cfg.scAl) { cfg.scAl = 80; $('scAl').value = '80'; } const st = cfg.stratBy[cfg.mode]; if (st !== cfg.strat) { cfg.strat = st; for (const n in A) { backtest(A[n]); A[n].J = {}; for (const g of ACT()) { const k = A[n].k[SPg(g)]; if (k.length) A[n].J[g] = judge(A[n], k.length - 1, g); } } syncControls(); } put('cfg2', cfg); if (cfg.mode !== 'bot' && alertSig) closeAlert(); if (cfg.mode !== 'tg') chHide(); drawMode(); render(); drawGlp(); }
     $('md').addEventListener('pointerdown', e => e.stopPropagation());
     $('man').addEventListener('pointerdown', e => e.stopPropagation());
     $('man').addEventListener('click', e => { e.stopPropagation(); const b = e.target.closest('[data-man]'); if (b) manPress(+b.dataset.man);
-      if (e.target.closest('[data-manclr]') && confirm('Clear your manual trade results?')) { manl = []; manSave(); drawMan(); } });
+      if (e.target.closest('[data-manclr]') && confirm('Clear your ' + (LIVE() ? 'Live 5m' : 'manual') + ' trade results?')) { manl = manl.filter(x => !!x.lv !== LIVE()); manSave(); drawMan(); } });
     $('manx').value = String(cfg.manExp || 60); $('manx').addEventListener('change', e => { cfg.manExp = +e.target.value; put('cfg2', cfg); });
     $('res').addEventListener('click', e => { const b = e.target.closest('[data-r]'); if (!b) return;
       if (b.dataset.r === 'hide') { cfg.resHide = !cfg.resHide; put('cfg2', cfg); render(); }
       else if (b.dataset.r === 'sccsv') scCsv();
-      else if (b.dataset.r === 'manclr') { if (confirm('Clear your manual check results?')) { manl = []; manSave(); render(); } }
+      else if (b.dataset.r === 'manclr') { if (confirm('Clear your manual check results?')) { manl = manl.filter(x => x.lv); manSave(); render(); } }
+      else if (b.dataset.r === 'lvclr') { if (confirm('Clear your Live pair check results?')) { manl = manl.filter(x => !x.lv); manSave(); render(); } }
       else if (b.dataset.r === 'lrclr' || b.dataset.r === 'drclr' || b.dataset.r === 'rfclr') { const kd = b.dataset.r.slice(0, 2); if (confirm('Clear all ' + SPX[kd].nm + ' results? Export CSV first if you want to keep them.')) { SPL[kd] = []; spSave(kd); if (kd === 'lr') lrl = SPL.lr; render(); } }
       else if (b.dataset.r === 'lrcsv' || b.dataset.r === 'drcsv' || b.dataset.r === 'rfcsv') spCSV(b.dataset.r.slice(0, 2));
       else if (b.dataset.r === 'scclr') { if (confirm('Clear all score alert results? Export CSV first if you want to keep them.')) { scl = []; scSave(); render(); } }
@@ -2702,7 +2740,7 @@
     });
     timer = setInterval(render, 500); setInterval(drawClock, 200);
     const fast = () => { const t = Date.now(); if (TM.last) { const g = t - TM.last; if (g < 150) return; TM.gaps.push([t, g]); if (TM.gaps.length > 600) TM.gaps.shift(); } TM.last = t;
-      manCheck(); scScan(); try { strongScan(); } catch (e) {} tpReady(); drawTp(); for (const n in A) if (isLive(n)) try { fmCheck(n); } catch (e) {} drawSc(); if (cfg.mode === 'man') drawMan(); else drawGlp(); };
+      manCheck(); scScan(); try { strongScan(); } catch (e) {} tpReady(); drawTp(); for (const n in A) if (isLive(n)) try { fmCheck(n); } catch (e) {} drawSc(); if (MM()) drawMan(); else drawGlp(); };
     setInterval(fast, 250);
     // 2.20.1 worker clock: keeps the alerts on time when this tab is hidden behind another tab or window
     try { const w = new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),250)'], { type: 'text/javascript' }))); w.onmessage = fast; TM.wk = true; } catch (e) { TM.wk = false; }
@@ -2791,7 +2829,7 @@
     const shownLog = log.filter(x => !x.hid), done = shownLog.filter(x => x.res === 'win' || x.res === 'loss'), w = done.filter(x => x.res === 'win').length, pl = (w * cfg.pay / 100 - (done.length - w)) * 10;
     const by = ['tb', 'rn', 'pw', 'dr', 'fs', 'bs', 'bsr'].flatMap(g => [5, 15, 60].flatMap(f => [5, 4].map(k => { const d = done.filter(x => (x.st || 'tb') + (x.rev ? 'r' : '') === g && x.sc === k && (x.tf || 15) === f), ww = d.filter(x => x.res === 'win').length; return d.length ? `${g === 'bsr' ? 'Band reverse' : GRP[g]} ${tfn(f)} ${lab(g === 'bsr' ? 'bs' : g, k)}: ${ww}/${d.length} (${pct(ww / d.length)})` : ''; }))).filter(Boolean).join('<br>');
     const pd = pres.filter(x => now > x.end + 3), ph = pd.filter(x => x.hit || log.some(y => !y.hid && y.a === x.a && y.st === x.st && y.t === x.end)).length;
-    { const el = $('res'), h = scResHTML(); if (el.dataset.h !== h) { el.innerHTML = h; el.dataset.h = h; } }   // 2.20.3: score alert results only
+    { const el = $('res'), h = LIVE() ? lvResHTML() : scResHTML(); if (el.dataset.h !== h) { el.innerHTML = h; el.dataset.h = h; } }   // 2.20.3: score alert results only
     $('tgs').textContent = tgStatus(); $('chs').textContent = chStatus();
     $('dbg').textContent = `This tab: ${msgs} messages, ${ticks} price ticks · ${Object.keys(A).map(n => nice(n) + ' 15s:' + A[n].k[15].length + ' 1m:' + A[n].k[60].length + ' 5m:' + A[n].k[300].length).join(', ') || 'no pairs'} · other tabs: ${Object.keys(R).map(nice).join(', ') || 'none'}`;
     $('raw').textContent = raw.slice(0, 4).join('\n---\n');
