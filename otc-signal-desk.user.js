@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.20.14
+// @version      2.20.15
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -1391,9 +1391,9 @@
     if (!cfg.snd) return;
     try {
       chAC = chAC || new (window.AudioContext || window.webkitAudioContext)(); if (chAC.state === 'suspended') chAC.resume();
-      const seq = kind === 'st' ? [[1319, 0], [1760, .12], [2093, .24], [2637, .36], [1319, .7], [1760, .82], [2093, .94], [2637, 1.06]] : kind === 'tp' ? [[1568, 0], [1568, .1], [1568, .2], [1568, .45], [1568, .55], [1568, .65]] : kind === 'tpr' ? [[587, 0], [784, .18]] : kind === 'sc' ? [[523, 0], [659, .14], [784, .28], [1047, .42], [523, .9], [659, 1.04], [784, 1.18], [1047, 1.32]] : kind === 'open' ? [[740, 0], [740, .3]] : kind === 'ok' ? [[660, 0], [880, .22], [1100, .44]] : [[330, 0]];
-      for (const [fq, at] of seq) { const o = chAC.createOscillator(), g = chAC.createGain(), t0 = chAC.currentTime + at; o.frequency.value = fq; g.gain.setValueAtTime(.2, t0); g.gain.exponentialRampToValueAtTime(.001, t0 + .2); o.connect(g).connect(chAC.destination); o.start(t0); o.stop(t0 + .22); }
-      navigator.vibrate && navigator.vibrate(kind === 'ok' ? [120, 60, 120, 60, 120] : [150]);
+      const seq = kind === 'lr' ? [[392, 0], [784, .22], [587, .44], [784, .66], [1175, .95]] : kind === 'st' ? [[1319, 0], [1760, .12], [2093, .24], [2637, .36], [1319, .7], [1760, .82], [2093, .94], [2637, 1.06]] : kind === 'tp' ? [[1568, 0], [1568, .1], [1568, .2], [1568, .45], [1568, .55], [1568, .65]] : kind === 'tpr' ? [[587, 0], [784, .18]] : kind === 'sc' ? [[523, 0], [659, .14], [784, .28], [1047, .42], [523, .9], [659, 1.04], [784, 1.18], [1047, 1.32]] : kind === 'open' ? [[740, 0], [740, .3]] : kind === 'ok' ? [[660, 0], [880, .22], [1100, .44]] : [[330, 0]];
+      for (const [fq, at] of seq) { const o = chAC.createOscillator(), g = chAC.createGain(), t0 = chAC.currentTime + at, len = kind === 'lr' ? .45 : .2; if (kind === 'lr') o.type = 'triangle'; o.frequency.value = fq; g.gain.setValueAtTime(kind === 'lr' ? .3 : .2, t0); g.gain.exponentialRampToValueAtTime(.001, t0 + len); o.connect(g).connect(chAC.destination); o.start(t0); o.stop(t0 + len + .02); }
+      navigator.vibrate && navigator.vibrate(kind === 'ok' ? [120, 60, 120, 60, 120] : kind === 'lr' ? [300, 100, 300] : [150]);
     } catch (e) {}
   }
   function chHide() { if (!chA) return; chA = null; if (root) { $('chb').className = 'chb'; if (!alertSig) closeAlert(); } }
@@ -1947,7 +1947,7 @@
       // 2.20.14: the LEVEL + ROUND NUMBER banner pops up when the setup appears and pops down when it goes (the card is redrawn
       // every second, so the animation is offset by the time since it changed to play only once)
       const t = qNow(), g0 = G.lr;
-      if (g0) { if (!LRS.on || LRS.n !== n || LRS.d !== g0.d) Object.assign(LRS, { on: 1, n, d: g0.d, since: t }); LRS.lr = g0; } else if (LRS.on && LRS.n === n) { LRS.on = 0; LRS.gone = t; }
+      if (g0) { if (!LRS.on || LRS.n !== n || LRS.d !== g0.d) { Object.assign(LRS, { on: 1, n, d: g0.d, since: t }); chBeep('lr:' + n + ':' + Math.floor(t / 60) + ':' + g0.d, 'lr'); } LRS.lr = g0; } else if (LRS.on && LRS.n === n) { LRS.on = 0; LRS.gone = t; }
       const gl = !g0 && LRS.n === n && LRS.gone && t - LRS.gone < 1.2 ? LRS.lr : null, sh = g0 || gl;
       const lrB = !sh ? '' : `<div style="margin:0 0 5px;padding:5px 8px;border-radius:10px;border:2px solid ${STC};background:linear-gradient(135deg,#3a1a5c,#1d0f30);text-align:center;${g0 ? `animation:lrin .45s cubic-bezier(.2,1.6,.4,1) ${(-(t - LRS.since)).toFixed(2)}s both,stp .8s ease-in-out ${(-(t - LRS.since)).toFixed(2)}s infinite alternate` : `animation:lrout .9s ease-in ${(-(t - LRS.gone)).toFixed(2)}s both`}">
         <div style="font-size:15px;font-weight:900;color:#e9d2ff;letter-spacing:.02em">💎 LEVEL + ROUND NUMBER · <span style="color:${sh.d > 0 ? '#2fd3a0' : '#ff6b70'}">${sh.d > 0 ? '▲ CALL' : '▼ PUT'}</span>${dir ? (sh.d === dir ? ' ✓' : ' ✗') : ''}</div>
@@ -2456,7 +2456,7 @@
       </div>
       <label class="chk" data-s="tb"><input id="mt" type="checkbox"><span id="mtl">Higher timeframe trend must agree</span></label>
       <label class="chk"><input id="ed" type="checkbox">Hide signals with no measured edge</label>
-      <label class="chk"><input id="sn" type="checkbox">Sound on signal (also channel alerts)</label>
+      <label class="chk"><input id="sn" type="checkbox">Sound on signal (also channel alerts, and a bell for 💎 Level + round number)</label>
       <label style="margin-top:6px">Signal alert<select id="bg"><option value="window">Whole window</option><option value="panel">In the panel</option><option value="off">Off</option></select></label>
       <label class="chk"><input id="dn" type="checkbox">Desktop notification (shows over other windows)</label>
       <label style="margin-top:6px">Get-ready alert (before the candle closes)<select id="pr"><option value="desk">Panel + desktop notification</option><option value="panel">Panel only</option><option value="off">Off</option></select></label>
