@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.20.15
+// @version      2.20.16
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -1139,7 +1139,7 @@
     if (me && !tgLead) { tgLead = true; tgSince = Date.now() / 1000; for (const x of log) if (x.res) tgDone.add(x.id); tgPoll(); }
     if (!me) tgLead = false;
   }
-  setInterval(tgBeat, 3000); setInterval(() => { try { scFill(); } catch (e) {} try { manFill(); } catch (e) {} try { chFill(); } catch (e) {} }, 5000);
+  setInterval(tgBeat, 3000); setInterval(() => { try { scFill(); } catch (e) {} try { manFill(); } catch (e) {} try { chFill(); } catch (e) {} try { lrFill(); } catch (e) {} }, 5000);
   addEventListener('beforeunload', () => { if (tgLead) put('tglead', null); });
 
   // 2.15.7: a fixed "📋 Pair list" button under the Telegram message box (sent once per chat), and the bot's ☰ Menu commands
@@ -1714,7 +1714,7 @@
   function scResHTML() {
     const top = `<div class="rh"><b>📊 Score alert results</b><button data-r="hide">${cfg.resHide ? 'Show' : 'Hide'}</button><button data-r="sccsv">Export CSV</button><button data-r="scclr">Clear</button></div>`;
     if (cfg.resHide) return top;
-    if (!scl.length) return top + '<div class="m">No score alerts yet. Each alert is listed here with its result.</div>' + manResHTML();
+    if (!scl.length) return top + '<div class="m">No score alerts yet. Each alert is listed here with its result.</div>' + lrResHTML() + manResHTML();
     const M = L => L.filter(x => x.res === 'win' || x.res === 'loss'), W = L => L.filter(x => x.res === 'win').length;
     const live = scl.filter(x => !x.skip), cur = M(live.filter(x => x.gv === GVc())), all = M(live);
     const pays = cur.filter(x => x.pay).map(x => x.pay), pay = pays.length ? pays.reduce((a, b) => a + b, 0) / pays.length : cfg.pay, B = be(pay);
@@ -1730,7 +1730,7 @@
       (vet.length ? `<div class="m">Vetoed (not sent, measured anyway): would have won ${W(vet)}/${vet.length} · ${pct(W(vet) / vet.length)}</div>` : '') +
       `<div style="max-height:340px;overflow:auto;margin-top:6px"><table><tr class="m"><td>Time</td><td>Pair</td><td>Side</td><td>Score</td><td>Result</td></tr>${scl.slice(-300).reverse().map(x =>
         `<tr${x.skip ? ' style="opacity:.55"' : ''}><td>${dt(x.T)}</td><td>${esc(nice(x.a))}</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? '▲ CALL' : '▼ PUT'}</td><td${isStrong(x.pct) ? ` style="color:${STC};font-weight:800"` : ''}>${isStrong(x.pct) ? '💎 ' : ''}${x.pct}%</td><td class="${x.skip ? '' : x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${x.skip ? 'vetoed · would ' + (x.res === 'win' ? 'win' : x.res === 'loss' ? 'lose' : x.res || '…') : resTxt(x)}</td></tr>`).join('')}</table></div>` +
-      `<div class="m">Faded rows were vetoed by a filter (no alert sent). Totals count sent alerts only.</div>` + manResHTML();
+      `<div class="m">Faded rows were vetoed by a filter (no alert sent). Totals count sent alerts only.</div>` + lrResHTML() + manResHTML();
   }
   // 2.20.5: ✋ Manual checks (your UP / DOWN presses): GO and NO GO, each with its score and result
   function chResHTML() {
@@ -1918,6 +1918,42 @@
   // 2.20.7: the card under the candle counter (Score and Manual): waiting -> get ready / checking -> skip, signal or strong
   // 2.20.8: two compact cards under the signal card: your 5 checks (CALL and PUT side by side) and the chart glance (7 chips)
   const LRS = {};   // 2.20.14 level + round number banner state (for its pop up / pop down)
+  // 2.20.16 💎 results: every pop-up is measured as if taken (no other filter): its direction on the NEXT 1m candle, open → close.
+  // One per pop-up; if it stays on and a NEW forming candle (30 s+) shows the setup again, that is counted as well (not the same
+  // setup carried over on the just-closed candle). 'gone' = it popped down before the entry candle opened.
+  let lrl = get('lrl', []); const lrSave = () => { lrl = lrl.slice(-500); put('lrl', lrl); };
+  function lrRec(n, g, t) { const T = Math.floor(t / 60) * 60 + 60, id = 'lr:' + n + ':' + T; { const y0 = lrl.find(x => x.id === id); if (y0 && y0.dir === g.d) return; } lrl = get('lrl', lrl);
+    const y = lrl.find(x => x.id === id); if (y) { if (y.dir !== g.d && !y.res) { y.dir = g.d; y.flip = 1; delete y.gone; lrSave(); } return; }
+    lrl.push({ id, a: n, dir: g.d, T, exp: 60, pay: payOf(n), L: g.L, S: g.S, sec: Math.floor(t % 60) }); lrSave(); }
+  function lrGone(n, t) { lrl = get('lrl', lrl); const y = lrl.find(x => x.a === n && x.T > t && !x.res); if (y) { y.gone = 1; lrSave(); } }
+  function lrFill() {
+    const now = qNow(); let ch = 0;
+    for (const x of lrl) { if (x.res || now < x.T + x.exp + 3) continue;
+      const a = A[x.a], k = a && a.k[60]; if (!k || !k.length) continue; const i = k.findIndex(c => c.t === x.T); if (i < 0) continue;
+      x.en = k[i].o; x.ex = k[i].c; x.res = x.ex === x.en ? 'draw' : Math.sign(x.ex - x.en) === x.dir ? 'win' : 'loss'; ch = 1; }
+    if (ch) lrSave();
+  }
+  function lrResHTML() {
+    if (!lrl.length) return `<div class="rh" style="margin-top:10px"><b style="color:${STC}">💎 Level + round number</b></div><div class="m">No pop-ups yet. Each one is measured as if taken: its direction on the next 1m candle, other filters ignored.</div>`;
+    const M = L => L.filter(x => x.res === 'win' || x.res === 'loss'), W = L => L.filter(x => x.res === 'win').length;
+    const pays = lrl.filter(x => x.pay).map(x => x.pay), B = be(pays.length ? pays.reduce((a, b) => a + b, 0) / pays.length : cfg.pay);
+    const rate = L => L.length ? `<b class="${W(L) / L.length > B ? 'up' : 'dn'}">${W(L)}W ${L.length - W(L)}L · ${pct(W(L) / L.length)}</b>` : '<span class="m">none yet</span>';
+    const all = M(lrl), kept = all.filter(x => !x.gone), gone = all.filter(x => x.gone), today = new Date().toDateString(), td = all.filter(x => new Date(x.T * 1000).toDateString() === today);
+    let run = 0, mx = 0; for (const x of all) { if (x.res === 'loss') { run++; mx = Math.max(mx, run); } else run = 0; }
+    const dt = t => { const d = new Date(t * 1000); return (d.toDateString() === today ? '' : d.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ') + hm(t); };
+    const rt = x => x.res === 'win' ? '✅ WIN' : x.res === 'loss' ? '❌ LOSS' : x.res === 'draw' ? '➖ DRAW' : qNow() < x.T + x.exp + 5 ? '⏳ running' : '… open the pair';
+    return `<div class="rh" style="margin-top:10px"><b style="color:${STC}">💎 Level + round number</b><button data-r="lrcsv">Export CSV</button><button data-r="lrclr">Clear</button></div>` +
+      `<div style="font-size:14px;margin:4px 0;border:1px solid ${STC};border-radius:8px;padding:4px 8px;background:#2a164533">All pop-ups: ${rate(all)} <span class="m">· break-even ${pct(B)} · today ${td.length ? W(td) + 'W ' + (td.length - W(td)) + 'L' : '0'} · longest losing run ${mx}</span></div>` +
+      `<div class="m">Still showing at entry ${rate(kept)} · popped down before entry ${rate(gone)} · measured as if taken, other filters ignored, 1 min from the next candle</div>` +
+      `<div style="max-height:240px;overflow:auto;margin-top:6px"><table><tr class="m"><td>Entry</td><td>Pair</td><td>Side</td><td>Level</td><td>Result</td></tr>${lrl.slice(-200).reverse().map(x =>
+        `<tr${x.gone ? ' style="opacity:.6"' : ''}><td>${dt(x.T)}</td><td>${esc(nice(x.a))}</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? '▲ CALL' : '▼ PUT'}</td><td>${px(A[x.a], x.L)}${x.gone ? ' <span class="m">· gone</span>' : ''}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${rt(x)}</td></tr>`).join('')}</table></div>` +
+      `<div class="m">Faded rows: the banner popped down before the entry candle.</div>`;
+  }
+  function lrCSV() { const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+    const out = [['date', 'entry_time', 'pair', 'side', 'level', 'popped_at_sec', 'gone_before_entry', 'result', 'entry', 'exit', 'payout']].concat(lrl.map(x => { const d = new Date(x.T * 1000);
+      return [d.toLocaleDateString(), d.toLocaleTimeString(), nice(x.a), x.dir > 0 ? 'CALL' : 'PUT', x.L, x.sec, x.gone ? 'yes' : '', x.res || '', x.en ?? '', x.ex ?? '', x.pay ?? '']; }));
+    const u = URL.createObjectURL(new Blob([out.map(r => r.map(q).join(',')).join('\n')], { type: 'text/csv' })), el = document.createElement('a');
+    el.href = u; el.download = 'level-round-' + new Date().toISOString().slice(0, 10) + '.csv'; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000); }
   function infoCards(n, dir) {
     const a = A[n]; if (!a || !isLive(n)) return '';
     const cardS = 'border:1px solid #1b4a5c;border-radius:10px;padding:6px 8px;margin-bottom:6px;background:#0b3040';
@@ -1947,7 +1983,7 @@
       // 2.20.14: the LEVEL + ROUND NUMBER banner pops up when the setup appears and pops down when it goes (the card is redrawn
       // every second, so the animation is offset by the time since it changed to play only once)
       const t = qNow(), g0 = G.lr;
-      if (g0) { if (!LRS.on || LRS.n !== n || LRS.d !== g0.d) { Object.assign(LRS, { on: 1, n, d: g0.d, since: t }); chBeep('lr:' + n + ':' + Math.floor(t / 60) + ':' + g0.d, 'lr'); } LRS.lr = g0; } else if (LRS.on && LRS.n === n) { LRS.on = 0; LRS.gone = t; }
+      if (g0) { if (!LRS.on || LRS.n !== n || LRS.d !== g0.d) { Object.assign(LRS, { on: 1, n, d: g0.d, since: t }); chBeep('lr:' + n + ':' + Math.floor(t / 60) + ':' + g0.d, 'lr'); lrRec(n, g0, t); } else if (G.live && t % 60 >= GL_LIVE_S) lrRec(n, g0, t); LRS.lr = g0; } else if (LRS.on && LRS.n === n) { LRS.on = 0; LRS.gone = t; lrGone(n, t); }
       const gl = !g0 && LRS.n === n && LRS.gone && t - LRS.gone < 1.2 ? LRS.lr : null, sh = g0 || gl;
       const lrB = !sh ? '' : `<div style="margin:0 0 5px;padding:5px 8px;border-radius:10px;border:2px solid ${STC};background:linear-gradient(135deg,#3a1a5c,#1d0f30);text-align:center;${g0 ? `animation:lrin .45s cubic-bezier(.2,1.6,.4,1) ${(-(t - LRS.since)).toFixed(2)}s both,stp .8s ease-in-out ${(-(t - LRS.since)).toFixed(2)}s infinite alternate` : `animation:lrout .9s ease-in ${(-(t - LRS.gone)).toFixed(2)}s both`}">
         <div style="font-size:15px;font-weight:900;color:#e9d2ff;letter-spacing:.02em">💎 LEVEL + ROUND NUMBER · <span style="color:${sh.d > 0 ? '#2fd3a0' : '#ff6b70'}">${sh.d > 0 ? '▲ CALL' : '▼ PUT'}</span>${dir ? (sh.d === dir ? ' ✓' : ' ✗') : ''}</div>
@@ -2580,6 +2616,8 @@
       if (b.dataset.r === 'hide') { cfg.resHide = !cfg.resHide; put('cfg2', cfg); render(); }
       else if (b.dataset.r === 'sccsv') scCsv();
       else if (b.dataset.r === 'manclr') { if (confirm('Clear your manual check results?')) { manl = []; manSave(); render(); } }
+      else if (b.dataset.r === 'lrclr') { if (confirm('Clear all 💎 Level + round number results? Export CSV first if you want to keep them.')) { lrl = []; lrSave(); render(); } }
+      else if (b.dataset.r === 'lrcsv') lrCSV();
       else if (b.dataset.r === 'scclr') { if (confirm('Clear all score alert results? Export CSV first if you want to keep them.')) { scl = []; scSave(); render(); } }
       else if (confirm('Clear all results: your signal log and the channel signal results? Export CSV first (Connection details) if you want to keep them.')) { log = []; put('log2', log); chl.length = 0; chSave(); scl = []; scSave(); for (const n in A) for (const g in A[n].st) A[n].st[g] = newSt(); render(); } });
     $('chon').addEventListener('change', () => { cfg.chOn = $('chon').checked; put('cfg2', cfg); chStat = {}; if (cfg.chOn) chRead().catch(() => {}); });
