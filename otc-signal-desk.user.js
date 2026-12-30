@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.20.17
+// @version      2.20.18
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -1927,10 +1927,13 @@
   const SPST = { lr: {}, dr: {} }, SPL = { lr: get('lrl', []), dr: get('drl', []) };
   const spSave = kd => { SPL[kd] = SPL[kd].slice(-500); put(SPX[kd].key, SPL[kd]); };
   let lrl = SPL.lr; const lrSave = () => { SPL.lr = lrl; spSave('lr'); lrl = SPL.lr; };   // (2.20.16 names kept)
-  function spRec(kd, n, g, t) { const T = Math.floor(t / 60) * 60 + 60, id = kd + ':' + n + ':' + T; { const y0 = SPL[kd].find(x => x.id === id); if (y0 && y0.dir === g.d) return; }
+  // 2.20.18: the Desk's overall score for the set-up's side is recorded with each pop-up (the last value before the entry candle)
+  const spScore = (n, d) => { try { const S = liveScore(n, d); return S ? S.pct : undefined; } catch (e) { return undefined; } };
+  function spRec(kd, n, g, t) { const T = Math.floor(t / 60) * 60 + 60, id = kd + ':' + n + ':' + T, sc = spScore(n, g.d);
+    { const y0 = SPL[kd].find(x => x.id === id); if (y0 && y0.dir === g.d) { if (!y0.res && sc != null && y0.sc !== sc) { y0.sc = sc; y0.cm = g.col == null ? y0.cm : g.col ? 1 : 0; spSave(kd); } return; } }
     SPL[kd] = get(SPX[kd].key, SPL[kd]); const L = SPL[kd], y = L.find(x => x.id === id);
     if (y) { if (y.dir !== g.d && !y.res) { y.dir = g.d; y.flip = 1; delete y.gone; spSave(kd); } else if (g.col != null && !y.res && y.cm !== (g.col ? 1 : 0)) { y.cm = g.col ? 1 : 0; spSave(kd); } }
-    else { L.push({ id, a: n, dir: g.d, T, exp: SPX[kd].exp, pay: payOf(n), L: g.L, S: g.S, on: g.on || undefined, cm: g.col == null ? undefined : g.col ? 1 : 0, sec: Math.floor(t % 60) }); spSave(kd); }
+    else { L.push({ id, a: n, dir: g.d, T, exp: SPX[kd].exp, pay: payOf(n), sc, L: g.L, S: g.S, on: g.on || undefined, cm: g.col == null ? undefined : g.col ? 1 : 0, sec: Math.floor(t % 60) }); spSave(kd); }
     if (kd === 'lr') lrl = SPL.lr; }
   function spGone(kd, n, t) { SPL[kd] = get(SPX[kd].key, SPL[kd]); const y = SPL[kd].find(x => x.a === n && x.T > t && !x.res); if (y) { y.gone = 1; spSave(kd); } if (kd === 'lr') lrl = SPL.lr; }
   function spFill() {
@@ -1962,22 +1965,28 @@
     return `<div class="rh" style="margin-top:10px"><b style="color:${X.col}">${X.nm}</b><button data-r="${kd}csv">Export CSV</button><button data-r="${kd}clr">Clear</button></div>` +
       `<div style="font-size:14px;margin:4px 0;border:1px solid ${X.col};border-radius:8px;padding:4px 8px;background:${bg}">All pop-ups: ${rate(all)} <span class="m">· break-even ${pct(B)} · ${units >= 0 ? '+' : ''}${units.toFixed(2)} units · today ${td.length ? W(td) + 'W ' + (td.length - W(td)) + 'L' : '0'} · longest losing run ${mx}</span></div>` +
       `<div class="m">Still showing at entry ${rate(kept)} · popped down before entry ${rate(gone)}` + (kd === 'dr' ? ` · on a round price ${rate(all.filter(x => x.on))} · not round ${rate(all.filter(x => !x.on))}</div><div style="font-size:13px;margin:3px 0">Colours match (▼ green→red · ▲ red→green): ${rate(all.filter(x => x.cm === 1))} · don't match ${rate(all.filter(x => x.cm === 0))}</div><div class="m">Same pop-ups on the next 1-min candle only: all ${rate1(L0)} · colours match ${rate1(L0.filter(x => x.cm === 1))} · don't match ${rate1(L0.filter(x => x.cm === 0))} · ▲ CALL ${rate(all.filter(x => x.dir > 0))} · ▼ PUT ${rate(all.filter(x => x.dir < 0))}` : '') + ` · measured as if taken, other filters ignored, ${tl} from the next candle</div>` +
+      // 2.20.18: by the overall score at entry (the Desk's score for the set-up's side)
+      (() => { const BD = [['no score', x => x.sc == null], ['under 80%', x => x.sc < 80], ['80–89%', x => x.sc >= 80 && x.sc < 90], ['90–93%', x => x.sc >= 90 && x.sc < STRONG], ['94%+', x => x.sc >= STRONG]].filter(([, f], j) => j || L0.some(f));
+        if (!L0.some(x => x.sc != null)) return '<div class="m">By score: none recorded yet (pop-ups from 2.20.18 on record the score)</div>';
+        const td = v => `<td>${v}</td>`, A0 = all, C1 = all.filter(x => x.cm === 1), C0 = L0.filter(x => x.cm === 1);
+        return `<div style="margin-top:4px"><b style="font-size:13px">By overall score at entry</b><table><tr class="m"><td>Score</td><td>All (${tl})</td>${kd === 'dr' ? `<td>Colours ✓ (${tl})</td><td>Colours ✓ (1 min)</td>` : ''}</tr>` +
+          BD.map(([nm, f]) => `<tr>${td(nm)}${td(rate(A0.filter(f)))}${kd === 'dr' ? td(rate(C1.filter(f))) + td(rate1(C0.filter(f))) : ''}</tr>`).join('') + '</table></div>'; })() +
       (byP.length > 1 ? `<div class="m">By pair: ${byP.map(([a, L]) => esc(nice(a)) + ' ' + rate(L)).join(' · ')}</div>` : '') +
-      `<div style="max-height:240px;overflow:auto;margin-top:6px"><table><tr class="m"><td>Entry</td><td>Pair</td><td>Side</td><td>Line</td><td>Result</td></tr>${L0.slice(-200).reverse().map(x =>
-        `<tr${x.gone ? ' style="opacity:.6"' : ''}><td>${dt(x.T)}</td><td>${esc(nice(x.a))}</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? '▲ CALL' : '▼ PUT'}</td><td>${px(A[x.a], x.L)}${kd === 'dr' && x.on ? ' <span class="m">· round</span>' : ''}${kd === 'dr' && x.cm != null ? (x.cm ? ' <span class="up">· colours ✓</span>' : ' <span class="m">· colours ✗</span>') : ''}${x.gone ? ' <span class="m">· gone</span>' : ''}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${rt(x)}${x.en != null && x.ex != null ? ' <span class="m">' + px(A[x.a], x.en) + ' → ' + px(A[x.a], x.ex) + '</span>' : ''}${x.r1 ? ' <span class="m">· 1 min ' + (x.r1 === 'win' ? 'won' : x.r1 === 'loss' ? 'lost' : 'draw') + '</span>' : ''}</td></tr>`).join('')}</table></div>` +
+      `<div style="max-height:240px;overflow:auto;margin-top:6px"><table><tr class="m"><td>Entry</td><td>Pair</td><td>Side</td><td>Score</td><td>Line</td><td>Result</td></tr>${L0.slice(-200).reverse().map(x =>
+        `<tr${x.gone ? ' style="opacity:.6"' : ''}><td>${dt(x.T)}</td><td>${esc(nice(x.a))}</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? '▲ CALL' : '▼ PUT'}</td><td${x.sc >= STRONG ? ` style="color:${STC};font-weight:800"` : ''}>${x.sc != null ? x.sc + '%' : '–'}</td><td>${px(A[x.a], x.L)}${kd === 'dr' && x.on ? ' <span class="m">· round</span>' : ''}${kd === 'dr' && x.cm != null ? (x.cm ? ' <span class="up">· colours ✓</span>' : ' <span class="m">· colours ✗</span>') : ''}${x.gone ? ' <span class="m">· gone</span>' : ''}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${rt(x)}${x.en != null && x.ex != null ? ' <span class="m">' + px(A[x.a], x.en) + ' → ' + px(A[x.a], x.ex) + '</span>' : ''}${x.r1 ? ' <span class="m">· 1 min ' + (x.r1 === 'win' ? 'won' : x.r1 === 'loss' ? 'lost' : 'draw') + '</span>' : ''}</td></tr>`).join('')}</table></div>` +
       `<div class="m">Faded rows: the banner popped down before the entry candle.</div>`;
   }
   const lrResHTML = () => spResHTML('lr') + spResHTML('dr');
   function spCSV(kd) { const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
-    const out = [['date', 'entry_time', 'pair', 'side', 'line', 'on_round_price', 'colours_match', 'result_1min', 'trade_min', 'popped_at_sec', 'gone_before_entry', 'result', 'entry', 'exit', 'payout']].concat(SPL[kd].map(x => { const d = new Date(x.T * 1000);
-      return [d.toLocaleDateString(), d.toLocaleTimeString(), nice(x.a), x.dir > 0 ? 'CALL' : 'PUT', x.L, x.on ? 'yes' : '', x.cm == null ? '' : x.cm ? 'yes' : 'no', x.r1 || '', (x.exp || 60) / 60, x.sec, x.gone ? 'yes' : '', x.res || '', x.en ?? '', x.ex ?? '', x.pay ?? '']; }));
+    const out = [['date', 'entry_time', 'pair', 'side', 'score_pct', 'line', 'on_round_price', 'colours_match', 'result_1min', 'trade_min', 'popped_at_sec', 'gone_before_entry', 'result', 'entry', 'exit', 'payout']].concat(SPL[kd].map(x => { const d = new Date(x.T * 1000);
+      return [d.toLocaleDateString(), d.toLocaleTimeString(), nice(x.a), x.dir > 0 ? 'CALL' : 'PUT', x.sc ?? '', x.L, x.on ? 'yes' : '', x.cm == null ? '' : x.cm ? 'yes' : 'no', x.r1 || '', (x.exp || 60) / 60, x.sec, x.gone ? 'yes' : '', x.res || '', x.en ?? '', x.ex ?? '', x.pay ?? '']; }));
     const u = URL.createObjectURL(new Blob([out.map(r => r.map(q).join(',')).join('\n')], { type: 'text/csv' })), el = document.createElement('a');
     el.href = u; el.download = SPX[kd].file + '-' + new Date().toISOString().slice(0, 10) + '.csv'; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000); }
   // the banner for one set-up: pops up when it appears, pops down when it goes (offset animations: the card is redrawn every second)
   function spBanner(kd, n, a, dir, G) {
     const S0 = SPST[kd], g0 = G[kd], t = qNow();
     if (g0) { if (!S0.on || S0.n !== n || S0.d !== g0.d) { Object.assign(S0, { on: 1, n, d: g0.d, since: t }); chBeep(kd + ':' + n + ':' + Math.floor(t / 60) + ':' + g0.d, kd); spRec(kd, n, g0, t); }
-      else if (G.live && t % 60 >= GL_LIVE_S) spRec(kd, n, g0, t); S0.g = g0; }
+      else if (G.live && t % 60 >= GL_LIVE_S) spRec(kd, n, g0, t); S0.g = g0; }   // updates the score/colours of this minute's record; a new candle's set-up adds one
     else if (S0.on && S0.n === n) { S0.on = 0; S0.gone = t; spGone(kd, n, t); }
     const sh = g0 || (S0.n === n && S0.gone && t - S0.gone < 1.2 ? S0.g : null); if (!sh) return '';
     const off = (-(t - (g0 ? S0.since : S0.gone))).toFixed(2), lr = kd === 'lr';
