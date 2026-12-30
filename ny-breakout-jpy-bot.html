@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>NY Breakout JPY</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0c0a06;--card:#17140c;--card2:#1f1a0f;--line:#2c2516;--gold:#f5c518;--gold2:#c99a06;--ink:#f3eee2;--mut:#9a907a;--up:#2fd47a;--dn:#ff4d63;--re:#b06cff}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html{background:#0c0a06}
+body{margin:0;background:radial-gradient(120% 60% at 50% 0,#2a2108 0,var(--bg) 60%) fixed;color:var(--ink);font:15px/1.45 Inter,system-ui,sans-serif;padding-bottom:96px}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+.wrap{max-width:560px;margin:0 auto;padding:12px 14px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 2px 10px}
+.brand{font-weight:800;font-size:18px}.brand small{display:block;font-weight:500;font-size:12px;color:var(--mut)}
+.live{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--mut)}.dot{width:8px;height:8px;border-radius:50%;background:#666}.dot.on{background:var(--up);box-shadow:0 0 8px var(--up)}
+.seg{display:flex;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:4px;gap:4px}
+.seg button{flex:1;padding:10px 6px;border-radius:999px;font-weight:600;color:var(--mut);min-height:40px}
+.seg button.on{background:linear-gradient(180deg,#ffd84a,var(--gold2));color:#1a1400}
+.chips{display:flex;gap:6px;margin:10px 0;flex-wrap:wrap}.chips button{padding:8px 12px;border-radius:999px;background:var(--card);border:1px solid var(--line);color:var(--mut);font-weight:600;white-space:nowrap;min-height:38px}.chips button.on{background:var(--gold);color:#1a1400;border-color:var(--gold)}
+h1{font-size:28px;margin:8px 0 0;line-height:1.1}.sub{color:var(--mut);font-size:13px;display:flex;justify-content:space-between;gap:8px;align-items:center}
+.card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:18px;padding:14px;margin:10px 0}
+.card.hot{border:2px solid var(--gold);box-shadow:0 0 0 3px rgba(245,197,24,.18)}
+.row{display:flex;align-items:center;gap:10px}
+.pair{font-weight:700;font-size:16px}
+.arrow{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-size:20px;font-weight:800;flex:none}
+.arrow.up{background:radial-gradient(circle at 35% 30%,#6cf5a8,#14995a);color:#062}.arrow.down{background:radial-gradient(circle at 35% 30%,#ff8a98,#c41d36);color:#400}.arrow.none{background:#2c2516;color:var(--mut)}
+.conf{margin-left:auto;text-align:right}.conf b{font-size:20px}.conf span{color:var(--mut);font-size:12px}
+.bars{display:flex;gap:4px;margin-top:8px}.bars i{flex:1;height:6px;border-radius:4px;background:#2c2516}.bars.up i.f{background:var(--up)}.bars.down i.f{background:var(--dn)}.bars.none i.f{background:var(--gold2)}
+.status{font-size:12px;font-weight:700;padding:3px 8px;border-radius:6px;display:inline-block}.st-sig{background:var(--gold);color:#1a1400}.st-run{background:#3a2f12;color:var(--gold)}.st-w{background:#1d2b20;color:var(--mut)}.st-real{background:#5a1220;color:#ffc2ca}
+.price{font-variant-numeric:tabular-nums;font-weight:600}.up-t{color:var(--up)}.dn-t{color:var(--dn)}.mut{color:var(--mut)}
+.empty{text-align:center;color:var(--mut);padding:26px 10px}
+.nav{position:fixed;left:50%;transform:translateX(-50%);bottom:12px;width:min(540px,calc(100% - 20px));display:flex;background:rgba(23,20,12,.92);backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:999px;padding:6px;z-index:5}
+.nav button{flex:1;padding:8px 2px;border-radius:999px;font-size:11px;font-weight:600;color:var(--mut);display:flex;flex-direction:column;align-items:center;gap:2px}
+.nav button.on{background:#2c2410;color:var(--gold);box-shadow:inset 0 0 0 1px #5a4710}.nav svg{width:22px;height:22px}
+.sheet{position:fixed;inset:0;background:var(--bg);z-index:9;overflow-y:auto;display:none}.sheet.open{display:block}
+.fig{position:relative;height:240px;border-radius:14px;overflow:hidden;background:#0f1a10;border:2px solid #1f8a4c}.fig canvas{position:absolute;inset:0;width:100%;height:100%}
+.big{font-size:34px;font-weight:800;line-height:1}.cd{font-size:30px;font-weight:700;color:#cfc7b0;font-variant-numeric:tabular-nums}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.tile{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px}.tile small{color:var(--mut);font-size:11px;display:block}.tile b{font-size:18px}.tile p{margin:2px 0 0;font-size:11px;color:var(--mut)}
+.lbl{color:var(--mut);font-size:11px;font-weight:700;letter-spacing:.06em;margin:16px 0 6px}
+.btn{width:100%;padding:15px;border-radius:999px;font-weight:700;background:linear-gradient(180deg,#ffd84a,var(--gold2));color:#1a1400;margin-top:12px;min-height:48px}.btn.ghost{background:var(--card);color:var(--ink);border:1px solid var(--line)}.btn.red{background:linear-gradient(180deg,#ff6b7d,#b3182f);color:#fff}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;text-align:center}.stats b{display:block;font-size:22px}.stats small{font-size:11px}
+.set{display:flex;justify-content:space-between;align-items:center;padding:12px 0;border-bottom:1px solid var(--line);gap:10px}.set:last-child{border-bottom:0}
+input[type=range]{accent-color:var(--gold);width:min(140px,32vw)}
+.txt{width:100%;padding:11px 12px;border-radius:12px;background:var(--card);border:1px solid var(--line);color:var(--ink);font-size:16px;margin-top:6px}
+.disc{font-size:11px;color:var(--mut);text-align:center;margin:14px 0}
+#gate{position:fixed;inset:0;z-index:20;background:rgba(12,10,6,.96);display:grid;place-items:center;padding:24px;text-align:center}
+#gate .box{max-width:380px}
+.toast{position:fixed;top:12px;left:50%;transform:translateX(-50%) translateY(-140%);background:var(--gold);color:#1a1400;font-weight:700;padding:12px 18px;border-radius:14px;z-index:30;transition:transform .3s;max-width:92%}.toast.show{transform:translateX(-50%) translateY(0)}
+.sess{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:4px;padding:12px 14px;border-radius:16px;background:linear-gradient(90deg,#2c2410,#17140c);border:1px solid #5a4710}.sess b{font-size:16px}.sess small{display:block;color:var(--mut);font-size:12px}
+.sess.open{background:linear-gradient(90deg,#123a22,#17140c);border-color:#1f8a4c}
+.warn{margin-top:10px;padding:12px 14px;border-radius:14px;background:#3a1218;color:#ffc2ca;font-weight:600;font-size:14px}
+.toggle{min-height:40px;padding:8px 14px}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:6px 4px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}th:first-child,td:first-child{text-align:left}th{color:var(--mut);font-weight:600;font-size:11px}
+.pc{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.pc button{position:relative;padding:10px 4px 8px;border-radius:14px;background:var(--card);border:1px solid var(--line);color:var(--mut);font-weight:700;font-size:13px;display:flex;flex-direction:column;align-items:center;gap:6px;transition:.15s}.pc button .lg{opacity:.6}.pc button.on{background:linear-gradient(135deg,var(--c1),var(--c2));border-color:transparent;color:#fff;text-shadow:0 1px 2px #0009;box-shadow:0 4px 14px -6px var(--c1)}.pc button.on .lg{filter:none;opacity:1}.pc button.on::after{content:"✓";position:absolute;top:5px;right:7px;font-size:11px;color:#fff}
+.lg{position:relative;width:44px;height:40px;flex:none;display:block}.lg i{position:absolute;width:28px;height:28px;border-radius:50%;overflow:hidden;box-shadow:0 0 0 2px #1a160d,0 2px 6px #0008}.lg i svg{width:100%;height:100%;display:block}.lg .f1{left:0;top:0}.lg .f2{right:0;bottom:0}.lg b{position:absolute;right:-5px;top:-5px;width:18px;height:18px;border-radius:50%;font-size:10px;display:grid;place-items:center;box-shadow:0 0 0 2px #1a160d}.lg b.up{background:#22c77a;color:#032}.lg b.down{background:#f0445c;color:#300}
+#ov{position:fixed;inset:0;z-index:40;display:none;place-items:center;padding:20px;background:radial-gradient(circle at 50% 35%,rgba(245,197,24,.35),rgba(12,10,6,.96) 70%)}
+#ov.show{display:grid}
+#ov .box{width:min(420px,100%);text-align:center;border-radius:28px;padding:26px 20px;background:linear-gradient(180deg,#2c2410,#120d06);border:2px solid var(--gold);box-shadow:0 0 60px rgba(245,197,24,.35)}
+#ov .tag{display:inline-block;font-weight:800;font-size:13px;letter-spacing:.04em;padding:6px 12px;border-radius:999px;background:var(--gold);color:#1a1400}
+#ov .dirr{font-size:60px;font-weight:800;line-height:1;margin:14px 0 4px}
+#ov .pr{font-size:28px;font-weight:800;margin-top:14px}
+#ov .ct{font-size:40px;font-weight:800;font-variant-numeric:tabular-nums;margin-top:8px}
+.log{font-size:12px;color:var(--mut);max-height:220px;overflow-y:auto}.log div{padding:3px 0;border-bottom:1px solid #211c11}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+.st-re{background:#3a1a5c;color:#e2c6ff}
+.card.rehot{border:2px solid var(--re);box-shadow:0 0 0 3px rgba(176,108,255,.22)}
+.card.re{border-color:#4a2a70}.rerow{border-color:#4a2a70}
+.rew{margin-top:8px;padding:10px 14px;border-radius:14px;background:linear-gradient(90deg,#2a1645,#17140c);border:1px solid #4a2a70;color:#e2c6ff;font-weight:600;font-size:13px}
+.sb{display:grid;grid-template-columns:62px 1fr 44px;gap:8px;align-items:center;margin-top:7px;font-size:12px;font-weight:700}.sb i{height:7px;border-radius:5px;background:#2c2516;overflow:hidden;display:block}.sb i b{display:block;height:100%;border-radius:5px}.sb em{font-style:normal;text-align:right}
+.ck{padding:5px 0;border-bottom:1px solid #211c11;font-size:13px}.ck:last-child{border-bottom:0}.ck b{display:inline-block;width:16px}
+.gl{display:flex;flex-wrap:wrap;gap:6px}.gl span{font-size:12px;padding:5px 9px;border-radius:999px;background:var(--card);border:1px solid var(--line);color:var(--mut)}.gl span.gs{background:#123a22;border-color:#1f8a4c;color:#bff5d4}.gl span.go{background:#3a1218;border-color:#8a1f30;color:#ffc2ca}
+#ov.re{background:radial-gradient(circle at 50% 35%,rgba(176,108,255,.4),rgba(12,10,6,.96) 70%)}
+#ov.re .box{border-color:var(--re);background:linear-gradient(180deg,#2a1645,#120d16);box-shadow:0 0 60px rgba(176,108,255,.4)}#ov.re .tag{background:var(--re);color:#fff}
+#ov .ct{font-size:40px}
+.big2{font-size:28px;font-weight:800;line-height:1.15;margin-top:4px}
+.card.win{border:2px solid var(--up)}.card.loss{border:2px solid var(--dn)}
+.lad{display:flex;gap:6px;flex-wrap:wrap}.lad span{flex:1;min-width:62px;text-align:center;padding:6px 4px;border-radius:10px;background:var(--card);border:1px solid var(--line);font-size:11px;color:var(--mut)}.lad span b{display:block;font-size:14px;color:var(--ink)}.lad span.on{border-color:var(--gold);background:#2c2410;color:var(--gold)}.lad span.past{opacity:.55}
+.fig{margin-top:10px}
+#setv input[type=range]{width:min(110px,26vw)}
+
+</style>
+<meta name="theme-color" content="#0c0a06">
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="NY Breakout">
+<link rel="icon" href="scanner-192.png"><link rel="apple-touch-icon" href="scanner-192.png">
+</head>
+<body>
+<div id="gate"><div class="box">
+  <div class="arrow up" style="margin:0 auto 14px;width:64px;height:64px;font-size:30px">⇡</div>
+  <h1>NY Breakout · USD/JPY</h1>
+  <p class="mut">Records the 18:30–18:45 Maldives-time range on Deriv's 5-minute feed. The first 5m candle that closes above or below it (until 22:30) gives one 15-minute Rise/Fall a day. Optional next-day gale. Paper test first, then your Deriv demo or real account.</p>
+  <button class="btn" id="startBtn">Start</button>
+  <p class="disc">Backtest (1 year, Deriv data): USD/JPY won 52.3%, under the 56.5% break-even. Options trading carries a high risk of losing money.</p>
+</div></div>
+<div class="toast" id="toast"></div>
+<div id="ov"><div class="box"><span class="tag" id="ovT">SIGNAL</span><div class="pr" id="ovP"></div><div class="dirr" id="ovD"></div><div class="mut" id="ovI"></div><div class="ct" id="ovC"></div><div class="mut" style="font-size:13px">Time to expiry · tap anywhere to close</div></div></div>
+
+<div class="wrap">
+  <div class="top">
+    <div class="brand">NY Breakout<small id="clock">--:--:--</small></div>
+    <div class="live"><span class="dot" id="dot"></span><span id="conn">Offline</span></div>
+  </div>
+    <div id="view"></div>
+</div>
+<div class="sheet" id="sheet"><div class="wrap" id="det"></div></div>
+
+<nav class="nav" id="nav">
+  <button data-v="today" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>Today</button>
+  <button data-v="results"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Results</button>
+  <button data-v="account"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>Deriv</button>
+  <button data-v="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Settings</button>
+</nav>
+
+<script>
+'use strict';
+{
+/* ---------- basics ---------- */
+const $=s=>document.querySelector(s),LS=localStorage,K='nyj_';
+const get=(k,d)=>{try{const v=LS.getItem(K+k);return v==null?d:JSON.parse(v)}catch(e){return d}},put=(k,v)=>{try{LS.setItem(K+k,JSON.stringify(v))}catch(e){}};
+const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ALL=['frxUSDJPY','frxUSDCAD','frxEURUSD','frxGBPUSD','frxAUDUSD','frxUSDCHF','frxNZDUSD'];
+const nice=s=>s.replace('frx','').replace(/(...)(...)/,'$1/$2');
+const FLAG={"USD":"<rect width=\"40\" height=\"40\" fill=\"#fff\"/><rect y=\"0.00\" width=\"40\" height=\"3.08\" fill=\"#B22234\"/><rect y=\"6.15\" width=\"40\" height=\"3.08\" fill=\"#B22234\"/><rect y=\"12.31\" width=\"40\" height=\"3.08\" fill=\"#B22234\"/><rect y=\"18.46\" width=\"40\" height=\"3.08\" fill=\"#B22234\"/><rect y=\"24.62\" width=\"40\" height=\"3.08\" fill=\"#B22234\"/><rect y=\"30.77\" width=\"40\" height=\"3.08\" fill=\"#B22234\"/><rect y=\"36.92\" width=\"40\" height=\"3.08\" fill=\"#B22234\"/><rect width=\"20\" height=\"21.5\" fill=\"#3C3B6E\"/><g fill=\"#fff\"><circle cx=\"4\" cy=\"4\" r=\"1.1\"/><circle cx=\"10\" cy=\"4\" r=\"1.1\"/><circle cx=\"16\" cy=\"4\" r=\"1.1\"/><circle cx=\"7\" cy=\"8.5\" r=\"1.1\"/><circle cx=\"13\" cy=\"8.5\" r=\"1.1\"/><circle cx=\"4\" cy=\"13\" r=\"1.1\"/><circle cx=\"10\" cy=\"13\" r=\"1.1\"/><circle cx=\"16\" cy=\"13\" r=\"1.1\"/><circle cx=\"7\" cy=\"17.5\" r=\"1.1\"/><circle cx=\"13\" cy=\"17.5\" r=\"1.1\"/></g>","EUR":"<rect width=\"40\" height=\"40\" fill=\"#003399\"/><g fill=\"#FFCC00\"><circle cx=\"20.0\" cy=\"8.0\" r=\"2\"/><circle cx=\"26.0\" cy=\"9.6\" r=\"2\"/><circle cx=\"30.4\" cy=\"14.0\" r=\"2\"/><circle cx=\"32.0\" cy=\"20.0\" r=\"2\"/><circle cx=\"30.4\" cy=\"26.0\" r=\"2\"/><circle cx=\"26.0\" cy=\"30.4\" r=\"2\"/><circle cx=\"20.0\" cy=\"32.0\" r=\"2\"/><circle cx=\"14.0\" cy=\"30.4\" r=\"2\"/><circle cx=\"9.6\" cy=\"26.0\" r=\"2\"/><circle cx=\"8.0\" cy=\"20.0\" r=\"2\"/><circle cx=\"9.6\" cy=\"14.0\" r=\"2\"/><circle cx=\"14.0\" cy=\"9.6\" r=\"2\"/></g>","GBP":"<g transform=\"scale(2)\"><rect width=\"20\" height=\"20\" fill=\"#012169\"/><path d=\"M0 0L20 20M20 0L0 20\" stroke=\"#fff\" stroke-width=\"4\"/><path d=\"M0 0L20 20M20 0L0 20\" stroke=\"#C8102E\" stroke-width=\"1.4\"/><path d=\"M10 0V20M0 10H20\" stroke=\"#fff\" stroke-width=\"6\"/><path d=\"M10 0V20M0 10H20\" stroke=\"#C8102E\" stroke-width=\"3.4\"/></g>","JPY":"<rect width=\"40\" height=\"40\" fill=\"#fff\"/><circle cx=\"20\" cy=\"20\" r=\"10\" fill=\"#BC002D\"/>","AUD":"<rect width=\"40\" height=\"40\" fill=\"#012169\"/><rect width=\"20\" height=\"20\" fill=\"#012169\"/><path d=\"M0 0L20 20M20 0L0 20\" stroke=\"#fff\" stroke-width=\"4\"/><path d=\"M0 0L20 20M20 0L0 20\" stroke=\"#C8102E\" stroke-width=\"1.4\"/><path d=\"M10 0V20M0 10H20\" stroke=\"#fff\" stroke-width=\"6\"/><path d=\"M10 0V20M0 10H20\" stroke=\"#C8102E\" stroke-width=\"3.4\"/><g fill=\"#fff\"><circle cx=\"10\" cy=\"31\" r=\"3\"/><circle cx=\"30\" cy=\"11\" r=\"1.8\"/><circle cx=\"25\" cy=\"21\" r=\"1.8\"/><circle cx=\"34\" cy=\"24\" r=\"1.8\"/><circle cx=\"30\" cy=\"33\" r=\"1.8\"/></g>","NZD":"<rect width=\"40\" height=\"40\" fill=\"#012169\"/><rect width=\"20\" height=\"20\" fill=\"#012169\"/><path d=\"M0 0L20 20M20 0L0 20\" stroke=\"#fff\" stroke-width=\"4\"/><path d=\"M0 0L20 20M20 0L0 20\" stroke=\"#C8102E\" stroke-width=\"1.4\"/><path d=\"M10 0V20M0 10H20\" stroke=\"#fff\" stroke-width=\"6\"/><path d=\"M10 0V20M0 10H20\" stroke=\"#C8102E\" stroke-width=\"3.4\"/><g fill=\"#C8102E\" stroke=\"#fff\" stroke-width=\".8\"><circle cx=\"10\" cy=\"31\" r=\"3\"/><circle cx=\"30\" cy=\"11\" r=\"1.8\"/><circle cx=\"25\" cy=\"21\" r=\"1.8\"/><circle cx=\"34\" cy=\"24\" r=\"1.8\"/><circle cx=\"30\" cy=\"33\" r=\"1.8\"/></g>","CAD":"<rect width=\"40\" height=\"40\" fill=\"#fff\"/><rect width=\"10\" height=\"40\" fill=\"#D52B1E\"/><rect x=\"30\" width=\"10\" height=\"40\" fill=\"#D52B1E\"/><path fill=\"#D52B1E\" d=\"M20 7l2.2 4.4 2.3-1.1-.9 6.2 3.3-3.6.8 2.2 3.5-.7-1.2 3.9 1.6.8-5.6 4.7.7 2.3-5.7-.9.2 6.2h-2.4l.2-6.2-5.7.9.7-2.3-5.6-4.7 1.6-.8-1.2-3.9 3.5.7.8-2.2 3.3 3.6-.9-6.2 2.3 1.1z\"/>","CHF":"<rect width=\"40\" height=\"40\" fill=\"#D52B1E\"/><rect x=\"16.5\" y=\"8\" width=\"7\" height=\"24\" fill=\"#fff\"/><rect x=\"8\" y=\"16.5\" width=\"24\" height=\"7\" fill=\"#fff\"/>"};
+const CCOL={"USD":"#2f5bd3","EUR":"#1f4fc9","GBP":"#c8283d","JPY":"#d23a52","AUD":"#13945f","NZD":"#3a4a63","CAD":"#e0392f","CHF":"#d6203a"};
+const ccy=s=>[s.slice(3,6),s.slice(6,9)];const fsvg=c=>`<svg viewBox="0 0 40 40">${FLAG[c]||'<rect width="40" height="40" fill="#555"/>'}</svg>`;
+function logo(s,d){const[a,b]=ccy(s);return`<span class="lg"><i class="f1">${fsvg(a)}</i><i class="f2">${fsvg(b)}</i>${d?`<b class="${d==='CALL'?'up':'down'}">${d==='CALL'?'▲':'▼'}</b>`:''}</span>`}
+const pcol=s=>{const[a,b]=ccy(s);return`--c1:${CCOL[a]||'#555'};--c2:${a===b||CCOL[a]===CCOL[b]?'#111':CCOL[b]||'#555'}`};
+const PUB='wss://api.derivws.com/trading/v1/options/ws/public',API='https://api.derivws.com/trading/v1/options/accounts';
+const MVT=5*3600,now=()=>Date.now()/1000,hm=t=>new Date((t+MVT)*1000).toISOString().slice(11,16),hms=t=>new Date((t+MVT)*1000).toISOString().slice(11,19),dayM=t=>new Date((t+MVT)*1000).toISOString().slice(0,10);
+const mmss=s=>{s=Math.max(0,Math.round(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return(h?h+':'+String(m).padStart(2,'0'):m)+':'+String(x).padStart(2,'0')};
+const r2=x=>Math.round(x*100)/100,money=x=>'$'+(+x).toFixed(2);
+let LOG=get('log',[]);
+function log(s){LOG.unshift(dayM(now()).slice(5)+' '+hms(now())+' · '+s);LOG=LOG.slice(0,200);put('log',LOG)}
+function toast(t){const el=$('#toast');el.textContent=t;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),4500)}
+
+/* ---------- settings ---------- */
+// Backtest (Deriv 5m data, 30 Dec 2025 – 29 Dec 2026, 256 days, 77% payout): USD/JPY 52.3% (break-even 56.5%), no gale −$18.80 at $1;
+// next-day gale ×2.2 up to 5 gale days +$74, worst drop −$42; longest losing run 5 days. A 6+ day run is likely (~80% a year): −$93.66 at $1.
+const S=Object.assign({sym:'frxUSDJPY',startM:18*60+30,stake:1,gMult:2.2,gDays:5,minPay:0,mode:'paper',sound:true,popup:true,notif:false},get('cfg',{}));
+const save=()=>put('cfg',S);
+const RANGE_M=15,WIN_M=240,TRADE_M=15;
+const T0of=t=>Math.floor((t+MVT)/86400)*86400-MVT+S.startM*60;   // today's range start (Maldives day)
+const stakeAt=k=>r2(S.stake*Math.pow(S.gMult,k));
+const ladder=()=>{const a=[];for(let k=0;k<=S.gDays;k++)a.push(stakeAt(k));return a};
+const ladderSum=()=>r2(ladder().reduce((x,y)=>x+y,0));
+let ST=get('step',{});   // gale step per pair and mode: the number of losing days in a row so far
+const stepOf=()=>ST[S.sym+'|'+S.mode]||0,setStep=v=>{ST[S.sym+'|'+S.mode]=v;put('step',ST)};
+
+/* ---------- kill switch, sound ---------- */
+const killed=()=>get('kill',false);
+let actx=null;
+function beep(n=3){if(S.sound&&actx)try{for(let i=0;i<n;i++){const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=[660,880,1100][i%3];g.gain.value=.15;o.connect(g);g.connect(actx.destination);o.start(actx.currentTime+i*.18);o.stop(actx.currentTime+i*.18+.14)}}catch(e){}
+ if(S.sound)try{navigator.vibrate&&navigator.vibrate([200,80,200])}catch(e){}}
+function notify(t,b){if(!S.notif||!('Notification'in window)||Notification.permission!=='granted')return;try{new Notification(t,{body:b,tag:'nyj'})}catch(e){}}
+
+/* ---------- Deriv account (authenticated REST + one-time socket per trade) ---------- */
+let ACC=[],bal=null,accSel=get('acc',''),PAT=get('pat','');
+const HD=()=>({Authorization:'Bearer '+PAT,'Deriv-App-ID':get('appid','')});
+async function loadAccounts(){const r=await fetch(API,{headers:HD()});let j={};const tx=await r.text();try{j=JSON.parse(tx)}catch(e){j={error:{message:tx.trim().slice(0,160)}}}if(!r.ok)throw new Error(JSON.stringify(j.errors||j.error||j).slice(0,180));return Array.isArray(j.data)?j.data:[j.data]}
+const acct=()=>{const a=ACC.find(x=>String(x.account_id)===String(accSel));return a?{id:a.account_id,type:String(a.account_type).toLowerCase(),cur:a.currency}:null};
+async function refreshBal(){try{if(!ACC.length)return;ACC=await loadAccounts();const a=ACC.find(x=>String(x.account_id)===String(accSel));bal=a?a.balance:null}catch(e){}}
+setInterval(refreshBal,60000);
+async function otpSocket(id){const r=await fetch(API+'/'+id+'/otp',{method:'POST',headers:HD()}),j=await r.json();if(!r.ok||!j.data||!j.data.url)throw new Error(JSON.stringify(j.errors||j).slice(0,160));return new WebSocket(j.data.url)}
+async function connectDeriv(){if(!/^pat_/.test(PAT)){toast('Deriv API tokens start with "pat_"');return}
+ try{ACC=await loadAccounts();if(!ACC.some(x=>String(x.account_id)===String(accSel))){const d=ACC.find(x=>String(x.account_type).toLowerCase()==='demo')||ACC[0];accSel=d?d.account_id:''}put('acc',accSel);
+  const a=ACC.find(x=>String(x.account_id)===String(accSel));bal=a?a.balance:null;log('Connected to Deriv: '+ACC.length+' account(s)');toast('Connected to Deriv');redraw()}
+ catch(e){log('Deriv connect failed: '+e.message);toast('Connect failed: '+e.message.slice(0,80))}}
+
+/* ---------- public price feed: 5m candles + a live quote ---------- */
+let pub=null,pubOK=false,reqN=1,C=[],px=null,pxT=0,pip=3,feedErr='',PQ={};const wait={};
+const send=o=>{if(pub&&pub.readyState===1)pub.send(JSON.stringify(o))};
+function req(o,ms=10000){return new Promise(res=>{const id=reqN++;wait[id]=res;send(Object.assign({},o,{req_id:id}));setTimeout(()=>{if(wait[id]){delete wait[id];res({error:{message:'no answer'}})}},ms)})}
+function connectPub(){try{pub=new WebSocket(PUB)}catch(e){setTimeout(connectPub,5000);return}
+ pub.onopen=()=>{pubOK=true;subscribe()};
+ pub.onclose=()=>{pubOK=false;setTimeout(connectPub,4000)};pub.onerror=()=>{};
+ pub.onmessage=ev=>{const m=JSON.parse(ev.data);if(m.req_id&&wait[m.req_id]){const f=wait[m.req_id];delete wait[m.req_id];f(m);return}
+  if(m.error&&m.echo_req&&m.echo_req.ticks_history){feedErr=m.error.message;if(!C.length)setTimeout(subscribe,2500+Math.random()*3000);return}
+  if(m.msg_type==='candles'){C=(m.candles||[]).map(c=>({t:+c.epoch,o:+c.open,h:+c.high,l:+c.low,c:+c.close}));feedErr='';if(m.pip_size)pip=+m.pip_size;const L=C.at(-1);if(L){px=L.c;pxT=now()}scanToday();return}
+  if(m.msg_type==='ohlc'&&m.ohlc){const o=m.ohlc;if(o.symbol!==S.sym)return;if(o.pip_size)pip=+o.pip_size;px=+o.close;pxT=now();
+   const ct=+o.open_time,k={t:ct,o:+o.open,h:+o.high,l:+o.low,c:+o.close},last=C.at(-1);
+   if(last&&last.t===ct)Object.assign(last,k);else if(!last||ct>last.t){C.push(k);if(C.length>600)C.shift();if(last)onClosed(last)}return}
+}}
+function subscribe(){if(!pubOK)return;C=[];send({forget_all:'candles'});
+ send({ticks_history:S.sym,style:'candles',granularity:300,count:300,end:'latest',subscribe:1});
+ PQ={};pollPay()}
+// Deriv's 15-minute payout for each side (asked every 30 s; it changes with the market and can differ a lot between CALL and PUT)
+async function pollPay(){if(!pubOK)return;const sym=S.sym;for(const ct of['CALL','PUT']){const m=await req({proposal:1,amount:10,basis:'stake',contract_type:ct,currency:'USD',duration:TRADE_M,duration_unit:'m',underlying_symbol:sym});if(sym!==S.sym)return;PQ[ct]=m.proposal?Math.round((+m.proposal.payout/10-1)*100):null;PQ.err=m.error?m.error.message:''}}
+setInterval(pollPay,30000);
+setInterval(()=>send({ping:1}),30000);
+setInterval(()=>{if(pubOK&&!C.length)subscribe()},30000);
+const stale=()=>!pxT||now()-pxT>600;
+
+/* ---------- the setup: 15-minute opening range from the start time, first 5m close beyond it within 4 hours ---------- */
+let DAYS=get('days',{});const saveD=()=>put('days',DAYS);   // one entry per Maldives day and pair
+const dkey=d=>d+'|'+S.sym;
+function rangeOf(T0){const rg=[];for(let k=0;k<RANGE_M/5;k++){const c=C.find(x=>x.t===T0+k*300);if(!c)return null;rg.push(c)}
+ if(now()<T0+RANGE_M*60)return null;return{H:Math.max(...rg.map(x=>x.h)),L:Math.min(...rg.map(x=>x.l))}}
+// opened late: did today's breakout already happen? (recorded as missed: no trade, the gale step stays)
+function scanToday(){const T0=T0of(now()),d=dayM(T0),k=dkey(d);if(DAYS[k]||now()<T0+RANGE_M*60)return;const R=rangeOf(T0);if(!R)return;
+ for(const c of C){if(c.t<T0+RANGE_M*60||c.t>=T0+WIN_M*60||c===C.at(-1))continue;
+  const dir=c.c>R.H?1:c.c<R.L?-1:0;if(dir){DAYS[k]={dir,t:c.t+300,H:R.H,L:R.L,missed:true};saveD();log(`${nice(S.sym)}: today's breakout (${dir>0?'UP':'DOWN'} at ${hm(c.t+300)}) happened before the page was open · no trade`);return}}
+ if(now()>=T0+WIN_M*60){DAYS[k]={none:true,H:R.H,L:R.L};saveD()}}
+function onClosed(c){const T0=T0of(c.t),d=dayM(T0),k=dkey(d);
+ if(c.t<T0+RANGE_M*60||c.t>=T0+WIN_M*60||DAYS[k])return;const R=rangeOf(T0);if(!R)return;
+ const dir=c.c>R.H?1:c.c<R.L?-1:0;
+ if(!dir){if(c.t+300>=T0+WIN_M*60){DAYS[k]={none:true,H:R.H,L:R.L};saveD();log(`${nice(S.sym)}: no breakout by ${hm(T0+WIN_M*60)} · no trade today`)}return}
+ DAYS[k]={dir,t:c.t+300,H:R.H,L:R.L,close:c.c};saveD();
+ log(`${nice(S.sym)}: 5m candle closed ${dir>0?'above':'below'} the range (${c.c.toFixed(pip)}) → ${dir>0?'CALL':'PUT'}`);signal(dir,d)}
+
+/* ---------- trades ---------- */
+let TR=get('trades',[]);const saveTR=()=>{if(TR.length>2000)TR=TR.slice(-2000);put('trades',TR)};
+function addTr(o){TR.push(o);saveTR();return o}
+function upd(o,ch){Object.assign(o,ch);saveTR()}
+let ovOn=null;
+function alertTrade(o){beep();const t=`${o.dir==='CALL'?'▲ CALL':'▼ PUT'} ${nice(o.s)} · 15 min · ${money(o.stake)}${o.step?' · gale day '+o.step:''}`;toast(t+' · '+o.kind.toUpperCase());notify('NY Breakout '+nice(o.s),t);
+ if(!S.popup)return;ovOn=o;$('#ovT').textContent=o.kind==='paper'?'PAPER TRADE':o.kind.toUpperCase()+' TRADE PLACED';$('#ovP').textContent=nice(o.s);
+ $('#ovD').innerHTML=o.dir==='CALL'?'<span class="up-t">▲ CALL</span>':'<span class="dn-t">▼ PUT</span>';$('#ovI').textContent=`Breakout ${o.dir==='CALL'?'above':'below'} the range · 15 min Rise/Fall · ${money(o.stake)}${o.step?' (gale day '+o.step+')':''}`;$('#ovC').textContent=mmss(TRADE_M*60);$('#ov').classList.add('show')}
+function signal(d0,day){const dir=d0>0?'CALL':'PUT',step=stepOf(),base={id:S.sym+':'+day,s:S.sym,dir,day,t:Math.floor(now()),step,stake:stakeAt(step),kind:'paper',mode:S.mode,res:null};
+ const a=acct();let why='';
+ if(S.mode==='auto'){if(killed())why='kill switch on';else if(!a)why='Deriv not connected';else if(a.type==='real'&&!get('realok',false))why='REAL account not allowed'}
+ if(S.mode==='auto'&&!why){const o=addTr(Object.assign(base,{kind:a.type,acc:a.id}));alertTrade(o);buyReal(o,a);return}
+ const o=addTr(Object.assign(base,why?{note:'paper (auto skipped: '+why+')'}:{}));if(why)log('Auto-trade skipped: '+why+' · recorded as paper');alertTrade(o);paper(o)}
+// the gale ladder moves only on a settled trade: a loss raises tomorrow's stake, a win (or the last gale day lost) goes back to the base stake
+function settled(o){const loss=o.res==='loss';if(o.res!=='win'&&!loss)return;const was=o.step;
+ const nx=loss?(was+1>S.gDays?0:was+1):0;if(o.mode===S.mode&&o.s===S.sym)setStep(nx);else{ST[o.s+'|'+o.mode]=nx;put('step',ST)}
+ if(loss&&was+1>S.gDays)log(`Gale ladder finished: ${was+1} losing days in a row · back to ${money(S.stake)} tomorrow`);
+ else if(loss&&S.gDays)log(`Tomorrow's stake: ${money(stakeAt(nx))} (gale day ${nx} of ${S.gDays})`)}
+async function paper(o){const p=await req({proposal:1,amount:o.stake,basis:'stake',contract_type:o.dir,currency:'USD',duration:TRADE_M,duration_unit:'m',underlying_symbol:o.s});
+ if(p.error||!p.proposal){upd(o,{res:'none',note:'Deriv refused the quote: '+(p.error?p.error.message:'?')});log(nice(o.s)+': no quote: '+(p.error?p.error.message:'?'));return}
+ const q=p.proposal,en=+q.spot,t0=+(q.spot_time||now()),pay=+q.payout,pp=Math.round((pay/o.stake-1)*100);
+ if(S.minPay&&pp<S.minPay){upd(o,{res:'none',pay:r2(pay),note:`payout ${pp}% under ${S.minPay}%: skipped`});log(`${nice(o.s)}: payout ${pp}% under ${S.minPay}% · skipped (gale step unchanged)`);return}
+ upd(o,{en,t0,pay:r2(pay),pp,exp:t0+TRADE_M*60});setTimeout(()=>settlePaper(o),Math.max(1000,(o.exp-now()+3)*1000))}
+async function settlePaper(o){if(o.res)return;const h=await req({ticks_history:o.s,style:'ticks',end:Math.floor(o.exp),count:1});
+ const pr=h.history&&h.history.prices;let ex=pr&&pr.length?+pr[pr.length-1]:px;
+ if(ex==null){setTimeout(()=>settlePaper(o),15000);return}
+ ex=+(+ex).toFixed(pip);const win=o.dir==='CALL'?ex>o.en:ex<o.en;upd(o,{ex,res:win?'win':'loss',pl:r2(win?o.pay-o.stake:-o.stake)});
+ log(`${nice(o.s)} paper ${o.dir}: ${win?'✅ WIN':'❌ LOSS'} · ${o.en} → ${ex} · ${o.pl>=0?'+':''}${o.pl}`);toast(`${nice(o.s)} ${win?'✅ WIN':'❌ LOSS'} ${o.pl>=0?'+':''}${o.pl}`);settled(o)}
+for(const o of TR)if(!o.res&&o.kind==='paper'&&o.exp)setTimeout(()=>settlePaper(o),Math.max(1000,(o.exp-now()+3)*1000));
+
+async function buyReal(o,a){let ws,done=false;const fail=m=>{if(done)return;done=true;upd(o,{res:'none',note:'not placed: '+m});log('❌ Trade failed: '+m);toast('Trade failed: '+m.slice(0,60));try{ws.close()}catch(e){}};
+ try{ws=await otpSocket(a.id)}catch(e){fail(e.message);return}
+ ws.onopen=()=>ws.send(JSON.stringify({proposal:1,amount:o.stake,basis:'stake',contract_type:o.dir,currency:a.cur||'USD',duration:TRADE_M,duration_unit:'m',underlying_symbol:o.s}));
+ ws.onerror=()=>{if(!o.cid)fail('socket error')};
+ ws.onclose=()=>{if(!o.cid)fail('socket closed');else if(!o.res){log('Link dropped for #'+o.cid+': checking the result after expiry');setTimeout(()=>checkReal(o,a),Math.max(5000,((o.exp||now())-now()+10)*1000))}};
+ ws.onmessage=ev=>{const m=JSON.parse(ev.data);if(m.error){if(!o.cid)fail(m.error.message);return}
+  if(m.msg_type==='proposal'){const pp=Math.round((+m.proposal.payout/o.stake-1)*100);if(S.minPay&&pp<S.minPay){fail(`payout ${pp}% under ${S.minPay}% (skipped)`);return}upd(o,{pay:r2(+m.proposal.payout),pp});ws.send(JSON.stringify({buy:m.proposal.id,price:m.proposal.ask_price}))}
+  else if(m.msg_type==='buy'){done=true;upd(o,{cid:m.buy.contract_id,stake:+m.buy.buy_price||o.stake,pay:r2(+m.buy.payout||o.pay),exp:now()+TRADE_M*60});log(`✅ ${o.kind.toUpperCase()} ${o.dir} ${nice(o.s)} placed #${o.cid} · stake ${money(o.stake)}`);
+   ws.send(JSON.stringify({proposal_open_contract:1,contract_id:o.cid,subscribe:1}))}
+  else if(m.msg_type==='proposal_open_contract'){const c=m.proposal_open_contract;if(!c)return;if(c.entry_spot&&!o.en)upd(o,{en:+c.entry_spot});
+   if(c.is_sold){const pl=r2(+c.profit);upd(o,{ex:+(c.exit_tick||c.current_spot||0),res:pl>0?'win':'loss',pl});log(`${nice(o.s)} #${o.cid}: ${pl>0?'✅ WIN':'❌ LOSS'} ${pl>=0?'+':''}${pl}`);toast(`${nice(o.s)} ${pl>0?'✅ WIN':'❌ LOSS'} ${pl>=0?'+':''}${pl}`);settled(o);refreshBal();try{ws.close()}catch(e){}}}}}
+async function checkReal(o,a,n=0){if(o.res)return;try{const ws=await otpSocket(a.id);ws.onopen=()=>ws.send(JSON.stringify({proposal_open_contract:1,contract_id:o.cid}));
+  ws.onmessage=ev=>{const m=JSON.parse(ev.data),c=m.proposal_open_contract;try{ws.close()}catch(e){}
+   if(c&&c.is_sold){const pl=r2(+c.profit);upd(o,{res:pl>0?'win':'loss',pl,en:+c.entry_spot||o.en,ex:+(c.exit_tick||0)});settled(o);refreshBal()}else if(n<10)setTimeout(()=>checkReal(o,a,n+1),20000)}}catch(e){if(n<10)setTimeout(()=>checkReal(o,a,n+1),20000)}}
+
+/* ---------- display ---------- */
+let view='today',resK='paper';
+const arrow=d=>`<div class="arrow ${d==='CALL'?'up':d==='PUT'?'down':'none'}">${d==='CALL'?'▲':d==='PUT'?'▼':'·'}</div>`;
+function modeLine(){const a=acct();if(killed())return['🛑 Kill switch on','st-real'];
+ if(S.mode!=='auto')return['📝 Paper test','st-w'];if(!a)return['🤖 Auto · connect Deriv first','st-real'];
+ if(a.type==='real'&&!get('realok',false))return['⚠️ REAL not allowed: paper only','st-real'];
+ return['🤖 Auto · '+a.type.toUpperCase(),a.type==='real'?'st-real':'st-sig']}
+function phase(){const t=now(),T0=T0of(t),d=dayM(T0),D=DAYS[dkey(d)],wd=new Date((T0+MVT)*1000).getUTCDay();
+ const o=TR.filter(x=>x.s===S.sym&&x.day===d).slice(-1)[0];
+ if(o&&!o.res)return{k:'run',o};if(o&&o.res)return{k:'done',o,D};
+ if(D&&D.missed)return{k:'missed',D};if(D&&D.none)return{k:'none',D};
+ if(wd===0||wd===6)return{k:'weekend'};
+ if(t<T0)return{k:'wait',left:T0-t};if(t<T0+RANGE_M*60)return{k:'range',left:T0+RANGE_M*60-t};
+ if(t<T0+WIN_M*60)return{k:'watch',left:T0+WIN_M*60-t,R:rangeOf(T0)};return{k:'over'}}
+function todayHTML(){const t=now(),T0=T0of(t),[ml,mc]=modeLine(),P=phase(),st=stepOf(),nx=stakeAt(st);
+ const big=(cls,tag,head,sub)=>`<div class="card ${cls}"><div class="lbl" style="margin-top:0">${tag}</div><div class="big2">${head}</div><p class="mut" style="font-size:13px;margin:6px 0 0">${sub}</p></div>`;
+ const rg=P.R||(P.D&&P.D.H?{H:P.D.H,L:P.D.L}:null),dp=pip;
+ let card='';
+ if(P.k==='wait')card=big('','TODAY · RANGE '+hm(T0)+'–'+hm(T0+RANGE_M*60)+' MALDIVES TIME',`Range starts in ${mmss(P.left)}`,`Then the first 5-minute candle that closes above or below the range before ${hm(T0+WIN_M*60)} gives one 15-minute trade.`);
+ else if(P.k==='range')card=big('hot','RECORDING THE RANGE',`${mmss(P.left)} left`,`High and low of ${hm(T0)}–${hm(T0+RANGE_M*60)} (three 5m candles).`);
+ else if(P.k==='watch')card=big('hot','WATCHING FOR A BREAKOUT',rg?`<span class="up-t">▲ ${rg.H.toFixed(dp)}</span> · <span class="dn-t">▼ ${rg.L.toFixed(dp)}</span>`:'Range: waiting for candles…',`A 5m close above the high → CALL, below the low → PUT. Window ends in ${mmss(P.left)} (${hm(T0+WIN_M*60)}).`);
+ else if(P.k==='run'){const o=P.o,left=o.exp?o.exp-t:null;card=`<div class="card hot"><div class="row">${logo(o.s,o.dir)}<div style="flex:1"><div class="pair">${nice(o.s)} <span class="${o.dir==='CALL'?'up-t':'dn-t'}">${o.dir}</span></div><div style="font-size:12px"><span class="status ${o.kind==='real'?'st-real':'st-run'}">${esc(o.kind.toUpperCase())}${o.cid?' #'+esc(o.cid):''}</span> <span class="mut">${money(o.stake)}${o.pay?' → pays '+money(o.pay):''}${o.step?' · gale day '+o.step:''}</span></div></div><div class="conf"><span>${left==null?'getting quote':'ends in'}</span><div class="cd" style="font-size:22px">${left==null?'…':mmss(left)}</div></div></div><p class="mut" style="font-size:12px;margin:8px 0 0">Entry ${o.en??'…'} · now ${px!=null?px.toFixed(dp):'–'}</p></div>`}
+ else if(P.k==='done'){const o=P.o,w=o.res==='win';card=big(w?'win':o.res==='loss'?'loss':'',`TODAY · ${nice(o.s)} ${o.dir}`,o.res==='win'?'✅ WIN '+(o.pl>=0?'+':'')+money(o.pl):o.res==='loss'?'❌ LOSS '+money(o.pl):'No trade: '+esc(o.note||''),`Entry ${o.en??'–'} → exit ${o.ex??'–'}. Next trade tomorrow at the breakout after ${hm(T0+86400+RANGE_M*60)}.`)}
+ else if(P.k==='missed')card=big('','TODAY',`Breakout missed`,`It broke ${P.D.dir>0?'UP':'DOWN'} at ${hm(P.D.t)} before this page was open. No trade; the gale step stays.`);
+ else if(P.k==='none')card=big('','TODAY','No breakout today',`Price stayed inside the range until ${hm(T0+WIN_M*60)}. No trade; the gale step stays.`);
+ else if(P.k==='weekend')card=big('','WEEKEND','Forex is closed',`The next range is Monday ${hm(T0)} Maldives time.`);
+ else card=big('','TODAY',"Today's window is over",`Next range tomorrow at ${hm(T0+86400)}.`);
+ const ok=PQ.CALL!=null&&PQ.PUT!=null,pq=ok?`CALL ${PQ.CALL}% · PUT ${PQ.PUT}% · 15 min`:PQ.err?'Deriv: '+esc(PQ.err):'Getting Deriv\'s payout…';
+ return`<h1>${nice(S.sym)}</h1><div class="sub"><span class="status ${mc}">${ml}</span><span>${px!=null?px.toFixed(pip):'–'}${stale()&&C.length?' · no ticks':''}</span></div>${card}
+ <div class="grid"><div class="tile"><small>Next trade stake</small><b>${money(nx)}</b><p>${S.gDays?`gale day ${st} of ${S.gDays} · ×${S.gMult}`:'no gale'}</p></div><div class="tile"><small>Payout now</small><b>${ok?Math.min(PQ.CALL,PQ.PUT)+'–'+Math.max(PQ.CALL,PQ.PUT)+'%':'–'}</b><p>${pq}</p></div></div>
+ ${S.gDays?`<div class="card"><div class="lbl" style="margin-top:0">NEXT-DAY GALE LADDER</div><div class="lad">${ladder().map((v,k)=>`<span class="${k===st?'on':k<st?'past':''}">${k?'Day +'+k:'Base'}<b>${money(v)}</b></span>`).join('')}</div><p class="mut" style="font-size:12px;margin:8px 0 0">A loss raises the next day's stake; a win goes back to ${money(S.stake)}. If all ${S.gDays+1} lose: <b class="dn-t">−${money(ladderSum())}</b> and the ladder starts again.</p></div>`:''}
+ <div class="fig"><canvas id="chart"></canvas></div>
+ ${feedErr&&!C.length?`<div class="warn">Deriv: ${esc(feedErr)} · retrying…</div>`:''}
+ <p class="disc">Backtest on Deriv's 5m data (Dec 2025 – Dec 2026): USD/JPY won 52.3% of 256 days, under the 56.5% break-even at 77% payout. With next-day gale ×2.2 up to 5 days it made +$74 at $1, but its longest losing run (5 days) just fit the ladder; a 6-day run, likely in most years, costs −$93.66. Paper or demo first.</p>`}
+function statBlock(L){const d=L.filter(x=>x.res==='win'||x.res==='loss'),w=d.filter(x=>x.res==='win').length,pr=d.filter(x=>x.pay&&x.stake).map(x=>x.pay/x.stake-1),avg=pr.length?pr.reduce((a,b)=>a+b,0)/pr.length:.77,be=100/(1+avg),wr=d.length?w/d.length*100:0,pl=d.reduce((v,x)=>v+(x.pl||0),0);
+ let run=0,mx=0;for(const x of d){run=x.res==='loss'?run+1:0;mx=Math.max(mx,run)}let dd=0,pk=0,c=0;for(const x of d){c+=x.pl||0;pk=Math.max(pk,c);dd=Math.min(dd,c-pk)}
+ return{n:d.length,w,l:d.length-w,wr,be,avg,pl,mx,dd}}
+function resultsHTML(){const kinds=['paper','demo','real'].filter(k=>TR.some(x=>x.kind===k));const sel=kinds.includes(resK)?resK:kinds[0]||'paper',L=TR.filter(x=>x.kind===sel),b=statBlock(L);
+ const verdict=b.n<30?['Collecting data','mut',`Judge it after 30+ trading days (${b.n} so far). Backtest: USD/JPY 52.3%, break-even about 56.5%.`]:b.wr>b.be?['Above break-even so far','up-t',`Win rate ${b.wr.toFixed(1)}% vs break-even ${b.be.toFixed(1)}% at Deriv's actual payout.`]:['Below break-even','dn-t',`Win rate ${b.wr.toFixed(1)}% is under break-even ${b.be.toFixed(1)}%. Don't trade it with real money.`];
+ return`<h1>Results</h1><div class="sub"><span>One trade a day, settled at Deriv's price</span></div>
+ ${kinds.length>1?`<div class="chips">${kinds.map(k=>`<button data-rk="${k}" class="${k===sel?'on':''}">${k.toUpperCase()}</button>`).join('')}</div>`:''}
+ <div class="card"><div class="${verdict[1]}" style="font-size:20px;font-weight:800">${verdict[0]}</div><p class="mut" style="font-size:13px;margin:4px 0 0">${verdict[2]}</p></div>
+ <div class="lbl">${sel.toUpperCase()} · ALL TIME</div><div class="card"><div class="stats"><div><b class="up-t">${b.w}</b><small class="mut">Days won</small></div><div><b class="dn-t">${b.l}</b><small class="mut">Days lost</small></div><div><b>${b.wr.toFixed(1)}%</b><small class="mut">Win rate</small></div><div><b class="${b.pl>=0?'up-t':'dn-t'}">${b.pl>=0?'+':''}${b.pl.toFixed(2)}</b><small class="mut">P/L $</small></div></div>
+ <p class="mut" style="font-size:13px;margin:10px 0 0">Average payout ${Math.round(b.avg*100)}% → break-even ${b.be.toFixed(1)}%. Longest losing run ${b.mx} day${b.mx===1?'':'s'} · worst drop ${b.dd.toFixed(2)}.</p></div>
+ <div class="lbl">HISTORY</div>${L.length?L.slice(-90).reverse().map(o=>`<div class="card row">${arrow(o.dir)}<div style="flex:1"><div class="pair">${nice(o.s)} <span class="${o.dir==='CALL'?'up-t':'dn-t'}" style="font-size:13px">${o.dir}</span>${o.step?` <span class="status st-run">gale day ${o.step}</span>`:''}</div><div class="mut" style="font-size:12px">${o.day.slice(5)} ${hm(o.t)} · ${money(o.stake)}${o.pp!=null?' · pays '+o.pp+'%':''} · ${o.en??''}${o.ex!=null?' → '+o.ex:''}${o.note?' · '+esc(o.note):''}</div></div><span class="status" style="background:#241e10;color:${o.res==='win'?'var(--up)':o.res==='loss'?'var(--dn)':'var(--mut)'}">${o.res==='win'?'WIN +'+o.pl:o.res==='loss'?'LOSS '+o.pl:o.res==='none'?'NONE':'…'}</span></div>`).join(''):'<div class="card empty">No trades yet. One trade a day, after the breakout.</div>'}
+ ${TR.length?'<button class="btn ghost" id="csv">Export CSV</button><button class="btn ghost" id="clr">Clear finished results</button>':''}
+ <div class="lbl">ACTIVITY LOG</div><div class="card log">${LOG.length?LOG.slice(0,80).map(x=>`<div>${esc(x)}</div>`).join(''):'<div>Nothing yet.</div>'}</div>`}
+function accountHTML(){const a=acct();
+ return`<div id="accv"><h1>Deriv</h1><div class="sub"><span>Account and trading mode</span></div>
+ <div class="lbl">MODE</div><div class="seg"><button data-mode="paper" class="${S.mode!=='auto'?'on':''}">📝 Paper test</button><button data-mode="auto" class="${S.mode==='auto'?'on':''}">🤖 Auto-trade</button></div>
+ <p class="mut" style="font-size:13px">Paper: the trade is priced and settled on Deriv's feed, nothing is bought. Auto: the bot buys the contract on the account chosen below. Paper and auto keep separate gale ladders.</p>
+ <div class="lbl">CONNECTION</div><div class="card">
+  <div class="set" style="display:block"><span>App ID<br><small class="mut">From Deriv's API dashboard</small></span><input class="txt" id="appid" inputmode="numeric" value="${esc(get('appid',''))}" placeholder="your Deriv App ID"></div>
+  <div class="set" style="display:block"><span>Personal access token<br><small class="mut">Starts with pat_. Type it only here, never share it.</small></span><input class="txt" id="pat" type="password" autocomplete="off" placeholder="${PAT?'saved: leave empty to keep it':'token'}"></div>
+  <div class="set"><span>Remember token on this device</span><button class="status toggle ${get('rem',false)?'st-sig':'st-w'}" id="rem">${get('rem',false)?'ON':'OFF'}</button></div>
+  <button class="btn" id="dcon">${ACC.length?'Reconnect':'Connect'}</button>
+  ${ACC.length?`<div class="set" style="display:block;margin-top:10px"><span>Trade on</span><select class="txt" id="acc">${ACC.map(x=>`<option value="${esc(x.account_id)}"${String(x.account_id)===String(accSel)?' selected':''}>${esc(String(x.account_type).toUpperCase())} ${esc(x.account_id)} · ${esc(x.balance)} ${esc(x.currency)}</option>`).join('')}</select></div>`:''}
+  ${a?`<p class="mut" style="font-size:13px;margin:8px 0 0">Balance: <b style="color:var(--ink)">${bal!=null?(+bal).toFixed(2)+' '+esc(a.cur||''):'–'}</b></p>`:''}</div>
+ <div class="lbl">REAL MONEY LOCK</div><div class="card"><div class="set"><span>Allow trades on a REAL account<br><small class="mut">Off: a real account only records paper trades. A full gale ladder costs ${money(ladderSum())}.</small></span><button class="status toggle ${get('realok',false)?'st-real':'st-w'}" id="realok">${get('realok',false)?'ON':'OFF'}</button></div></div>
+ <button class="btn ${killed()?'':'red'}" id="kill">${killed()?'▶ Re-arm auto-trading':'🛑 Kill switch: stop all auto-trades'}</button></div>`}
+function settingsHTML(){const sl=(id,label,sub,min,max,step,val,unit='')=>`<div class="set"><span>${label}${sub?`<br><small class="mut">${sub}</small>`:''}</span><span style="white-space:nowrap"><input type="range" min="${min}" max="${max}" step="${step}" value="${val}" data-k="${id}"> <b id="v_${id}">${val}</b>${unit}</span></div>`;
+ const tg=(id,label,sub)=>`<div class="set"><span>${label}${sub?`<br><small class="mut">${sub}</small>`:''}</span><button class="status toggle ${S[id]?'st-sig':'st-w'}" data-tg="${id}">${S[id]?'ON':'OFF'}</button></div>`;
+ return`<div id="setv"><h1>Settings</h1>
+ <div class="lbl">PAIR</div><div class="card"><div class="pc">${ALL.map(s=>`<button data-sym="${s}" style="${pcol(s)}" class="${S.sym===s?'on':''}">${logo(s)}${nice(s)}</button>`).join('')}</div><p class="mut" style="font-size:12px;margin:8px 0 0">Backtest win rates (1 year): USD/JPY 52.3% · USD/CAD 53.9% · EUR/USD 47.3% · USD/CHF 47.1% · NZD/USD 46.5% · AUD/USD 42.8% · GBP/USD 42.0%. Break-even 56.5% at 77%.</p></div>
+ <div class="lbl">RANGE</div><div class="card"><div class="set"><span>Range starts (Maldives time)<br><small class="mut">Tested at 18:30 (13:30 GMT)</small></span><input class="txt" id="startT" type="time" value="${String(Math.floor(S.startM/60)).padStart(2,'0')}:${String(S.startM%60).padStart(2,'0')}" style="width:130px;margin:0"></div></div>
+ <div class="lbl">STAKE AND NEXT-DAY GALE</div><div class="card"><div class="set"><span>Base stake ($)</span><input class="txt" id="stake" type="number" min="0.5" step="0.5" value="${S.stake}" style="width:110px;margin:0"></div>
+  ${sl('gDays','Gale days','After a losing day, the next day\'s stake is multiplied. 0 = no gale.',0,6,1,S.gDays)}${sl('gMult','Multiplier','×2.2 tested (pays back a loss at 77%+ payout)',1.5,3,.1,S.gMult,'×')}
+  <p class="mut" style="font-size:12px;margin:8px 0 0">Ladder: ${ladder().map(money).join(' → ')} · all lost = −${money(ladderSum())}</p>
+  <button class="btn ghost" id="rstep">Reset gale ladder to the base stake</button></div>
+ <div class="lbl">PAYOUT</div><div class="card">${sl('minPay','Skip if payout under','% (0 = always trade). A skipped day keeps the gale step.',0,90,1,S.minPay,'%')}</div>
+ <div class="lbl">ALERTS</div><div class="card">${tg('sound','Sound and vibration','On each trade')}${tg('popup','Big pop-up','On each trade')}${tg('notif','Browser notification','Shows even when this tab is in the background')}</div>
+ <p class="disc">Keep this page open with the screen on from the range start until the trade ends (the screen is kept awake while the page is visible).</p></div>`}
+function drawChart(){const cv=$('#chart');if(!cv||C.length<2)return;
+ const W=cv.clientWidth,H=cv.clientHeight,r=devicePixelRatio||1;cv.width=W*r;cv.height=H*r;const g=cv.getContext('2d');g.scale(r,r);g.clearRect(0,0,W,H);
+ const T0=T0of(now()),d=DAYS[dkey(dayM(T0))],R=rangeOf(T0)||(d&&d.H?{H:d.H,L:d.L}:null),cs=C.slice(-48),N=cs.length;
+ let mx=Math.max(...cs.map(c=>c.h),...(R?[R.H]:[])),mn=Math.min(...cs.map(c=>c.l),...(R?[R.L]:[]));const pad=(mx-mn)*.08||1e-3;mx+=pad;mn-=pad;
+ const PR=62,cw=(W-PR-8)/N,y=v=>8+(mx-v)/(mx-mn)*(H-16);
+ g.strokeStyle='rgba(255,255,255,.06)';g.fillStyle='rgba(255,255,255,.45)';g.font='11px Inter';
+ for(let i=0;i<=4;i++){const v=mn+(mx-mn)*i/4,yy=y(v);g.beginPath();g.moveTo(0,yy);g.lineTo(W-PR,yy);g.stroke();g.fillText(v.toFixed(pip),W-PR+4,yy+4)}
+ cs.forEach((c,i)=>{const X=4+i*cw+cw/2,u=c.c>=c.o,inR=c.t>=T0&&c.t<T0+RANGE_M*60;if(inR){g.fillStyle='rgba(245,197,24,.10)';g.fillRect(X-cw/2,0,cw,H)}g.strokeStyle=g.fillStyle=u?'#2fd47a':'#ff4d63';g.beginPath();g.moveTo(X,y(c.h));g.lineTo(X,y(c.l));g.stroke();const t=y(Math.max(c.o,c.c)),b=y(Math.min(c.o,c.c));g.fillRect(X-cw*.35,t,cw*.7,Math.max(1,b-t))});
+ if(R){g.setLineDash([5,4]);g.lineWidth=1.5;for(const[v,col]of[[R.H,'#2fd47a'],[R.L,'#ff4d63']]){g.strokeStyle=col;g.beginPath();g.moveTo(0,y(v));g.lineTo(W-PR,y(v));g.stroke()}g.setLineDash([]);g.lineWidth=1}
+ const lc=cs.at(-1).c,ly=y(lc);g.fillStyle='#f5c518';g.fillRect(W-PR,ly-9,PR,18);g.fillStyle='#1a1400';g.font='bold 11px Inter';g.fillText(lc.toFixed(pip),W-PR+4,ly+4)}
+function render(){document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===view));
+ $('#dot').classList.toggle('on',pubOK);$('#conn').textContent=pubOK?(ACC.length?'Feed + Deriv account':'Price feed live'):'Offline';const v=$('#view');
+ if(view==='today'){v.innerHTML=todayHTML();drawChart()}else if(view==='results'){const sig=TR.length+':'+TR.filter(o=>o.res).length+':'+resK+':'+LOG.length;if(render.rs!==sig){render.rs=sig;v.innerHTML=resultsHTML()}}
+ else if(view==='account'){if(!v.querySelector('#accv'))v.innerHTML=accountHTML()}else if(view==='settings'&&!v.querySelector('#setv'))v.innerHTML=settingsHTML()}
+function redraw(){render.rs=null;$('#view').innerHTML='';render()}
+
+/* ---------- events ---------- */
+document.addEventListener('click',e=>{const T=e.target;
+ if(T.closest('#ov')){$('#ov').classList.remove('show');ovOn=null;return}
+ const nv=T.closest('#nav button');if(nv){view=nv.dataset.v;redraw();return}
+ const sy=T.closest('[data-sym]');if(sy){if(TR.some(o=>!o.res)){toast('Wait for the running trade to finish');return}S.sym=sy.dataset.sym;save();subscribe();log('Pair: '+nice(S.sym));redraw();return}
+ const rk=T.closest('[data-rk]');if(rk){resK=rk.dataset.rk;redraw();return}
+ const md=T.closest('[data-mode]');if(md){S.mode=md.dataset.mode;save();log(S.mode==='auto'?'Mode: auto-trade':'Mode: paper test');redraw();return}
+ const tg=T.closest('[data-tg]');if(tg){const k=tg.dataset.tg;S[k]=!S[k];save();tg.textContent=S[k]?'ON':'OFF';tg.className='status toggle '+(S[k]?'st-sig':'st-w');
+  if(k==='notif'&&S[k]&&'Notification'in window&&Notification.permission!=='granted')Notification.requestPermission();return}
+ if(T.id==='rstep'){if(confirm('Reset the gale ladder? The next trade goes back to the base stake.')){setStep(0);log('Gale ladder reset');redraw()}return}
+ if(T.id==='rem'){const on=!get('rem',false);put('rem',on);if(on&&PAT)put('pat',PAT);if(!on)LS.removeItem(K+'pat');redraw();return}
+ if(T.id==='realok'){const on=!get('realok',false);if(on&&!confirm(`Allow the bot to trade REAL money on your Deriv real account?\n\nA fully lost gale ladder costs ${money(ladderSum())}.`))return;put('realok',on);log(on?'⚠️ Real-account trading allowed':'Real-account trading locked');redraw();return}
+ if(T.id==='dcon'){put('appid',$('#appid').value.replace(/\s+/g,''));const pv=$('#pat').value.replace(/\s+/g,'');if(pv){PAT=pv;if(get('rem',false))put('pat',pv)}if(!PAT||!get('appid','')){toast('Enter the App ID and token first');return}connectDeriv();return}
+ if(T.id==='kill'){put('kill',!killed());log(killed()?'🛑 Kill switch on: no auto-trades':'▶ Auto-trading re-armed');redraw();return}
+ if(T.id==='csv'){const h='date_mvt,time_mvt,pair,side,kind,gale_day,stake,payout_pct,entry,exit,result,pl,note\n'+TR.map(o=>[o.day,hm(o.t),nice(o.s),o.dir,o.kind,o.step,o.stake,o.pp??'',o.en??'',o.ex??'',o.res??'',o.pl??'',(o.note||'').replace(/,/g,';')].join(',')).join('\n');
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([h],{type:'text/csv'}));a.download='ny-breakout-results.csv';a.click();return}
+ if(T.id==='clr'){if(confirm('Clear all finished results? Export the CSV first if you want to keep them.')){TR=TR.filter(x=>!x.res);saveTR();redraw()}return}
+});
+document.addEventListener('change',e=>{const T=e.target;
+ if(T.id==='acc'){accSel=T.value;put('acc',accSel);const a=ACC.find(x=>String(x.account_id)===String(accSel));bal=a?a.balance:null;redraw()}
+ if(T.id==='stake'){S.stake=r2(Math.max(.5,+T.value||1));T.value=S.stake;save();redraw()}
+ if(T.id==='startT'){const[h,m]=T.value.split(':').map(Number);if(!isNaN(h)){S.startM=h*60+(m||0);save();log('Range start: '+T.value+' MVT')}}});
+document.addEventListener('input',e=>{const k=e.target.dataset.k;if(k){S[k]=+e.target.value;$('#v_'+k).textContent=e.target.value;save();if(k==='gDays'||k==='gMult'){const n=stepOf();if(n>S.gDays)setStep(0);setTimeout(redraw,0)}}});
+$('#startBtn').onclick=()=>{try{actx=new(window.AudioContext||window.webkitAudioContext)()}catch(e){}$('#gate').remove();connectPub();if(get('appid','')&&PAT)connectDeriv()};
+setInterval(()=>{$('#clock').textContent=hms(now())+' MVT';if(view==='today')render();else if(view==='results')render();
+ if(ovOn){const left=ovOn.exp?ovOn.exp-now():TRADE_M*60-(now()-ovOn.t);$('#ovC').textContent=mmss(left);if(left<=0){$('#ov').classList.remove('show');ovOn=null}}},1000);
+setTimeout(()=>{for(const o of TR)if(!o.res&&o.cid&&o.acc)setTimeout(()=>checkReal(o,{id:o.acc}),5000)},3000);
+render();
+window.__nyj={S,TR:()=>TR,DAYS:()=>DAYS,C:()=>C,onClosed,signal,stepOf,setStep,settled,phase};
+
+}
+</script>
+<script>
+/* app shell: offline cache + keep the screen awake while the page is open */
+(function(){
+  if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
+  let lock=null;
+  async function awake(){try{if('wakeLock' in navigator&&document.visibilityState==='visible'&&!lock){lock=await navigator.wakeLock.request('screen');lock.addEventListener('release',()=>{lock=null})}}catch(e){}}
+  document.addEventListener('click',awake);
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')awake()});
+})();
+</script>
+</body>
+</html>
