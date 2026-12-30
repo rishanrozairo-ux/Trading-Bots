@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
-<title>Level + Round Bot</title>
+<title>Double Rejection Bot</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#0c0a06;--card:#17140c;--card2:#1f1a0f;--line:#2c2516;--gold:#f5c518;--gold2:#c99a06;--ink:#f3eee2;--mut:#9a907a;--up:#2fd47a;--dn:#ff4d63;--re:#b06cff}
@@ -88,13 +88,13 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:6px 4px;t
 .pill{display:inline-block;font-size:12px;padding:4px 9px;border-radius:999px;background:var(--card);border:1px solid var(--line);color:var(--mut);margin:2px}.pill.on{background:#2a1645;border-color:#c77dff;color:#e9d2ff}
 </style>
 <meta name="theme-color" content="#0c0a06">
-<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Level+Round">
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Double Rejection">
 <link rel="icon" href="scanner-192.png"><link rel="apple-touch-icon" href="scanner-192.png">
 </head>
 <body>
 <div id="gate"><div class="box">
   <div class="arrow up" style="margin:0 auto 14px;width:64px;height:64px;font-size:30px;background:radial-gradient(circle at 35% 30%,#d3a8ff,#7a2fd0);color:#fff">💎</div>
-  <h1>Level + Round Bot</h1>
+  <h1>Double Rejection Bot</h1>
   <p class="mut">Watches all 25 forex pairs on Deriv's live 5-minute feed for 🔶 <b>double rejection</b>: two candles rejected at the same line, the second one a pin bar with its long wick at the line (colours shown: PUT green→red, CALL red→green). When it happens on an earlier swing level (last 120 candles) sitting on a round number, it is 🔶💎 <b>STRONG</b>: bell, purple pop-up and first priority. When a setup is still there 10 s before the candle closes, it alerts for a 5-minute trade the other way. Uses the OTC Signal Desk's own code (Desk v2.20.18). Signals only: you place the trade on Quotex yourself.</p>
   <button class="btn" id="startBtn">Start</button>
   <p class="disc">Tested on a year of real forex 5m data (7 majors, Dec 2025 – Dec 2026), 5-minute trades: 🔶 double rejection won 50.0% of 20,833, and 49.7% of 6,037 with matching colours (level + round alone: 51.1%). All are under the 54.1% break-even at 85% payout, with losing runs of 8–13 in a row. Treat it as a demo test. Trading carries a high risk of losing money.</p></div></div>
@@ -103,7 +103,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:6px 4px;t
 
 <div class="wrap">
   <div class="top">
-    <div class="brand">Level + Round<small id="clock">--:--:--</small></div>
+    <div class="brand">Double Rejection<small id="clock">--:--:--</small></div>
     <div class="live"><span class="dot" id="dot"></span><span id="conn">Offline</span></div>
   </div>
   <div id="sessBox"></div>
@@ -731,15 +731,15 @@ document.addEventListener('click',e=>{const T=e.target;
  const tg=T.closest('[data-tg]');if(tg){const k=tg.dataset.tg;S[k]=!S[k];save();tg.textContent=S[k]?'ON':'OFF';tg.className='status toggle '+(S[k]?'st-sig':'st-w');
   if(k==='notif'&&S[k]&&'Notification'in window&&Notification.permission!=='granted')Notification.requestPermission();return}
  if(T.id==='tgsave'){const tv=$('#tgtok').value.trim();if(tv)put('tgtok',tv);put('tgchat',$('#tgchat').value.trim());if(!get('tgtok','')||!get('tgchat','')){toast('Enter the token and chat ID first');return}
-  const was=S.tg;S.tg=true;tgSend('✅ Level + Round Bot connected');S.tg=was;toast('Test message sent');redraw();return}
+  const was=S.tg;S.tg=true;tgSend('✅ Double Rejection Bot connected');S.tg=was;toast('Test message sent');redraw();return}
  const as=T.closest('[data-aset]');if(as){S.aSet=as.dataset.aset;save();redraw();return}
  if(T.id==='dcon'){put('appid',$('#appid').value.trim());const pv=$('#pat').value.trim();if(pv){PAT=pv;if(get('rem',false))put('pat',pv)}if(!PAT||!get('appid','')){toast('Enter the App ID and token first');return}connectDeriv();return}
  if(T.id==='rem'){const v=!get('rem',false);put('rem',v);if(v&&PAT)put('pat',PAT);if(!v)put('pat','');T.textContent=v?'ON':'OFF';T.className='status toggle '+(v?'st-sig':'st-w');return}
  if(T.id==='kill'){put('kill',!killed());log(killed()?'🛑 Kill switch on: no auto-trades':'▶ Auto-trading re-armed');redraw();return}
  if(T.id==='acsv'){const h='date_mvt,time_mvt,pair,setup,side,colours_match,on_round,stake,payout_pct,entry,exit,result,profit,contract_id,note\n'+AT.map(o=>[dayM(o.t),hms(o.t),nice(o.s),o.k==='dr'?'double rejection':'level+round',o.dir,o.cm?'yes':'no',o.on?'yes':'',o.stake,o.pp??'',o.en??'',o.ex??'',o.res??'',o.pl??'',o.cid??'',(o.note||'').replace(/,/g,';')].join(',')).join('\n');
-  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([h],{type:'text/csv'}));a.download='level-round-demo-trades.csv';a.click();return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([h],{type:'text/csv'}));a.download='double-rejection-demo-trades.csv';a.click();return}
  if(T.id==='csv'){const h='date_mvt,candle_mvt,pair,setup,side,swing_level,line,on_round,colours,colours_match,entry,exit,result\n'+TR.map(o=>[dayM(o.T),hm(o.T),nice(o.s),kOf(o)==='dr'?'double rejection':'level+round',o.dir,o.S??'',o.L,o.on?'yes':'',o.cs||'',kOf(o)==='dr'?(o.cm?'yes':'no'):'',o.en??'',o.ex??'',o.res??''].join(',')).join('\n');
-  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([h],{type:'text/csv'}));a.download='level-round-results.csv';a.click();return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([h],{type:'text/csv'}));a.download='double-rejection-results.csv';a.click();return}
  if(T.id==='clr'){if(confirm('Clear all finished results? Export the CSV first if you want to keep them.')){TR=TR.filter(x=>!x.res);saveTR();redraw()}return}
 });
 document.addEventListener('change',e=>{if(e.target.id==='acc'){accSel=e.target.value;put('acc',accSel);refreshBal().then(redraw)}});
