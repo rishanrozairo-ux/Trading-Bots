@@ -561,7 +561,7 @@ function connectPub(){try{pub=new WebSocket(PUB)}catch(e){setTimeout(connectPub,
   if(m.msg_type==='candles'&&m.echo_req){const s=m.echo_req.ticks_history,x=P[s];if(!x)return;if(m.error){x.err=m.error.message;return}
    const c=(m.candles||[]).map(c=>({t:+c.epoch,o:+c.open,h:+c.high,l:+c.low,c:+c.close}));x.k=c.slice(0,-1);x.f=c[c.length-1]||null;x.err='';if(m.pip_size)x.pip=+m.pip_size;x.pt=now()}
   else if(m.error&&m.echo_req&&m.echo_req.ticks_history){const s=m.echo_req.ticks_history;if(P[s]&&!P[s].k.length){P[s].err='';setTimeout(()=>subOne(s),2000+Math.random()*4000)}}
-  else if(m.msg_type==='ohlc'&&m.ohlc){const o=m.ohlc,x=P[o.symbol];if(!x)return;const t=+o.open_time,c={t,o:+o.open,h:+o.high,l:+o.low,c:+o.close};x.px=c.c;x.pt=now();if(o.pip_size)x.pip=+o.pip_size;
+  else if(m.msg_type==='ohlc'&&m.ohlc){const o=m.ohlc,x=P[o.symbol];if(!x)return;if(o.epoch){const d=+o.epoch-now();SOF=SOF==null?d:Math.min(d,SOF*.98+d*.02)}const t=+o.open_time,c={t,o:+o.open,h:+o.high,l:+o.low,c:+o.close};x.px=c.c;x.pt=now();if(o.pip_size)x.pip=+o.pip_size;
    if(x.f&&t>x.f.t){const cl=x.f;x.k.push(cl);if(x.k.length>700)x.k.shift();x.f=c;onClose(o.symbol,cl)}else x.f=c}}}
 function subscribeAll(){if(!pubOK)return;send({forget_all:'candles'});for(const s of Object.keys(P))if(!S.pairs.includes(s))delete P[s];
  S.pairs.forEach((s,i)=>{P[s]=P[s]||{k:[],f:null,pip:5,su:null,done:0};setTimeout(()=>subOne(s),i*400)})}
@@ -694,7 +694,14 @@ let ovOn=null;
 // READY + CONFIRM AT CLOSE (S.cfm): the alert before the close is only a ⏳ GET READY. From 30 s before the close a
 // building 🔶💎 strong / 🔶🔥 super strong set-up on the forming candle sends GET READY too. The moment the candle closes,
 // the set-up is checked again on the closed candle: ✅ BUY NOW / SELL NOW if it held, ✖ NO TRADE if it did not.
-const RDY=new Set(),RDYP={};
+const RDY=new Set(),RDYP={};let SOF=null;const sNow=()=>now()+(SOF||0);
+// FAST CONFIRM: at the close (Deriv's clock + 0.4 s) the forming candle is finished: confirm at once on it, without
+// waiting for the next candle's first price (quiet pairs can take 10-15 s to send one)
+function fastClose(T){if(!S.cfm)return;for(const s of S.pairs){const x=P[s];if(!x||!x.f)continue;
+ const k=x.f.t===T-TF?x.k.concat([x.f]):x.k[x.k.length-1]&&x.k[x.k.length-1].t===T-TF?x.k:null;if(!k)continue;
+ for(const o of TR)if(o.s===s&&o.T===T&&o.al&&!o.sk&&!o.cfd&&kOf(o)==='dr')try{closeConfirm(s,o,k)}catch(e){log('confirm error '+e.message)}
+ const rp=RDYP[T];if(rp&&rp.s===s&&!rp.done){rp.done=1;if(!TR.some(o=>o.s===s&&o.T===T&&o.al&&!o.sk))noTrade(s,rp.dir==='CALL'?'BUY':'SELL')}}}
+(function tick(){const t=sNow(),T=Math.floor(t/TF)*TF,w=(T+TF+.4-t)*1000;setTimeout(()=>{try{fastClose(T+TF)}catch(e){}tick()},Math.max(50,w))})();
 // skip a candle after a signal: no new signal for the candle while the trade of the one before runs (NO TRADE frees it)
 const cool=T=>S.gap&&TR.some(o=>o.T===T-TF&&o.al&&!o.sk&&(S.cfm?o.cf!==0:true));
 function ovShow(cls,title,pair,dirH,info,o){if(!S.popup)return;ovOn=o;const ov=$('#ov');ov.classList.remove('lr','dr','su','rd','cf','nt');ov.classList.add(...cls.split(' '));$('#ovT').textContent=title;$('#ovP').textContent=pair;$('#ovD').innerHTML=dirH;$('#ovI').textContent=info;ov.classList.add('show')}
@@ -707,7 +714,7 @@ function readyScan(t){const T=Math.floor(t/TF)*TF+TF;if(T-t>30||RDYP[T]||cool(T)
  for(const s of S.pairs){const x=P[s],r=x&&x.su;if(!r||!r.live||r.t+TF!==T||!r.dr||!S.drOn)continue;const h=r.dr,L2=lvl({k:'dr',lr:h.lr?1:0,bo:h.bo});if(!L2)continue;
   if(!B||L2>B.L2)B={s,d:h.d>0?'CALL':'PUT',L2,why:`Building on the forming candle at ${(+h.L).toFixed(x.pip||5)}`}}
  if(B)readySig(B.s,B.d,B.L2,T,B.why)}
-function closeConfirm(s,o){if(o.cfd)return;o.cfd=1;const x=P[s];let r=null;try{r=setupAt(x.k.slice(-400),x.pip||5)}catch(e){}
+function closeConfirm(s,o,k){if(o.cfd)return;o.cfd=1;const x=P[s];let r=null;try{r=setupAt((k||x.k).slice(-400),x.pip||5)}catch(e){}
  const st=r&&r.dr&&(r.dr.d>0?'CALL':'PUT')===o.dir?r.dr:null;if(st){o.cm=st.col?1:0;o.cs=st.cs;o.on=st.on?1:0;o.bo=st.bo||[];o.pb=st.pb?1:0;o.lr=st.lr?1:0}o.cf=st?1:0;saveTR();
  const w=o.dir==='CALL'?'BUY':'SELL',L2=lvl(o),sg=LVM[L2]+(L2===2?' SUPER STRONG':L2?' STRONG':''),end=hm(o.T+TF);
  if(st){cashSnd(L2===2?2:1);log(`✅ ${nice(s)} ${w} confirmed at the close · ${sg}`);toast(`✅ ${w} NOW ${nice(s)}`);notify(`✅ ${w} NOW · ${nice(s)}`,`${sg} confirmed on the closed candle · ${TFM}-minute trade, expiry ${end}`);
