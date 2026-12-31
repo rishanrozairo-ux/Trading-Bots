@@ -166,7 +166,7 @@ function log(s){LOG.unshift(hms(now())+' · '+s);LOG=LOG.slice(0,200);put('log',
 function toast(t){const el=$('#toast');el.textContent=t;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),4000)}
 
 /* ---------- settings ---------- */
-const S=Object.assign({pairs:ALL.slice(),lead:10,lrOn:true,drOn:true,pay:85,sound:true,popup:true,notif:false,tg:false,one:true,auto:false,aSet:'drc',aRound:false,stake:1,minp:70,maxn:20,maxl:6,aAll:true,hrOn:true,hrFrom:13,hrTo:17,cfm:true},get('cfg',{}));
+const S=Object.assign({pairs:ALL.slice(),lead:10,lrOn:true,drOn:true,pay:85,sound:true,popup:true,notif:false,tg:false,one:true,auto:false,aSet:'drc',aRound:false,stake:1,minp:70,maxn:20,maxl:6,aAll:true,hrOn:true,hrFrom:13,hrTo:17,cfm:true,gap:true},get('cfg',{}));
 const save=()=>put('cfg',S);
 if(S.aSet==='lr'){S.aSet='drs';put('cfg',S)}   // 💎 alone is no longer a signal
 if(!S.allV){S.pairs=ALL.slice();S.allV=1;save()}   // all pairs on (once, also for saved settings)
@@ -527,6 +527,13 @@ function scan(s){const x=P[s];if(!x||!x.f||x.k.length<NEED)return null;const age
 
 /* ---------- sound, notifications, Telegram ---------- */
 let actx=null;
+// ✅ BUY / SELL NOW: a cash-register 'ka-ching' (drawer rattle, then two bright bells); twice for 🔶🔥 super strong
+function cashSnd(n){if(S.sound)try{navigator.vibrate&&navigator.vibrate([80,40,80,40,500])}catch(e){}if(!S.sound||!actx)return;try{const A=actx;
+ for(let k=0;k<(n||1);k++){const t0=A.currentTime+k*.75,len=.16,buf=A.createBuffer(1,A.sampleRate*len,A.sampleRate),d=buf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*(1-i/d.length)*(i%900<450?1:.35);
+  const ns=A.createBufferSource(),nf=A.createBiquadFilter(),ng=A.createGain();ns.buffer=buf;nf.type='bandpass';nf.frequency.value=3200;nf.Q.value=.8;ng.gain.value=.5;ns.connect(nf);nf.connect(ng);ng.connect(A.destination);ns.start(t0);
+  [[2093,.12],[2637,.24]].forEach(([f,at])=>[1,2.76,5.4].forEach((m,j)=>{const o=A.createOscillator(),g=A.createGain(),t=t0+at;o.type='sine';o.frequency.value=f*m;g.gain.setValueAtTime(j?.06/j:.32,t);g.gain.exponentialRampToValueAtTime(.0008,t+(j?.35:1.1));o.connect(g);g.connect(A.destination);o.start(t);o.stop(t+1.15)}))}}catch(e){}}
+// ✖ NO TRADE: two low falling tones
+function noSnd(){if(S.sound)try{navigator.vibrate&&navigator.vibrate([400])}catch(e){}if(!S.sound||!actx)return;try{[[311,0],[233,.32]].forEach(([f,at])=>{const o=actx.createOscillator(),g=actx.createGain(),t=actx.currentTime+at;o.type='triangle';o.frequency.setValueAtTime(f,t);o.frequency.linearRampToValueAtTime(f*.85,t+.3);g.gain.setValueAtTime(.28,t);g.gain.exponentialRampToValueAtTime(.001,t+.34);o.connect(g);g.connect(actx.destination);o.start(t);o.stop(t+.36)})}catch(e){}}
 function bell(){if(S.sound&&actx)try{[[392,0],[784,.22],[587,.44],[784,.66],[1175,.95]].forEach(([v,at])=>{const o=actx.createOscillator(),g=actx.createGain(),t0=actx.currentTime+at;o.type='triangle';o.frequency.value=v;g.gain.setValueAtTime(.3,t0);g.gain.exponentialRampToValueAtTime(.001,t0+.45);o.connect(g);g.connect(actx.destination);o.start(t0);o.stop(t0+.47)})}catch(e){}
  if(S.sound)try{navigator.vibrate&&navigator.vibrate([300,100,300])}catch(e){}}
 function chime(){if(S.sound&&actx)try{[[988,0],[740,.2],[988,.4],[740,.6]].forEach(([v,at])=>{const o=actx.createOscillator(),g=actx.createGain(),t0=actx.currentTime+at;o.type='square';o.frequency.value=v;g.gain.setValueAtTime(.12,t0);g.gain.exponentialRampToValueAtTime(.001,t0+.3);o.connect(g);g.connect(actx.destination);o.start(t0);o.stop(t0+.32)})}catch(e){}
@@ -659,13 +666,16 @@ function evaluate(s){const x=P[s],r=scan(s);x.su=r;const T=x.f.t+TF;if(x.done===
 // 🔶🔥 SUPER STRONG (2+ boosts) first, then 🔶💎 STRONG (1 boost), then 🔶 colours ✓ + round, 🔶 colours ✓, 🔶 round, other 🔶 (ties: majors first). The others are recorded as skipped.
 const rank=o=>kOf(o)==='lr'?0:10+lvl(o)*200+(o.cm?40:0)+(o.on?20:0)+nBo(o);
 function pickSig(T){const C=TR.filter(o=>o.T===T&&o.al==null&&o.sk==null);if(!C.length)return;
- if(!S.one){for(const o of C){o.al=1;alertSig(o)}saveTR();return}
+ if(cool(T)){for(const o of C){o.sk=1;log(`⏭ ${nice(o.s)} ${o.dir} skipped: a trade is running on this candle (skip a candle after a signal)`)}saveTR();return}
+ const rp=S.cfm?RDYP[T]:null;
+ if(!S.one&&!S.cfm){for(const o of C){o.al=1;alertSig(o)}saveTR();return}
  const done=TR.some(o=>o.T===T&&o.al);const cur=TR.filter(o=>o.al&&o.T===T-TF).map(o=>o.s);
  const ord=(a,b)=>rank(b)-rank(a)||ALL.indexOf(a.s)-ALL.indexOf(b.s);
- const mine=C.filter(o=>cur.includes(o.s)).sort(ord),best=done?null:(mine[0]||C.slice().sort(ord)[0]);
- for(const o of C){if(o===best){o.al=1;if(mine[0]===o)o.cur=1}else{o.sk=1;log(`⏭ ${kOf(o)==='dr'?LVM[lvl(o)]:'💎'} ${nice(o.s)} ${o.dir} skipped: ${done?'a signal was already given for this candle':mine[0]===best?'priority to '+nice(best.s)+', the pair you are trading':'priority to the better set-up on '+nice(best.s)}`)}}
+ const mine=C.filter(o=>cur.includes(o.s)).sort(ord),best=done?null:rp?(C.find(o=>o.s===rp.s&&o.dir===rp.dir)||null):(mine[0]||C.slice().sort(ord)[0]);
+ for(const o of C){if(o===best){o.al=1;if(mine[0]===o)o.cur=1}else{o.sk=1;log(`⏭ ${kOf(o)==='dr'?LVM[lvl(o)]:'💎'} ${nice(o.s)} ${o.dir} skipped: ${done?'a signal was already given for this candle':rp?'GET READY was already given for '+nice(rp.s):mine[0]===best?'priority to '+nice(best.s)+', the pair you are trading':'priority to the better set-up on '+nice(best.s)}`)}}
  saveTR();if(best){log(`🔔 ${kOf(best)==='dr'?LVM[lvl(best)]:'💎'} ${nice(best.s)} ${best.dir} alerted${best.cur?' (same pair as the running trade)':C.length>1?` (best of ${C.length})`:''}`);alertSig(best)}}
 function onClose(s,c){if(S.cfm)for(const o of TR)if(o.s===s&&o.T===c.t+TF&&o.al&&!o.sk&&kOf(o)==='dr')try{closeConfirm(s,o)}catch(e){log('confirm error '+e.message)}
+ if(S.cfm){const rp=RDYP[c.t+TF];if(rp&&rp.s===s&&!rp.done){rp.done=1;if(!TR.some(o=>o.s===s&&o.T===c.t+TF&&o.al&&!o.sk))noTrade(s,rp.dir==='CALL'?'BUY':'SELL')}}
  for(const o of TR)if(o.s===s&&o.T===c.t+TF&&!o.ac)try{autoConfirm(s,o)}catch(e){log('auto error '+e.message)}
  for(const o of TR)if(o.s===s&&o.T===c.t&&!o.res){const mv=(c.c-c.o)*(o.dir==='CALL'?1:-1),dg=P[s].pip||5;
   Object.assign(o,{en:+c.o.toFixed(dg),ex:+c.c.toFixed(dg),res:mv>0?'win':mv<0?'loss':'draw'});saveTR();
@@ -677,25 +687,29 @@ let ovOn=null;
 // READY + CONFIRM AT CLOSE (S.cfm): the alert before the close is only a ⏳ GET READY. From 30 s before the close a
 // building 🔶💎 strong / 🔶🔥 super strong set-up on the forming candle sends GET READY too. The moment the candle closes,
 // the set-up is checked again on the closed candle: ✅ BUY NOW / SELL NOW if it held, ✖ NO TRADE if it did not.
-const RDY=new Set();
+const RDY=new Set(),RDYP={};
+// skip a candle after a signal: no new signal for the candle while the trade of the one before runs (NO TRADE frees it)
+const cool=T=>S.gap&&TR.some(o=>o.T===T-TF&&o.al&&!o.sk&&(S.cfm?o.cf!==0:true));
 function ovShow(cls,title,pair,dirH,info,o){if(!S.popup)return;ovOn=o;const ov=$('#ov');ov.classList.remove('lr','dr','su','rd','cf','nt');ov.classList.add(...cls.split(' '));$('#ovT').textContent=title;$('#ovP').textContent=pair;$('#ovD').innerHTML=dirH;$('#ovI').textContent=info;ov.classList.add('show')}
 const dirHTML=d=>d==='CALL'?'<span class="up-t">▲ BUY</span>':'<span class="dn-t">▼ SELL</span>';
-function readySig(s,dir,L2,T,why){const id=s+':'+T;if(RDY.has(id))return;RDY.add(id);const w=dir==='CALL'?'BUY':'SELL',sg=LVM[L2]+(L2===2?' SUPER STRONG':L2?' STRONG':'');
+function readySig(s,dir,L2,T,why){const id=s+':'+T;if(RDY.has(id)||RDYP[T]||cool(T))return;RDY.add(id);RDYP[T]={s,dir};const w=dir==='CALL'?'BUY':'SELL',sg=LVM[L2]+(L2===2?' SUPER STRONG':L2?' STRONG':'');
  chime();toast(`⏳ Get ready: ${sg} ${w} ${nice(s)}`);notify(`⏳ GET READY · ${w} ${nice(s)}`,`${sg} building · wait for the close at ${hm(T)} to confirm`);
  tgSend(`⏳ <b>GET READY</b> · ${sg}\n${dir==='CALL'?'🟢':'🔴'} <b>${w} ${nice(s)}</b>\n${why}\nWait for the candle to close at ${hm(T)}:00 MVT, then confirm`);
  ovShow('rd '+(L2===2?'su':L2?'lr':'dr'),'⏳ GET READY · '+sg,nice(s),dirHTML(dir),`${why} · confirm at the close, ${hm(T)}:00`,{T,ready:1})}
-function readyScan(t){const T=Math.floor(t/TF)*TF+TF;if(T-t>30)return;
+function readyScan(t){const T=Math.floor(t/TF)*TF+TF;if(T-t>30||RDYP[T]||cool(T))return;let B=null;
  for(const s of S.pairs){const x=P[s],r=x&&x.su;if(!r||!r.live||r.t+TF!==T||!r.dr||!S.drOn)continue;const h=r.dr,L2=lvl({k:'dr',lr:h.lr?1:0,bo:h.bo});if(!L2)continue;
-  readySig(s,h.d>0?'CALL':'PUT',L2,T,`Building on the forming candle at ${(+h.L).toFixed(x.pip||5)}`)}}
+  if(!B||L2>B.L2)B={s,d:h.d>0?'CALL':'PUT',L2,why:`Building on the forming candle at ${(+h.L).toFixed(x.pip||5)}`}}
+ if(B)readySig(B.s,B.d,B.L2,T,B.why)}
 function closeConfirm(s,o){if(o.cfd)return;o.cfd=1;const x=P[s];let r=null;try{r=setupAt(x.k.slice(-400),x.pip||5)}catch(e){}
  const st=r&&r.dr&&(r.dr.d>0?'CALL':'PUT')===o.dir?r.dr:null;if(st){o.cm=st.col?1:0;o.cs=st.cs;o.on=st.on?1:0;o.bo=st.bo||[];o.pb=st.pb?1:0;o.lr=st.lr?1:0}o.cf=st?1:0;saveTR();
  const w=o.dir==='CALL'?'BUY':'SELL',L2=lvl(o),sg=LVM[L2]+(L2===2?' SUPER STRONG':L2?' STRONG':''),end=hm(o.T+TF);
- if(st){if(L2===2)superSnd();else bell();log(`✅ ${nice(s)} ${w} confirmed at the close · ${sg}`);toast(`✅ ${w} NOW ${nice(s)}`);notify(`✅ ${w} NOW · ${nice(s)}`,`${sg} confirmed on the closed candle · ${TFM}-minute trade, expiry ${end}`);
+ if(st){cashSnd(L2===2?2:1);log(`✅ ${nice(s)} ${w} confirmed at the close · ${sg}`);toast(`✅ ${w} NOW ${nice(s)}`);notify(`✅ ${w} NOW · ${nice(s)}`,`${sg} confirmed on the closed candle · ${TFM}-minute trade, expiry ${end}`);
   tgSend(`✅ <b>CONFIRMED · ${w} NOW</b>\n${o.dir==='CALL'?'🟢':'🔴'} <b>${w} ${nice(s)}</b> · ${sg}${nBo(o)?' ('+boTxt(o)+')':''}\nCandle closed · ${TFM}-minute trade, expiry ${end}:00 MVT`);
   ovShow('cf '+(L2===2?'su':L2?'lr':'dr'),'✅ CONFIRMED · '+w+' NOW',nice(s),dirHTML(o.dir),`${sg} held on the closed candle · expiry ${end}:00`,o)}
- else{chime();log(`✖ ${nice(s)} ${w}: set-up gone at the close · no trade`);toast(`✖ No trade · ${nice(s)}`);notify(`✖ NO TRADE · ${nice(s)}`,'The set-up did not hold when the candle closed');
+ else noTrade(s,w)}
+function noTrade(s,w){{noSnd();log(`✖ ${nice(s)} ${w}: set-up gone at the close · no trade`);toast(`✖ No trade · ${nice(s)}`);notify(`✖ NO TRADE · ${nice(s)}`,'The set-up did not hold when the candle closed');
   tgSend(`✖️ <b>NO TRADE</b> · ${nice(s)} ${w}\nThe set-up did not hold when the candle closed`);
-  ovShow('nt','✖ NO TRADE',nice(s),'<span class="mut">—</span>','The set-up did not hold when the candle closed',{T:o.T,nt:1})}}
+  ovShow('nt','✖ NO TRADE',nice(s),'<span class="mut">—</span>','The set-up did not hold when the candle closed',{T:now(),nt:1})}}
 function alertSig(o){if(S.cfm&&kOf(o)==='dr'){readySig(o.s,o.dir,lvl(o),o.T,`Double rejection at ${o.L}${o.on?' (round)':''} · ${o.cs} ${o.cm?'✓':'✗'} colours`);return}const arr=o.dir==='CALL'?'▲ CALL':'▼ PUT',lv=o.dir==='CALL'?'support':'resistance';
  if(kOf(o)==='dr'){const L2=lvl(o),sg=LVM[L2]+(L2===2?' SUPER STRONG':L2?' STRONG':''),bt=boTxt(o);if(L2===2)superSnd();else if(L2)bell();else chime();toast(`${sg} ${arr} ${nice(o.s)}`);notify(`${sg} ${arr} ${nice(o.s)}`,`${L2?'Boosts: '+bt:'Double rejection'} · enter at ${hm(o.T)} MVT · ${TFM} min`);
   tgSend(`${L2===2?'🔶🔥🔥 <b>SUPER STRONG DOUBLE REJECTION</b> ('+bt+')':L2?'🔶💎 <b>STRONG DOUBLE REJECTION</b> ('+bt+')':'🔶 <b>DOUBLE REJECTION</b>'}${o.lr?'\nOn an earlier '+lv+' '+o.S+' + round number':''}\n${o.dir==='CALL'?'🟢':'🔴'} <b>${arr} ${nice(o.s)}</b>\nTwo candles rejected at ${o.L}${o.on?' (round)':''} · ${o.cs} ${o.cm?'✓ colours match':'✗ colours don\'t match'}\nEnter at ${hm(o.T)}:00 MVT · ${TFM}-minute trade`);
@@ -783,7 +797,7 @@ function settingsHTML(){const sl=(id,label,sub,min,max,step,val,unit='')=>`<div 
  return`<div id="setv"><h1>Settings</h1>
  <div class="lbl">SIGNAL</div><div class="card"><div class="set"><span>Timeframe<br><small class="mut">5m: signals for 5-minute trades (and the Deriv demo auto-trade). 1m: signals for 1-minute trades, signals only (Deriv\'s shortest forex trade is 15 min). Each keeps its own results. The page reloads.</small></span><span><button class="status toggle ${TF===300?'st-sig':'st-w'}" data-tf="300">5m</button> <button class="status toggle ${TF===60?'st-sig':'st-w'}" data-tf="60">1m</button></span></div><div class="set"><span>Final alert<br><small class="mut">Seconds before the ${TFM}m candle closes (the setup must still be there)</small></span><div class="chips" style="margin:0">${[10,20,30].map(v=>`<button data-lead="${v}" class="${S.lead===v?'on':''}">${v} s</button>`).join('')}</div></div>
   <p class="mut" style="font-size:12px;margin:6px 0 0">Setup: an earlier swing high or low from the last 120 five-minute candles (about 10 hours), sitting on a round number (a small gap is allowed: 15% of the round step or 0.3 of a normal candle), touched again with the candle turning away from it. Trade: the next 5m candle, in the turn's direction.</p></div>
- <div class="lbl">SET-UPS TO ALERT</div><div class="card">${tg('drOn','🔶 Double rejection','Two candles rejected at the same (nearest) line, any trend. Colours shown: PUT green→red, CALL red→green. Boosts: pin bar, doji, inverted hammer, engulfing, level + round')}${tg('cfm','⏳ Get ready + ✅ confirm at the close','The alert before the close becomes a GET READY, and a building 🔶💎 strong / 🔶🔥 super strong set-up sends GET READY from 30 s before the close. The moment the candle closes, the bot checks the set-up again on the closed candle: ✅ BUY NOW / SELL NOW if it held, ✖ NO TRADE if not. Results show both (Results → ✅ Confirmed at close).')}${tg('one','One signal per candle','Alert only one set-up for each 5-minute candle: the pair you are trading if it signals again, otherwise the best one (🔶🔥 super strong, then 🔶💎 strong, then colours ✓ + round, colours ✓, round). The others are still recorded, marked skipped. Auto-trade takes only the alerted one unless “Trade every signal” is on (Settings → Demo auto-trade).')}<p class="mut" style="font-size:12px;margin:6px 0 0">💎 Level + round number is no longer a signal on its own: it is one of the boosts. 1 boost (pin bar, doji, inverted hammer, engulfing, or level + round) = 🔶💎 STRONG: bell, purple pop-up. 2 or more = 🔶🔥 SUPER STRONG: its own sound, red-gold pulsing pop-up, Telegram SUPER STRONG with the boosts named, first priority.</p></div>
+ <div class="lbl">SET-UPS TO ALERT</div><div class="card">${tg('drOn','🔶 Double rejection','Two candles rejected at the same (nearest) line, any trend. Colours shown: PUT green→red, CALL red→green. Boosts: pin bar, doji, inverted hammer, engulfing, level + round')}${tg('cfm','⏳ Get ready + ✅ confirm at the close','The alert before the close becomes a GET READY, and a building 🔶💎 strong / 🔶🔥 super strong set-up sends GET READY from 30 s before the close. The moment the candle closes, the bot checks the set-up again on the closed candle: ✅ BUY NOW / SELL NOW if it held, ✖ NO TRADE if not. Only one GET READY per candle. Sounds: chime = get ready, cash register = BUY / SELL NOW, low wah-wah = NO TRADE. Results show both (Results → ✅ Confirmed at close).')}${tg('gap','Skip a candle after a signal','After a BUY / SELL, no new signal for the next candle while that trade runs. A NO TRADE does not skip.')}${tg('one','One signal per candle','Alert only one set-up for each 5-minute candle: the pair you are trading if it signals again, otherwise the best one (🔶🔥 super strong, then 🔶💎 strong, then colours ✓ + round, colours ✓, round). The others are still recorded, marked skipped. Auto-trade takes only the alerted one unless “Trade every signal” is on (Settings → Demo auto-trade).')}<p class="mut" style="font-size:12px;margin:6px 0 0">💎 Level + round number is no longer a signal on its own: it is one of the boosts. 1 boost (pin bar, doji, inverted hammer, engulfing, or level + round) = 🔶💎 STRONG: bell, purple pop-up. 2 or more = 🔶🔥 SUPER STRONG: its own sound, red-gold pulsing pop-up, Telegram SUPER STRONG with the boosts named, first priority.</p></div>
  ${autoSetHTML(tg,sl)}
  <div class="lbl">RESULTS</div><div class="card">${sl('pay','Payout used for break-even','% (Quotex live pairs often pay 80–90%)',60,95,1,S.pay,'%')}</div>
  <div class="lbl">ALERTS</div><div class="card">${tg('sound','Bell, chime and vibration','💎 bell · 🔶 chime')}${tg('popup','Big pop-up','On each alert')}${tg('notif','Browser notification','Shows even when this tab is in the background')}</div>
