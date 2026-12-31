@@ -86,6 +86,25 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:6px 4px;t
 #ov.su .box{border-color:#ff4d6d;background:linear-gradient(180deg,#5c1020,#1a0a0e);box-shadow:0 0 70px rgba(255,77,109,.6);animation:supulse 0.9s ease-in-out infinite alternate}#ov.su .tag{background:linear-gradient(90deg,#ff4d6d,#ffb703);color:#2a0008}
 @keyframes supulse{from{box-shadow:0 0 30px rgba(255,77,109,.4)}to{box-shadow:0 0 90px rgba(255,183,3,.75)}}
 .lrb.sub{border-color:#ff4d6d;background:linear-gradient(135deg,#7a1028,#2a0a12);color:#ffe0e6}.lrb.sub small{color:#ffb3c1}
+.abot,.abot *{animation-delay:var(--t,0s)!important}
+.abot .abSp.s2{animation-delay:calc(var(--t,0s) + .7s)!important}.abot .abSp.s3{animation-delay:calc(var(--t,0s) + 1.3s)!important}
+.abot{position:relative;overflow:hidden;display:flex;align-items:center;gap:10px;margin:10px 0;padding:10px 14px 10px 8px;border-radius:999px;
+ background:linear-gradient(135deg,#1e58e6 0%,#1440b8 45%,#0b2a86 100%);border:1px solid rgba(255,255,255,.35);
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.45),inset 0 -10px 24px rgba(0,10,60,.35),0 8px 24px rgba(10,40,140,.45)}
+.abot::before{content:'';position:absolute;inset:6px 18px auto 18px;height:38%;border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.28),rgba(255,255,255,0));pointer-events:none}
+.abot.ab-wait{background:linear-gradient(135deg,#2b4f9e,#1b3473 60%,#11214d)}
+.abot.ab-warn{background:linear-gradient(135deg,#a8641a,#6e3d0c 60%,#3d2206)}
+.abot.ab-stop{background:linear-gradient(135deg,#a8253a,#6b1222 60%,#3a0912)}
+.abot.ab-off{background:linear-gradient(135deg,#46505c,#2b3139 60%,#1a1e23)}
+.abot.ab-go{animation:abGlow 1.8s ease-in-out infinite alternate}@keyframes abGlow{from{box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 6px 18px rgba(10,40,140,.4)}to{box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 0 28px rgba(95,245,255,.65)}}
+.abTx{position:relative;min-width:0;color:#fff}.abM{font-weight:900;font-size:15px;letter-spacing:.2px;text-shadow:0 1px 6px rgba(0,0,0,.35)}.abS{font-size:12px;opacity:.9;margin-top:3px;line-height:1.35}
+.abot .rb{flex:none;filter:drop-shadow(0 4px 8px rgba(0,0,40,.45))}
+.abot.ab-go .rb,.abot.ab-wait .rb{animation:rbBob 2.4s ease-in-out infinite}@keyframes rbBob{50%{transform:translateY(-4px)}}
+.abot.ab-go .rbArm{transform-origin:84px 92px;animation:rbWave 1.2s ease-in-out infinite}@keyframes rbWave{50%{transform:rotate(-14deg)}}
+.abot .rbTip{animation:rbTip 1.4s ease-in-out infinite alternate}.abot.ab-off .rbTip{animation:none;opacity:.4}@keyframes rbTip{to{opacity:.35}}
+.abSp{position:absolute;color:rgba(255,255,255,.55);font-size:12px;pointer-events:none;animation:abTw 2.2s ease-in-out infinite}.abSp.s1{top:8px;right:16%}.abSp.s2{bottom:8px;right:6%;font-size:15px;animation-delay:.7s}.abSp.s3{top:14px;right:34%;font-size:9px;animation-delay:1.3s}
+@keyframes abTw{50%{opacity:.15;transform:scale(.7)}}
+.abot.ab-off .abSp,.abot.ab-stop .abSp{display:none}
 .apulse{animation:apulse 1.6s ease-in-out infinite alternate}@keyframes apulse{from{box-shadow:0 0 0 rgba(47,211,160,0)}to{box-shadow:0 0 18px rgba(47,211,160,.55)}}
 .lrb.drb{border-color:#ff9f43;background:linear-gradient(135deg,#5a3200,#2a1600);color:#ffe2c2}.lrb.drb small{color:#ffc98f}
 @keyframes drg{from{box-shadow:0 0 6px #ff9f43}to{box-shadow:0 0 22px #ffc98f}}
@@ -553,18 +572,37 @@ async function connectDeriv(){try{ACC=await loadAccounts();const dm=ACC.filter(x
  catch(e){log('Deriv connect failed: '+e.message);toast('Connect failed: '+e.message.slice(0,80))}}
 const killed=()=>get('kill',false);
 // always-visible auto-trade status (Scanner screen)
+// the robot's face for each state: happy (trading), sleepy (waiting), worried (not connected / limit), stopped (X eyes), off (dark visor)
+function robotSVG(m){const glow={go:'#5ff5ff',wait:'#8fb8ff',warn:'#ffcf5a',stop:'#ff6b7a',off:'#5c6b7a'}[m],
+ eyes=m==='go'?`<path d="M38 50q6-7 12 0M62 50q6-7 12 0" stroke="${glow}" stroke-width="4" fill="none" stroke-linecap="round"/><path d="M48 62q8 7 16 0" stroke="${glow}" stroke-width="3.5" fill="none" stroke-linecap="round"/>`
+ :m==='wait'?`<path d="M37 52h13M62 52h13" stroke="${glow}" stroke-width="4" stroke-linecap="round"/><path d="M50 63h12" stroke="${glow}" stroke-width="3" stroke-linecap="round"/><text x="80" y="38" fill="${glow}" font-size="11" font-weight="900" font-family="sans-serif">z</text><text x="88" y="29" fill="${glow}" font-size="8" font-weight="900" font-family="sans-serif">z</text>`
+ :m==='warn'?`<circle cx="44" cy="51" r="4.5" fill="${glow}"/><circle cx="68" cy="51" r="4.5" fill="${glow}"/><path d="M38 42l10 3M74 42l-10 3" stroke="${glow}" stroke-width="3" stroke-linecap="round"/><path d="M49 65q7-5 14 0" stroke="${glow}" stroke-width="3" fill="none" stroke-linecap="round"/>`
+ :m==='stop'?`<path d="M39 46l10 10M49 46l-10 10M63 46l10 10M73 46l-10 10" stroke="${glow}" stroke-width="4" stroke-linecap="round"/><path d="M49 65q7-5 14 0" stroke="${glow}" stroke-width="3" fill="none" stroke-linecap="round"/>`
+ :`<path d="M38 52h12M62 52h12" stroke="${glow}" stroke-width="3" stroke-linecap="round" opacity=".7"/>`;
+ return`<svg class="rb" viewBox="0 0 112 112" width="84" height="84" aria-hidden="true"><defs>
+  <radialGradient id="rbH${m}" cx="40%" cy="30%" r="80%"><stop offset="0" stop-color="#ffffff"/><stop offset=".7" stop-color="#e4ecf7"/><stop offset="1" stop-color="#b9c8dc"/></radialGradient>
+  <linearGradient id="rbV${m}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b3f9e"/><stop offset="1" stop-color="#0a1f5c"/></linearGradient></defs>
+  <g class="rbAnt"><line x1="34" y1="26" x2="27" y2="8" stroke="#cfdaea" stroke-width="3"/><line x1="78" y1="26" x2="85" y2="8" stroke="#cfdaea" stroke-width="3"/><circle cx="27" cy="7" r="4" fill="${glow}" class="rbTip"/><circle cx="85" cy="7" r="4" fill="${glow}" class="rbTip"/></g>
+  <rect x="14" y="40" width="10" height="24" rx="5" fill="#2f6fe0"/><rect x="88" y="40" width="10" height="24" rx="5" fill="#2f6fe0"/>
+  <rect x="20" y="22" width="72" height="62" rx="28" fill="url(#rbH${m})"/>
+  <rect x="28" y="32" width="56" height="42" rx="18" fill="url(#rbV${m})"/>
+  <rect x="28" y="32" width="56" height="42" rx="18" fill="none" stroke="${glow}" stroke-opacity=".45" stroke-width="1.5"/>
+  ${eyes}
+  <path d="M36 88q20 10 40 0v14q-20 8-40 0z" fill="#e4ecf7"/><rect x="48" y="90" width="16" height="6" rx="3" fill="#2f6fe0"/>
+  <g class="rbArm"><path d="M84 92q14-4 18-18" stroke="#e4ecf7" stroke-width="8" fill="none" stroke-linecap="round"/><circle cx="102" cy="72" r="6" fill="#ffffff"/></g></svg>`}
+// always-visible auto-trade status (Scanner screen), with the robot
 function autoBar(){const a=acct(),T=aToday(),run=AT.filter(y=>!y.res).length,w=T.filter(y=>y.res==='win').length,l=T.filter(y=>y.res==='loss').length,pl=T.reduce((x,y)=>x+(+y.pl||0),0);
  const SET={dss:'🔶🔥 super only',drs:'🔶💎 strong + super',drc:'🔶 colours ✓',dr:'🔶 all'}[S.aSet]||S.aSet,t=now();
- const box=(bg,bd,col,main,sub,cls)=>`<div class="card ${cls||''}" style="background:${bg};border:2px solid ${bd};color:${col};padding:10px 12px;margin:8px 0"><div style="font-weight:900;font-size:16px">${main}</div><div style="font-size:12px;margin-top:3px;opacity:.9">${sub}</div></div>`;
- if(!S.auto)return box('#1d2125','#4a5560','#c9d3da','🤖 Auto-trade OFF','Signals only. Turn it on in Settings → Demo auto-trade.');
- if(killed())return box('#3a0d10','#ff4d5a','#ffd5d8','🛑 Auto-trade STOPPED · kill switch on','Re-arm it in Settings to trade again.');
- if(!a)return box('#3a2a00','#ffb74a','#ffe3b0','⚠ Auto-trade ON · Deriv NOT connected','No trades can be placed. Settings → Deriv connection → Connect.');
- if(a.type!=='demo')return box('#3a0d10','#ff4d5a','#ffd5d8','⛔ Real account selected · no trades','Auto-trade works on DEMO accounts only. Pick your demo account in Settings.');
+ const box=(m,main,sub)=>`<div class="abot ab-${m}" style="--t:-${(Date.now()/1000%3600).toFixed(2)}s"><span class="abSp s1">✦</span><span class="abSp s2">✧</span><span class="abSp s3">✦</span>${robotSVG(m)}<div class="abTx"><div class="abM">${main}</div><div class="abS">${sub}</div></div></div>`;
+ if(!S.auto)return box('off','Auto-trade OFF','Signals only. Turn it on in Settings → Demo auto-trade.');
+ if(killed())return box('stop','Auto-trade STOPPED · kill switch on','Re-arm it in Settings to trade again.');
+ if(!a)return box('warn','Auto-trade ON · Deriv NOT connected','No trades can be placed. Settings → Deriv connection → Connect.');
+ if(a.type!=='demo')return box('stop','Real account selected · no trades','Auto-trade works on DEMO accounts only. Pick your demo account in Settings.');
  const lim=S.maxl>0&&l>=S.maxl?`${S.maxl} losses today: stopped for today`:T.length>=S.maxn?`${S.maxn} trades today: stopped for today`:'';
- const st=lim?'⏸ '+lim:fxShut(t)?'⏸ Deriv forex closed now (21:00–23:59 GMT / weekend)':!inHours(t)?`⏸ waiting: trades only ${hh(S.hrFrom)}–${hh(S.hrTo)} MVT`:`▶ TRADING NOW${S.hrOn?' until '+hh(S.hrTo)+' MVT':''}`;
+ const st=lim?'⏸ '+lim:fxShut(t)?'⏸ Deriv forex closed now (21:00–23:59 GMT / weekend)':!inHours(t)?`⏸ Waiting: trades only ${hh(S.hrFrom)}–${hh(S.hrTo)} MVT`:`▶ TRADING NOW${S.hrOn?' until '+hh(S.hrTo)+' MVT':''}`;
  const live=!lim&&!fxShut(t)&&inHours(t),b=typeof bal!=='undefined'?bal:null;
- return box(live?'linear-gradient(135deg,#06402f,#0b2a20)':'#0d2a33',live?'#2fd3a0':'#4aa3ff',live?'#d6fff0':'#d5ecff',`🤖 AUTO-TRADE ON · DEMO ${esc(a.id)} · ${st}`,
-  `${SET}${S.aAll?' · every signal':' · alerted signal only'} · $${S.stake} a trade, 15 min · today ${T.length} trade${T.length===1?'':'s'}${w+l?` · ${w}W ${l}L · ${pl>=0?'+':''}${pl.toFixed(2)} ${esc(a.cur||'')}`:''}${run?` · ${run} running`:''}${b!=null?` · balance ${(+b).toFixed(2)}`:''}`,live?'apulse':'')}
+ return box(live?'go':lim?'warn':'wait',`AUTO-TRADE ON · ${st}`,
+  `DEMO ${esc(a.id)} · ${SET}${S.aAll?' · every signal':' · alerted signal only'} · $${S.stake} a trade, 15 min<br>Today ${T.length} trade${T.length===1?'':'s'}${w+l?` · ${w}W ${l}L · ${pl>=0?'+':''}${pl.toFixed(2)} ${esc(a.cur||'')}`:''}${run?` · ${run} running`:''}${b!=null?` · balance ${(+b).toFixed(2)}`:''}`)}
 // Deriv sells no forex contract under 5 hours from 21:00 to 23:59 GMT (02:00–04:59 MVT); forex is shut at the weekend
 // auto-trade hours in Maldives time (MVT = UTC+5); from > to runs past midnight
 const inHours=t=>{if(!S.hrOn)return true;const h=(new Date(t*1000).getUTCHours()+5)%24,a=+S.hrFrom,b=+S.hrTo;return a===b?true:a<b?h>=a&&h<b:h>=a||h<b};
