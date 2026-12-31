@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.22.0
+// @version      2.22.1
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -1410,7 +1410,8 @@
   // channel alert sounds, also when this window is behind another: OPEN two beeps, PROCEED three rising, SKIP one low
   let chAC = null;
   // 2.22.0 VOICE CALL (Score and Manual modes): a male voice says the final call. 94%+ 'Buy strong' / 'Sell strong',
-  // 85%+ 'Buy' / 'Sell'; under 85% Score mode stays silent and Manual says 'No trade'. Once per signal.
+  // 85%+ 'Buy' / 'Sell'; under 85% Score mode stays silent. Manual (2.22.1) follows the card: GO = 'Buy' / 'Sell'
+  // ('strong' at 94%+), NO GO = 'No trade'. Once per signal.
   const said = new Set();
   function maleVoice() {
     if (typeof speechSynthesis === 'undefined') return null;
@@ -1424,7 +1425,9 @@
   function sayCall(id, d, pct, man) {
     if (said.has(id)) return; said.add(id);
     const w = d > 0 ? 'Buy' : 'Sell';
-    if (pct != null && pct >= STRONG) say(w + ' strong'); else if (pct != null && pct >= 85) say(w); else if (man) say('No trade');
+    if (man === 'no') return say('No trade');   // Manual: the voice says what the card says
+    if (man === 'go') return say(pct != null && pct >= STRONG ? w + ' strong' : w);
+    if (pct != null && pct >= STRONG) say(w + ' strong'); else if (pct != null && pct >= 85) say(w);
   }
   if (typeof speechSynthesis !== 'undefined') try { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices(); } catch (e) {}
   function chBeep(id, kind) {
@@ -1615,7 +1618,7 @@
       man.frozen = true; if (kind !== 'wait') chBeep(man.id + ':final', kind);
       const rec = { id: man.id, a: man.a, dir: man.dir, T: man.T, exp: man.exp, pay: man.pay, gl: glTag(man.a, man.dir), glv: (G0 => G0 && G0.out ? { out: G0.out, live: G0.live, sec: Math.floor(qNow() % 60), at: qNow() } : null)(glance(man.a)), src: man.src || null, lv: man.lv, ok: r.wait ? null : r.ok, chk: r.wait ? [] : r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k) };
       manl.unshift(rec); manSave();
-      if (!r.wait) try { const S1 = scoreOf(rec.chk, rec.gl); sayCall(rec.id, man.dir, S1 ? S1.pct : null, true); } catch (e) {}   // 2.22.0
+      if (!r.wait) try { const S1 = scoreOf(rec.chk, rec.gl); sayCall(rec.id, man.dir, S1 ? S1.pct : null, r.ok ? 'go' : 'no'); } catch (e) {}   // 2.22.1: Manual speaks the card's GO / NO GO
       chTrack[man.id] = { x: { id: man.id, T: man.T, exp: man.exp, dir: man.dir }, n: man.a, lastQ: a.px, man: true };
     }
   }
@@ -2580,7 +2583,7 @@
       <div id="mano" style="display:none"></div>
     </div>
     <div id="card" style="margin-top:6px;zoom:.6"></div>
-      <div style="margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">Score level (📊 Score mode)<select id="scAl" style="width:auto"><option value="0">Off</option><option value="75">75% and up</option><option value="80">80% and up</option><option value="85">85% and up</option><option value="90">90% and up</option></select></label><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8;margin-top:4px">Final alert<select id="scS" style="width:auto"><option value="10">10 s before the candle</option><option value="7">7 s before</option><option value="5">5 s before</option><option value="0">At candle close (Score + Manual)</option></select></label><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8;margin-top:4px"><input type="checkbox" id="vc" style="width:auto"> 🔊 Voice call (male): "Buy strong" / "Sell strong" at 94%+, "Buy" / "Sell" at 85%+</label><div class="m">At candle close: the final call comes the moment the candle before your trade closes, read on that closed candle. Enter at once and use Quotex's <b>time</b> setting (expiry at the end of that candle), not the 1:00 duration. Manual mode then also answers at the close (otherwise 5 s before). <button id="vct" style="width:auto;padding:2px 8px">Test voice</button></div>
+      <div style="margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">Score level (📊 Score mode)<select id="scAl" style="width:auto"><option value="0">Off</option><option value="75">75% and up</option><option value="80">80% and up</option><option value="85">85% and up</option><option value="90">90% and up</option></select></label><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8;margin-top:4px">Final alert<select id="scS" style="width:auto"><option value="10">10 s before the candle</option><option value="7">7 s before</option><option value="5">5 s before</option><option value="0">At candle close (Score + Manual)</option></select></label><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8;margin-top:4px"><input type="checkbox" id="vc" style="width:auto"> 🔊 Voice call (male): Score mode "Buy strong" / "Sell strong" at 94%+, "Buy" / "Sell" at 85%+; Manual says what the card says (GO = Buy / Sell, strong at 94%+; NO GO = No trade)</label><div class="m">At candle close: the final call comes the moment the candle before your trade closes, read on that closed candle. Enter at once and use Quotex's <b>time</b> setting (expiry at the end of that candle), not the 1:00 duration. Manual mode then also answers at the close (otherwise 5 s before). <button id="vct" style="width:auto;padding:2px 8px">Test voice</button></div>
       <div class="m" id="scst"></div><div class="m" id="tmst" style="margin-top:4px"></div><div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px;align-items:center"><span class="m" style="width:100%">Glance roles (tap to switch · Support counts in the score, Warn only warns):</span><span id="glroles" style="display:contents"></span><span class="m" style="width:100%;margin-top:4px">Bad-signal filters:</span><button data-scf="ga"></button><button data-scf="nw"></button><button data-scf="pa"></button><button data-scf="cr"></button></div><div class="m" id="scfr" style="white-space:pre-line"></div></div>
       <div id="tpw" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">⚡ Trend pause · 15s (Binodex)<select id="tpS" style="width:auto"><option value="0">Off</option><option value="30">On · 30s trades</option><option value="15">On · 15s trades</option></select></label>
       <div class="m">Quick trend, then one candle against it with a wick on the trend side: signal at its close, trade the trend. 1m trend must agree. Open the pair on Binodex's <b>15s</b> chart. Demo first.</div><div class="m" id="tpst"></div></div>
