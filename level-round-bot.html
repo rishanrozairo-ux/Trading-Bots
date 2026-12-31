@@ -141,7 +141,7 @@ function log(s){LOG.unshift(hms(now())+' · '+s);LOG=LOG.slice(0,200);put('log',
 function toast(t){const el=$('#toast');el.textContent=t;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),4000)}
 
 /* ---------- settings ---------- */
-const S=Object.assign({pairs:ALL.slice(),lead:10,lrOn:true,drOn:true,pay:85,sound:true,popup:true,notif:false,tg:false,one:true,auto:false,aSet:'drc',aRound:false,stake:1,minp:70,maxn:20,maxl:6},get('cfg',{}));
+const S=Object.assign({pairs:ALL.slice(),lead:10,lrOn:true,drOn:true,pay:85,sound:true,popup:true,notif:false,tg:false,one:true,auto:false,aSet:'drc',aRound:false,stake:1,minp:70,maxn:20,maxl:6,hrOn:true,hrFrom:13,hrTo:17},get('cfg',{}));
 const save=()=>put('cfg',S);
 if(S.aSet==='lr'){S.aSet='drs';put('cfg',S)}   // 💎 alone is no longer a signal
 if(!S.allV){S.pairs=ALL.slice();S.allV=1;save()}   // all pairs on (once, also for saved settings)
@@ -533,6 +533,9 @@ async function connectDeriv(){try{ACC=await loadAccounts();const dm=ACC.filter(x
  catch(e){log('Deriv connect failed: '+e.message);toast('Connect failed: '+e.message.slice(0,80))}}
 const killed=()=>get('kill',false);
 // Deriv sells no forex contract under 5 hours from 21:00 to 23:59 GMT (02:00–04:59 MVT); forex is shut at the weekend
+// auto-trade hours in Maldives time (MVT = UTC+5); from > to runs past midnight
+const inHours=t=>{if(!S.hrOn)return true;const h=(new Date(t*1000).getUTCHours()+5)%24,a=+S.hrFrom,b=+S.hrTo;return a===b?true:a<b?h>=a&&h<b:h>=a||h<b};
+const hh=v=>String(+v%24).padStart(2,'0')+':00';
 const fxShut=t=>{const d=new Date(t*1000),h=d.getUTCHours(),w=d.getUTCDay();return h>=21||w===6||(w===0)};
 const aWants=o=>kOf(o)==='dr'&&(S.aSet==='drs'?!!o.lr:(S.aSet==='dr'||(S.aSet==='drc'&&o.cm))&&(!S.aRound||o.on));
 const aToday=()=>{const d=dayM(now());return AT.filter(x=>dayM(x.t)===d&&x.res!=='none')};
@@ -545,6 +548,7 @@ function autoConfirm(s,o){if(!S.auto||o.ac)return;o.ac=1;if(o.sk){log(`🤖 ${ni
  if(!aWants(o)){log(`🤖 ${tag}: confirmed, but not a set-up chosen for auto-trade (${kOf(o)==='dr'?(o.cm?'colours ✓':'colours ✗')+(o.on?' · round':' · not round'):'💎'}) · no trade`);return}
  let why='';const a=acct(),T=aToday();
  if(killed())why='kill switch on';else if(!a)why='Deriv not connected';else if(a.type!=='demo')why='only DEMO accounts are allowed';
+ else if(!inHours(now()))why=`outside your trading hours (${hh(S.hrFrom)}–${hh(S.hrTo)} MVT)`;
  else if(fxShut(now()))why='Deriv sells no 15-min forex contracts now (21:00–23:59 GMT or weekend)';
  else if(AT.some(y=>y.s===s&&!y.res))why='a trade is still running on this pair';
  else if(T.length>=S.maxn)why=`${S.maxn} trades already today`;else if(S.maxl>0&&T.filter(y=>y.res==='loss').length>=S.maxl)why=`${S.maxl} losses already today`;
@@ -665,6 +669,7 @@ function autoSetHTML(tg,sl){const a=acct(),dm=ACC.filter(x=>x.account_type==='de
   <div class="set" style="display:block"><span>Which signals</span><div class="chips" style="margin:6px 0 0">${[['drs','🔶💎 strong only'],['drc','🔶 colours ✓'],['dr','🔶 all']].map(([k,l])=>`<button data-aset="${k}" class="${S.aSet===k?'on':''}">${l}</button>`).join('')}</div></div>
   ${S.aSet!=='drs'?tg('aRound','🔶 only on a round price','Fewer trades (about 1–2 a day across 25 pairs)'):''}
   ${sl('stake','Stake per trade','$ (demo money)',1,20,1,S.stake,'')}${sl('minp','Skip if payout under','%',50,95,1,S.minp,'%')}${sl('maxn','Max trades a day','',1,60,1,S.maxn,'')}${sl('maxl','Stop after losses a day','0 = no limit',0,20,1,S.maxl,'')}
+  ${tg('hrOn','Trade only in my hours','Maldives time (MVT). Signals outside these hours still alert, with no trade.')}${S.hrOn?sl('hrFrom','From','hour, MVT',0,23,1,S.hrFrom,':00')+sl('hrTo','Until','hour, MVT (trades start before this)',1,24,1,S.hrTo,':00'):''}
   <p class="mut" style="font-size:12px;margin:6px 0 0">Also skipped: a pair that already has a trade running, and 21:00–23:59 GMT (02:00–04:59 MVT) and weekends, when Deriv sells no 15-minute forex contracts. Backtest on a year of real 5m data: 🔶 colours ✓ won 50.4% at 15 minutes; break-even is about 54–56%.</p></div>
  <div class="lbl">DERIV CONNECTION</div><div class="card">
   <div class="set" style="display:block"><span>App ID<br><small class="mut">From Deriv's API dashboard</small></span><input class="txt" id="appid" inputmode="numeric" value="${esc(get('appid',''))}" placeholder="your Deriv App ID"></div>
@@ -729,7 +734,7 @@ document.addEventListener('click',e=>{const T=e.target;
  const rk=T.closest('[data-rk]');if(rk){resK=rk.dataset.rk;redraw();return}
  const ld=T.closest('[data-lead]');if(ld){S.lead=+ld.dataset.lead;save();redraw();return}
  const tg=T.closest('[data-tg]');if(tg){const k=tg.dataset.tg;S[k]=!S[k];save();tg.textContent=S[k]?'ON':'OFF';tg.className='status toggle '+(S[k]?'st-sig':'st-w');
-  if(k==='notif'&&S[k]&&'Notification'in window&&Notification.permission!=='granted')Notification.requestPermission();return}
+  if(k==='notif'&&S[k]&&'Notification'in window&&Notification.permission!=='granted')Notification.requestPermission();if(k==='hrOn')redraw();return}
  if(T.id==='tgsave'){const tv=$('#tgtok').value.trim();if(tv)put('tgtok',tv);put('tgchat',$('#tgchat').value.trim());if(!get('tgtok','')||!get('tgchat','')){toast('Enter the token and chat ID first');return}
   const was=S.tg;S.tg=true;tgSend('✅ Double Rejection Bot connected');S.tg=was;toast('Test message sent');redraw();return}
  const as=T.closest('[data-aset]');if(as){S.aSet=as.dataset.aset;save();redraw();return}
