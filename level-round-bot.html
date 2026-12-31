@@ -86,6 +86,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:6px 4px;t
 #ov.su .box{border-color:#ff4d6d;background:linear-gradient(180deg,#5c1020,#1a0a0e);box-shadow:0 0 70px rgba(255,77,109,.6);animation:supulse 0.9s ease-in-out infinite alternate}#ov.su .tag{background:linear-gradient(90deg,#ff4d6d,#ffb703);color:#2a0008}
 @keyframes supulse{from{box-shadow:0 0 30px rgba(255,77,109,.4)}to{box-shadow:0 0 90px rgba(255,183,3,.75)}}
 .lrb.sub{border-color:#ff4d6d;background:linear-gradient(135deg,#7a1028,#2a0a12);color:#ffe0e6}.lrb.sub small{color:#ffb3c1}
+.apulse{animation:apulse 1.6s ease-in-out infinite alternate}@keyframes apulse{from{box-shadow:0 0 0 rgba(47,211,160,0)}to{box-shadow:0 0 18px rgba(47,211,160,.55)}}
 .lrb.drb{border-color:#ff9f43;background:linear-gradient(135deg,#5a3200,#2a1600);color:#ffe2c2}.lrb.drb small{color:#ffc98f}
 @keyframes drg{from{box-shadow:0 0 6px #ff9f43}to{box-shadow:0 0 22px #ffc98f}}
 @keyframes lrg{from{box-shadow:0 0 6px #c77dff}to{box-shadow:0 0 22px #e0aaff}}
@@ -551,6 +552,19 @@ async function connectDeriv(){try{ACC=await loadAccounts();const dm=ACC.filter(x
   const a=ACC.find(x=>String(x.account_id)===String(accSel));bal=a?a.balance:null;log('Connected to Deriv: '+dm.length+' demo account(s)'+(dm.length?'':' · no demo account found'));toast(dm.length?'Connected to Deriv demo':'No demo account on this token');redraw()}
  catch(e){log('Deriv connect failed: '+e.message);toast('Connect failed: '+e.message.slice(0,80))}}
 const killed=()=>get('kill',false);
+// always-visible auto-trade status (Scanner screen)
+function autoBar(){const a=acct(),T=aToday(),run=AT.filter(y=>!y.res).length,w=T.filter(y=>y.res==='win').length,l=T.filter(y=>y.res==='loss').length,pl=T.reduce((x,y)=>x+(+y.pl||0),0);
+ const SET={dss:'🔶🔥 super only',drs:'🔶💎 strong + super',drc:'🔶 colours ✓',dr:'🔶 all'}[S.aSet]||S.aSet,t=now();
+ const box=(bg,bd,col,main,sub,cls)=>`<div class="card ${cls||''}" style="background:${bg};border:2px solid ${bd};color:${col};padding:10px 12px;margin:8px 0"><div style="font-weight:900;font-size:16px">${main}</div><div style="font-size:12px;margin-top:3px;opacity:.9">${sub}</div></div>`;
+ if(!S.auto)return box('#1d2125','#4a5560','#c9d3da','🤖 Auto-trade OFF','Signals only. Turn it on in Settings → Demo auto-trade.');
+ if(killed())return box('#3a0d10','#ff4d5a','#ffd5d8','🛑 Auto-trade STOPPED · kill switch on','Re-arm it in Settings to trade again.');
+ if(!a)return box('#3a2a00','#ffb74a','#ffe3b0','⚠ Auto-trade ON · Deriv NOT connected','No trades can be placed. Settings → Deriv connection → Connect.');
+ if(a.type!=='demo')return box('#3a0d10','#ff4d5a','#ffd5d8','⛔ Real account selected · no trades','Auto-trade works on DEMO accounts only. Pick your demo account in Settings.');
+ const lim=S.maxl>0&&l>=S.maxl?`${S.maxl} losses today: stopped for today`:T.length>=S.maxn?`${S.maxn} trades today: stopped for today`:'';
+ const st=lim?'⏸ '+lim:fxShut(t)?'⏸ Deriv forex closed now (21:00–23:59 GMT / weekend)':!inHours(t)?`⏸ waiting: trades only ${hh(S.hrFrom)}–${hh(S.hrTo)} MVT`:`▶ TRADING NOW${S.hrOn?' until '+hh(S.hrTo)+' MVT':''}`;
+ const live=!lim&&!fxShut(t)&&inHours(t),b=typeof bal!=='undefined'?bal:null;
+ return box(live?'linear-gradient(135deg,#06402f,#0b2a20)':'#0d2a33',live?'#2fd3a0':'#4aa3ff',live?'#d6fff0':'#d5ecff',`🤖 AUTO-TRADE ON · DEMO ${esc(a.id)} · ${st}`,
+  `${SET}${S.aAll?' · every signal':' · alerted signal only'} · $${S.stake} a trade, 15 min · today ${T.length} trade${T.length===1?'':'s'}${w+l?` · ${w}W ${l}L · ${pl>=0?'+':''}${pl.toFixed(2)} ${esc(a.cur||'')}`:''}${run?` · ${run} running`:''}${b!=null?` · balance ${(+b).toFixed(2)}`:''}`,live?'apulse':'')}
 // Deriv sells no forex contract under 5 hours from 21:00 to 23:59 GMT (02:00–04:59 MVT); forex is shut at the weekend
 // auto-trade hours in Maldives time (MVT = UTC+5); from > to runs past midnight
 const inHours=t=>{if(!S.hrOn)return true;const h=(new Date(t*1000).getUTCHours()+5)%24,a=+S.hrFrom,b=+S.hrTo;return a===b?true:a<b?h>=a&&h<b:h>=a||h<b};
@@ -656,7 +670,7 @@ function pairCard(s){const x=P[s];if(!x)return'';
  return`<div class="card${h||run?' lrhot':''}" data-d="${esc(s)}"><div class="row">${logo(s,run?run.dir:h?(h.d>0?'CALL':'PUT'):null)}<div><div class="pair">${nice(s)}</div><div style="font-size:12px">${st}</div></div><div class="conf"><div class="price mut">${pxOf(x)}</div></div></div>`+
   `<div style="margin-top:6px">${pl('Swing level',!!sw,sw?(sw.d>0?'▲':'▼')+' '+sw.L.toFixed(x.pip||5):'–')}${pl('Round number',!!rn,rn?(rn.d>0?'▲':'▼')+' '+rn.L.toFixed(x.pip||5):'–')}${pl('Double rejection',!!dr,dr?(dr.d>0?'▲':'▼')+' '+(+dr.L).toFixed(x.pip||5):'–')}</div>${banner(s,x,'dr')}</div>`}
 function scanHTML(){const ps=S.pairs.filter(s=>P[s]).sort((a,c)=>((P[c].su&&P[c].su.dr)?1:0)-((P[a].su&&P[a].su.dr)?1:0)),tb=statBlock(todayL());
- return`<h1>Scanner</h1><div class="sub"><span class="status st-re">🔶 Double rejection · 💎 strong (1 boost) · 🔥 super (2+) · 5m</span><span>Today ${tb.w}W ${tb.l}L</span></div>`+
+ return`<h1>Scanner</h1><div class="sub"><span class="status st-re">🔶 Double rejection · 💎 strong (1 boost) · 🔥 super (2+) · 5m</span><span>Today ${tb.w}W ${tb.l}L</span></div>`+autoBar()+
   `<div class="lbl">EACH PAIR'S 5-MINUTE CHART</div>`+
   (!S.pairs.length?'<div class="card empty">No pairs chosen. Pick some in the Pairs tab.</div>':!pubOK?'<div class="card empty">Connecting to Deriv\'s price feed…</div>':ps.map(pairCard).join(''))+
   `<p class="disc">Signals only: you place the 5-minute trade on Quotex yourself. The setup is read on the forming candle from its half-way point; the alert fires only if it is still there ${S.lead} s before the candle closes. Results are measured on Deriv's next 5m candle, which is close to Quotex's live pairs but not identical.</p>`}
