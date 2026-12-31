@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.21.0
+// @version      2.22.0
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -535,6 +535,7 @@
     a.k[P].push(f); if (a.k[P].length > 800) a.k[P].shift();
     if (P === 60) recAdd(name, f, 'tick');
     saveCache(name, P); recalc(name, P);
+    if (P === 60 && cfg.mode === 'score' && +cfg.scAl && scS() === 0) try { scFinal(name, f.t + 60, 0); } catch (e) {}   // 2.22.0
     if (SPS().includes(P)) onCloseSig(name, P);
     if (P === 15 && BDX) try { tpClose(name); } catch (e) {}
   }
@@ -1408,6 +1409,24 @@
   }
   // channel alert sounds, also when this window is behind another: OPEN two beeps, PROCEED three rising, SKIP one low
   let chAC = null;
+  // 2.22.0 VOICE CALL (Score and Manual modes): a male voice says the final call. 94%+ 'Buy strong' / 'Sell strong',
+  // 85%+ 'Buy' / 'Sell'; under 85% Score mode stays silent and Manual says 'No trade'. Once per signal.
+  const said = new Set();
+  function maleVoice() {
+    if (typeof speechSynthesis === 'undefined') return null;
+    const V = speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang)), F = /female|zira|samantha|susan|hazel|karen|victoria|moira|tessa|fiona|serena|libby|sonia|aria|jenny|catherine|kate|emma|amy|joanna|salli|kimberly|ivy/i;
+    return V.find(v => /\bmale\b/i.test(v.name)) || V.find(v => /david|mark|daniel|alex|fred|george|james|guy|ryan|thomas|aaron|arthur|oliver|rishi|brian|matthew|justin|joey|eric|christopher|roger|steffan/i.test(v.name) && !F.test(v.name)) || null;
+  }
+  function say(t) {
+    if (cfg.voice === false || typeof speechSynthesis === 'undefined') return;
+    try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t), v = maleVoice(); if (v) { u.voice = v; u.lang = v.lang; } else { u.lang = 'en-GB'; u.pitch = .55; } u.rate = 1; u.volume = 1; speechSynthesis.speak(u); } catch (e) {}
+  }
+  function sayCall(id, d, pct, man) {
+    if (said.has(id)) return; said.add(id);
+    const w = d > 0 ? 'Buy' : 'Sell';
+    if (pct != null && pct >= STRONG) say(w + ' strong'); else if (pct != null && pct >= 85) say(w); else if (man) say('No trade');
+  }
+  if (typeof speechSynthesis !== 'undefined') try { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = () => speechSynthesis.getVoices(); } catch (e) {}
   function chBeep(id, kind) {
     if (pinged.has(id)) return; pinged.add(id);
     if (!cfg.snd) return;
@@ -1583,16 +1602,20 @@
   }
   // 2.16.9: one Manual check, from your UP/DOWN press (src null) or from a Telegram channel signal (src = channel name)
   function manStart(n, dir, T, exp, src) { manNote = ''; man = { id: (LIVE() ? 'lv:' : 'man:') + n + ':' + T + ':' + dir, a: n, dir, T, exp, pay: payOf(n), at: qNow(), src, lv: LIVE() && !src ? 1 : undefined }; manCheck(); }
+  // 2.22.0: with 'At candle close' chosen, the final answer waits for the candle before the trade to close (on the closed
+  // candle's indicators), or 3 s after it if no price comes; Live mode keeps 5 s before
+  const manFinalNow = a => { if (scS() !== 0 || LIVE()) return qNow() >= man.T - FINAL_S; const k = a.k[60]; return qNow() >= man.T + 3 || (qNow() >= man.T && k && k.length && k[k.length - 1].t >= man.T - 60); };
   const FINAL_S = 5;    // the final answer comes 5 s before the candle opens (10 s before 2.15.5)
   function manCheck() {   // checked again every second until 5 s before the candle opens: the answer can change, the final one beeps
     if (!man || man.late || man.frozen) return;
     const a = A[man.a]; if (!a) return;
     const r = chJudge(a, man.dir), kind = r.wait ? 'wait' : r.ok ? 'ok' : 'no';
     man.r = r; man.kind = kind;
-    if (qNow() >= man.T - FINAL_S) {   // final: freeze the answer, record it and measure the result from the prices
+    if (manFinalNow(a)) {   // final: freeze the answer, record it and measure the result from the prices
       man.frozen = true; if (kind !== 'wait') chBeep(man.id + ':final', kind);
       const rec = { id: man.id, a: man.a, dir: man.dir, T: man.T, exp: man.exp, pay: man.pay, gl: glTag(man.a, man.dir), glv: (G0 => G0 && G0.out ? { out: G0.out, live: G0.live, sec: Math.floor(qNow() % 60), at: qNow() } : null)(glance(man.a)), src: man.src || null, lv: man.lv, ok: r.wait ? null : r.ok, chk: r.wait ? [] : r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k) };
       manl.unshift(rec); manSave();
+      if (!r.wait) try { const S1 = scoreOf(rec.chk, rec.gl); sayCall(rec.id, man.dir, S1 ? S1.pct : null, true); } catch (e) {}   // 2.22.0
       chTrack[man.id] = { x: { id: man.id, T: man.T, exp: man.exp, dir: man.dir }, n: man.a, lastQ: a.px, man: true };
     }
   }
@@ -1602,7 +1625,7 @@
   const scSave = () => { scl = scl.slice(-500); put('scl', scl); };
   // 2.19.6: when the final score alert is sent (10, 7 or 5 s before the candle; 10 was the fixed time since 2.15.7),
   // with a GET READY message while the setup forms (from 30 s before the candle) and a "did not hold" message if it fades
-  const scS = () => [5, 7, 10].includes(+cfg.scS) ? +cfg.scS : 10;
+  const scS = () => [0, 5, 7, 10].includes(+cfg.scS) ? +cfg.scS : 10;   // 2.22.0: 0 = at candle close
   const scPre = {};
   // 2.19.4 bad-signal filters for score alerts. Each alert records which filters would block it, so each filter is measured
   // on every alert (/glance); a filter you switch on also stops the alert (it is still measured, marked "skipped").
@@ -1642,25 +1665,27 @@
     if (cfg.mode !== 'score' || !+cfg.scAl) return;
     const now = qNow(), T = Math.floor(now / 60) * 60 + 60, left = T - now, S0 = scS(); if (left > 30 || left < 2) return;
     if (left > S0) { scReady(T, left); return; }
-    for (const n in A) {
-      const pr = scPre[n] && scPre[n].T === T && !scPre[n].done ? scPre[n] : null;
-      const gone = why => { if (!pr) return; pr.done = true; pr.no = why; pr.noAt = qNow(); if (tgLead && cfg.tgChat && cfg.tgSig) tgA(`🟡✖️ <b>NO SIGNAL</b>: ${pr.d > 0 ? 'CALL' : 'PUT'} ${esc(nice(n))} did not hold (${esc(why)}). Do not enter at ${hms(T)}.`); };
-      if (!isLive(n) || scLast[n] === T) continue;
-      const U = liveScore(n, 1), D = liveScore(n, -1); if (!U && !D) { if (left < 3) gone('no score'); continue; } scLast[n] = T;
-      const d = (U ? U.pct : 0) >= (D ? D.pct : 0) ? 1 : -1, S = d > 0 ? U : D;
-      if (!S || S.pct < +cfg.scAl || (U && D && U.pct === D.pct)) { gone(S ? 'score fell to ' + S.pct + '%' : 'no score'); continue; }
-      if (pr && pr.d !== d) gone('it turned to ' + (d > 0 ? 'CALL' : 'PUT'));
-      if (pr) pr.done = true;
-      const r = chJudge(A[n], d);
-      let fb = []; try { fb = scFilters(n, d, T); } catch (e) {}
-      const skip = fb.some(k => scOn(k));
-      const rec = { id: 'sc:' + n + ':' + T, a: n, dir: d, T, exp: 60, pay: payOf(n), pct: S.pct, lvl: +cfg.scAl, gv: GVc(), fb, skip: skip || undefined, chk: r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k), gl: glTag(n, d) };
-      scl.push(rec); scSave(); chTrack[rec.id] = { x: { id: rec.id, T, exp: 60, dir: d }, n, lastQ: A[n].px, sc: true };
-      if (skip) { if (pr) { pr.no = 'vetoed: ' + fb.filter(k => scOn(k)).map(k => SCF[k]).join(', '); pr.noAt = qNow(); } if (tgLead && cfg.tgChat && cfg.tgSig) { const G = rec.gl, wa = G ? G.o.filter(g => glRole(g) === 'w').map(g => GLN[g]) : [];
-        tgA(`🟡✖️ <b>NO SIGNAL: ${d > 0 ? 'CALL' : 'PUT'} ${esc(nice(n))}</b> · score ${S.pct}% · do not enter at ${hms(T)}\nVetoed: ${esc(fb.filter(k => scOn(k)).map(k => k === 'ga' && wa.length ? SCF[k] + ' (' + wa.join(', ') + ')' : SCF[k]).join(', '))}${pr ? '' : '\n<i>Measured anyway, to check the veto.</i>'}`); } drawSc(); continue; }   // stopped by a filter you switched on: measured, not alerted
-      scA = rec; chBeep(rec.id, 'sc'); drawSc(); scNote(rec);   // 2.19.9: in the Desk panel only, no full-screen alert
-      if (tgLead && cfg.tgChat && cfg.tgSig) scMsg(rec, `${isStrong(S.pct) ? '💎💎 <b>STRONG</b> ' : ''}${tgC(d)} 📊 <b>Score alert ${S.pct}%: ${d > 0 ? 'CALL' : 'PUT'} ${esc(nice(n))}</b> · 1m · enter at <b>${hms(T)}</b>${rec.pay ? ' · ' + rec.pay + '%' : ''}\n${esc(scTxt(S))}\n${esc(glLines(rec.gl))}\n${esc(ckLine(rec.chk))}${fb.length ? '\n⚠ Filters warn: ' + esc(fb.map(k => SCF[k]).join(', ')) : ''}\n<i>A glance only, not a tested signal. ${esc(scAlStats())}</i>`);
-    }
+    if (S0 === 0) return;   // 2.22.0: at candle close, the final runs from closeCandle
+    for (const n in A) scFinal(n, T, left);
+  }
+  function scFinal(n, T, left) {
+    const pr = scPre[n] && scPre[n].T === T && !scPre[n].done ? scPre[n] : null;
+    const gone = why => { if (!pr) return; pr.done = true; pr.no = why; pr.noAt = qNow(); if (tgLead && cfg.tgChat && cfg.tgSig) tgA(`🟡✖️ <b>NO SIGNAL</b>: ${pr.d > 0 ? 'CALL' : 'PUT'} ${esc(nice(n))} did not hold (${esc(why)}). Do not enter at ${hms(T)}.`); };
+    if (!isLive(n) || scLast[n] === T) return;
+    const U = liveScore(n, 1), D = liveScore(n, -1); if (!U && !D) { if (left < 3) gone('no score'); return; } scLast[n] = T;
+    const d = (U ? U.pct : 0) >= (D ? D.pct : 0) ? 1 : -1, S = d > 0 ? U : D;
+    if (!S || S.pct < +cfg.scAl || (U && D && U.pct === D.pct)) { gone(S ? 'score fell to ' + S.pct + '%' : 'no score'); return; }
+    if (pr && pr.d !== d) gone('it turned to ' + (d > 0 ? 'CALL' : 'PUT'));
+    if (pr) pr.done = true;
+    const r = chJudge(A[n], d);
+    let fb = []; try { fb = scFilters(n, d, T); } catch (e) {}
+    const skip = fb.some(k => scOn(k));
+    const rec = { id: 'sc:' + n + ':' + T, a: n, dir: d, T, exp: 60, pay: payOf(n), pct: S.pct, lvl: +cfg.scAl, gv: GVc(), fb, skip: skip || undefined, chk: r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k), gl: glTag(n, d) };
+    scl.push(rec); scSave(); chTrack[rec.id] = { x: { id: rec.id, T, exp: 60, dir: d }, n, lastQ: A[n].px, sc: true };
+    if (skip) { if (pr) { pr.no = 'vetoed: ' + fb.filter(k => scOn(k)).map(k => SCF[k]).join(', '); pr.noAt = qNow(); } if (tgLead && cfg.tgChat && cfg.tgSig) { const G = rec.gl, wa = G ? G.o.filter(g => glRole(g) === 'w').map(g => GLN[g]) : [];
+      tgA(`🟡✖️ <b>NO SIGNAL: ${d > 0 ? 'CALL' : 'PUT'} ${esc(nice(n))}</b> · score ${S.pct}% · do not enter at ${hms(T)}\nVetoed: ${esc(fb.filter(k => scOn(k)).map(k => k === 'ga' && wa.length ? SCF[k] + ' (' + wa.join(', ') + ')' : SCF[k]).join(', '))}${pr ? '' : '\n<i>Measured anyway, to check the veto.</i>'}`); } drawSc(); return; }   // stopped by a filter you switched on: measured, not alerted
+    scA = rec; chBeep(rec.id, 'sc'); sayCall(rec.id, d, S.pct); drawSc(); scNote(rec);   // 2.19.9: in the Desk panel only, no full-screen alert
+    if (tgLead && cfg.tgChat && cfg.tgSig) scMsg(rec, `${isStrong(S.pct) ? '💎💎 <b>STRONG</b> ' : ''}${tgC(d)} 📊 <b>Score alert ${S.pct}%: ${d > 0 ? 'CALL' : 'PUT'} ${esc(nice(n))}</b> · 1m · enter at <b>${hms(T)}</b>${rec.pay ? ' · ' + rec.pay + '%' : ''}\n${esc(scTxt(S))}\n${esc(glLines(rec.gl))}\n${esc(ckLine(rec.chk))}${fb.length ? '\n⚠ Filters warn: ' + esc(fb.map(k => SCF[k]).join(', ')) : ''}\n<i>A glance only, not a tested signal. ${esc(scAlStats())}</i>`);
   }
   // GET READY: from 30 s before the candle until the final call, the first time a pair's score reaches your level
   // (and no filter you switched on blocks it), once per pair per candle
@@ -2555,7 +2580,7 @@
       <div id="mano" style="display:none"></div>
     </div>
     <div id="card" style="margin-top:6px;zoom:.6"></div>
-      <div style="margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">Score level (📊 Score mode)<select id="scAl" style="width:auto"><option value="0">Off</option><option value="75">75% and up</option><option value="80">80% and up</option><option value="85">85% and up</option><option value="90">90% and up</option></select></label><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8;margin-top:4px">Final alert<select id="scS" style="width:auto"><option value="10">10 s before the candle</option><option value="7">7 s before</option><option value="5">5 s before</option></select></label>
+      <div style="margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">Score level (📊 Score mode)<select id="scAl" style="width:auto"><option value="0">Off</option><option value="75">75% and up</option><option value="80">80% and up</option><option value="85">85% and up</option><option value="90">90% and up</option></select></label><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8;margin-top:4px">Final alert<select id="scS" style="width:auto"><option value="10">10 s before the candle</option><option value="7">7 s before</option><option value="5">5 s before</option><option value="0">At candle close (Score + Manual)</option></select></label><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8;margin-top:4px"><input type="checkbox" id="vc" style="width:auto"> 🔊 Voice call (male): "Buy strong" / "Sell strong" at 94%+, "Buy" / "Sell" at 85%+</label><div class="m">At candle close: the final call comes the moment the candle before your trade closes, read on that closed candle. Enter at once and use Quotex's <b>time</b> setting (expiry at the end of that candle), not the 1:00 duration. Manual mode then also answers at the close (otherwise 5 s before). <button id="vct" style="width:auto;padding:2px 8px">Test voice</button></div>
       <div class="m" id="scst"></div><div class="m" id="tmst" style="margin-top:4px"></div><div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px;align-items:center"><span class="m" style="width:100%">Glance roles (tap to switch · Support counts in the score, Warn only warns):</span><span id="glroles" style="display:contents"></span><span class="m" style="width:100%;margin-top:4px">Bad-signal filters:</span><button data-scf="ga"></button><button data-scf="nw"></button><button data-scf="pa"></button><button data-scf="cr"></button></div><div class="m" id="scfr" style="white-space:pre-line"></div></div>
       <div id="tpw" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">⚡ Trend pause · 15s (Binodex)<select id="tpS" style="width:auto"><option value="0">Off</option><option value="30">On · 30s trades</option><option value="15">On · 15s trades</option></select></label>
       <div class="m">Quick trend, then one candle against it with a wick on the trend side: signal at its close, trade the trend. 1m trend must agree. Open the pair on Binodex's <b>15s</b> chart. Demo first.</div><div class="m" id="tpst"></div></div>
@@ -2674,6 +2699,8 @@
     for (const b of root.querySelectorAll('[data-scf]')) b.addEventListener('click', () => { cfg.scF = Object.assign({}, cfg.scF || {}, { [b.dataset.scf]: !scOn(b.dataset.scf) }); put('cfg2', cfg); drawScf(); });
     drawScf(); setInterval(drawScf, 15000);
     $('scS').value = String(scS()); $('scS').addEventListener('change', () => { cfg.scS = +$('scS').value; put('cfg2', cfg); });
+    $('vc').checked = cfg.voice !== false; $('vc').addEventListener('change', () => { cfg.voice = $('vc').checked; put('cfg2', cfg); if (cfg.voice) say('Voice on'); });
+    $('vct').addEventListener('click', e => { e.preventDefault(); const was = cfg.voice; cfg.voice = true; say('Buy strong'); setTimeout(() => say('Sell'), 1600); cfg.voice = was; });
     $('scAl').value = String(+cfg.scAl || 0); $('scAl').addEventListener('change', () => { cfg.scAl = +$('scAl').value; put('cfg2', cfg); drawGlp(); });
     $('sca').addEventListener('click', () => { scA = null; drawSc(); });
     $('tpa').addEventListener('click', () => { tpA = null; drawTp(); });
