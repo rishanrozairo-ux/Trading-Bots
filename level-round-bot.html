@@ -165,7 +165,7 @@ function log(s){LOG.unshift(hms(now())+' · '+s);LOG=LOG.slice(0,200);put('log',
 function toast(t){const el=$('#toast');el.textContent=t;el.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('show'),4000)}
 
 /* ---------- settings ---------- */
-const S=Object.assign({pairs:ALL.slice(),lead:10,lrOn:true,drOn:true,pay:85,sound:true,popup:true,notif:false,tg:false,one:true,auto:false,aSet:'drc',aRound:false,stake:1,minp:70,maxn:20,maxl:6,aAll:true,hrOn:true,hrFrom:13,hrTo:17},get('cfg',{}));
+const S=Object.assign({pairs:ALL.slice(),lead:10,lrOn:true,drOn:true,pay:85,sound:true,popup:true,notif:false,tg:false,one:true,auto:false,aSet:'drc',aRound:false,stake:1,minp:70,maxn:20,maxl:6,aAll:true,aOne:false,hrOn:true,hrFrom:13,hrTo:17},get('cfg',{}));
 const save=()=>put('cfg',S);
 if(S.aSet==='lr'){S.aSet='drs';put('cfg',S)}   // 💎 alone is no longer a signal
 if(!S.allV){S.pairs=ALL.slice();S.allV=1;save()}   // all pairs on (once, also for saved settings)
@@ -602,7 +602,7 @@ function autoBar(){const a=acct(),T=aToday(),run=AT.filter(y=>!y.res).length,w=T
  const st=lim?'⏸ '+lim:fxShut(t)?'⏸ Deriv forex closed now (21:00–23:59 GMT / weekend)':!inHours(t)?`⏸ Waiting: trades only ${hh(S.hrFrom)}–${hh(S.hrTo)} MVT`:`▶ TRADING NOW${S.hrOn?' until '+hh(S.hrTo)+' MVT':''}`;
  const live=!lim&&!fxShut(t)&&inHours(t),b=typeof bal!=='undefined'?bal:null;
  return box(live?'go':lim?'warn':'wait',`AUTO-TRADE ON · ${st}`,
-  `DEMO ${esc(a.id)} · ${SET}${S.aAll?' · every signal':' · alerted signal only'} · $${S.stake} a trade, 15 min<br>Today ${T.length} trade${T.length===1?'':'s'}${w+l?` · ${w}W ${l}L · ${pl>=0?'+':''}${pl.toFixed(2)} ${esc(a.cur||'')}`:''}${run?` · ${run} running`:''}${b!=null?` · balance ${(+b).toFixed(2)}`:''}`)}
+  `DEMO ${esc(a.id)} · ${SET}${S.aAll?' · every signal':' · alerted signal only'}${S.aOne?' · one trade at a time':''} · $${S.stake} a trade, 15 min<br>Today ${T.length} trade${T.length===1?'':'s'}${w+l?` · ${w}W ${l}L · ${pl>=0?'+':''}${pl.toFixed(2)} ${esc(a.cur||'')}`:''}${run?` · ${run} running`:''}${b!=null?` · balance ${(+b).toFixed(2)}`:''}`)}
 // Deriv sells no forex contract under 5 hours from 21:00 to 23:59 GMT (02:00–04:59 MVT); forex is shut at the weekend
 // auto-trade hours in Maldives time (MVT = UTC+5); from > to runs past midnight
 const inHours=t=>{if(!S.hrOn)return true;const h=(new Date(t*1000).getUTCHours()+5)%24,a=+S.hrFrom,b=+S.hrTo;return a===b?true:a<b?h>=a&&h<b:h>=a||h<b};
@@ -622,6 +622,7 @@ function autoConfirm(s,o){if(!S.auto||o.ac)return;o.ac=1;if(o.sk&&!S.aAll){log(`
  else if(!inHours(now()))why=`outside your trading hours (${hh(S.hrFrom)}–${hh(S.hrTo)} MVT)`;
  else if(fxShut(now()))why='Deriv sells no 15-min forex contracts now (21:00–23:59 GMT or weekend)';
  else if(AT.some(y=>y.s===s&&!y.res))why='a trade is still running on this pair';
+ else if(S.aOne&&AT.some(y=>!y.res))why=`one trade at a time: ${nice(AT.find(y=>!y.res).s)} is still running`;
  else if(T.length>=S.maxn)why=`${S.maxn} trades already today`;else if(S.maxl>0&&T.filter(y=>y.res==='loss').length>=S.maxl)why=`${S.maxl} losses already today`;
  if(why){log(`🤖 ${tag}: confirmed · no trade: ${why}`);return}
  const q={id:o.id,k:kOf(o),s,dir:o.dir,t:Math.floor(now()),sig:o.T,stake:S.stake,dur:ADUR,acc:a.id,cm:o.cm,on:o.on,bo:boOf(o),sk:!!o.sk,res:null};AT.push(q);saveAT();
@@ -741,6 +742,7 @@ function autoSetHTML(tg,sl){const a=acct(),dm=ACC.filter(x=>x.account_type==='de
  return`<div class="lbl">🤖 DEMO AUTO-TRADE (DERIV)</div><div class="card">${tg('auto','Auto-trade on my Deriv DEMO account','Buys a 15-minute Rise/Fall (the shortest Deriv sells on forex) right after the signal candle closes and the set-up is confirmed on it. Demo only: real accounts are refused.')}
   <div class="set" style="display:block"><span>Which signals</span><div class="chips" style="margin:6px 0 0">${[['dss','🔶🔥 super only'],['drs','🔶💎 strong + super'],['drc','🔶 colours ✓'],['dr','🔶 all']].map(([k,l])=>`<button data-aset="${k}" class="${S.aSet===k?'on':''}">${l}</button>`).join('')}</div></div>
   ${tg('aAll','Trade every signal, not only the alerted one','One signal per candle is for your manual trading. On 15-minute auto-trades, the signals skipped for another pair are bought too (each pair still one trade at a time).')}
+  ${tg('aOne','One trade at a time','No new trade while any trade is still running, on any pair. Fewest trades and smallest swings. Signals that arrive meanwhile are logged and skipped.')}
   ${S.aSet!=='drs'&&S.aSet!=='dss'?tg('aRound','🔶 only on a round price','Fewer trades (about 1–2 a day across 25 pairs)'):''}
   ${sl('stake','Stake per trade','$ (demo money)',1,20,1,S.stake,'')}${sl('minp','Skip if payout under','%',50,95,1,S.minp,'%')}${sl('maxn','Max trades a day','',1,60,1,S.maxn,'')}${sl('maxl','Stop after losses a day','0 = no limit',0,20,1,S.maxl,'')}
   ${tg('hrOn','Trade only in my hours','Maldives time (MVT). Signals outside these hours still alert, with no trade.')}${S.hrOn?sl('hrFrom','From','hour, MVT',0,23,1,S.hrFrom,':00')+sl('hrTo','Until','hour, MVT (trades start before this)',1,24,1,S.hrTo,':00'):''}
