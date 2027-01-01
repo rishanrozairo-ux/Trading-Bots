@@ -627,7 +627,7 @@ const fxShut=t=>{const d=new Date(t*1000),h=d.getUTCHours(),w=d.getUTCDay();retu
 const aWants=o=>kOf(o)==='dr'&&(S.aSet==='dss'?lvl(o)===2:S.aSet==='drs'?lvl(o)>=1:(S.aSet==='dr'||(S.aSet==='drc'&&o.cm))&&(!S.aRound||o.on));
 const aToday=()=>{const d=dayM(now());return AT.filter(x=>dayM(x.t)===d&&x.res!=='none')};
 // called when the signal candle closes: re-check on the closed candles, then buy
-function autoConfirm(s,o){if(TF!==300||!S.auto||o.ac)return;o.ac=1;if(o.sk&&!S.aAll){log(`🤖 ${nice(s)} ${o.dir}: skipped signal (one per candle) · no trade`);saveTR();return}const x=P[s];let r=null;try{r=setupAt(x.k.slice(-400),x.pip||5)}catch(e){}
+function autoConfirm(s,o,k){if(TF!==300||!S.auto||o.ac)return;o.ac=1;if(o.sk&&!S.aAll){log(`🤖 ${nice(s)} ${o.dir}: skipped signal (one per candle) · no trade`);saveTR();return}const x=P[s];let r=null;try{r=setupAt((k||x.k).slice(-400),x.pip||5)}catch(e){}
  const st=kOf(o)==='dr'?(r&&r.dr&&(r.dr.d>0?'CALL':'PUT')===o.dir?r.dr:null):(r&&r.hit&&(r.hit.d>0?'CALL':'PUT')===o.dir?r.hit:null);
  if(kOf(o)==='dr'&&st){o.cm=st.col?1:0;o.cs=st.cs;o.on=st.on?1:0;o.bo=st.bo||[];o.pb=st.pb?1:0;o.lr=st.lr?1:0}o.cf=st?1:0;saveTR();
  const tag=`${kOf(o)==='dr'?'🔶':'💎'} ${nice(s)} ${o.dir}`;
@@ -697,9 +697,11 @@ let ovOn=null;
 const RDY=new Set(),RDYP={};let SOF=null;const sNow=()=>now()+(SOF||0);
 // FAST CONFIRM: at the close (Deriv's clock + 0.4 s) the forming candle is finished: confirm at once on it, without
 // waiting for the next candle's first price (quiet pairs can take 10-15 s to send one)
-function fastClose(T){if(!S.cfm)return;for(const s of S.pairs){const x=P[s];if(!x||!x.f)continue;
+function fastClose(T){for(const s of S.pairs){const x=P[s];if(!x||!x.f)continue;
  const k=x.f.t===T-TF?x.k.concat([x.f]):x.k[x.k.length-1]&&x.k[x.k.length-1].t===T-TF?x.k:null;if(!k)continue;
- for(const o of TR)if(o.s===s&&o.T===T&&o.al&&!o.sk&&!o.cfd&&kOf(o)==='dr')try{closeConfirm(s,o,k)}catch(e){log('confirm error '+e.message)}
+ if(S.cfm)for(const o of TR)if(o.s===s&&o.T===T&&o.al&&!o.sk&&!o.cfd&&kOf(o)==='dr')try{closeConfirm(s,o,k)}catch(e){log('confirm error '+e.message)}
+ for(const o of TR)if(o.s===s&&o.T===T&&!o.ac)try{autoConfirm(s,o,k)}catch(e){log('auto error '+e.message)}   // demo auto-trade at the close too
+ if(!S.cfm)continue;
  const rp=RDYP[T];if(rp&&rp.s===s&&!rp.done){rp.done=1;if(!TR.some(o=>o.s===s&&o.T===T&&o.al&&!o.sk))noTrade(s,rp.dir==='CALL'?'BUY':'SELL')}}}
 (function tick(){const t=sNow(),T=Math.floor(t/TF)*TF,w=(T+TF+.4-t)*1000;setTimeout(()=>{try{fastClose(T+TF)}catch(e){}tick()},Math.max(50,w))})();
 // skip a candle after a signal: no new signal for the candle while the trade of the one before runs (NO TRADE frees it)
