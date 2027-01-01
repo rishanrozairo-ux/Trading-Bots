@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.25.0
+// @version      2.25.1
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -1424,19 +1424,33 @@
   // The status line under Test voice says which voice spoke, or why nothing was heard.
   const SAY = { u: null };
   const vNote = t => { try { const el = $('vcs'); if (el) el.textContent = t; } catch (e) {} };
-  function say(t, retry, force) {
+  // 2.25.1: on some computers (Chromebooks) Chrome takes the speech and never starts it, with no error. A watchdog now
+  // waits 2.5 s for the voice to start; if it doesn't, it tries the next voice: yours, the default, then each voice on
+  // this computer. You can also pick the voice yourself (list next to Test voice).
+  const enVoices = () => { try { return speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang)).sort((a, b) => (b.localService ? 1 : 0) - (a.localService ? 1 : 0)); } catch (e) { return []; } };
+  function voiceTry(n) {   // the voice for attempt n: 0 = your pick (or the male one), 1 = the default, 2+ = voices on this computer
+    const bad = SAY.bad || [];
+    if (n === 0) { const V = enVoices(), my = cfg.vName && V.find(v => v.name === cfg.vName && !bad.includes(v.name)), ok = SAY.ok && V.find(v => v.name === SAY.ok); return my || ok || maleVoice(); }
+    if (n === 1) return null;
+    return enVoices().filter(v => v.localService && !bad.includes(v.name))[n - 2] || 'end';
+  }
+  function say(t, tries, force) {
     if ((cfg.voice === false && !force) || typeof speechSynthesis === 'undefined') { if (typeof speechSynthesis === 'undefined') vNote('This browser has no voice (speech) support.'); return; }
+    const at = +tries || 0, v = voiceTry(at);
+    if (v === 'end' || at > 6) { vNote('✖ No voice started on this computer. Check the volume, restart Chrome; on a Chromebook, turn on Settings › Accessibility › Text-to-speech once, then try again.'); return; }
     try {
       const ss = speechSynthesis;
       const go = () => {
-        const u = new SpeechSynthesisUtterance(t), v = retry ? null : maleVoice();
-        if (v) { u.voice = v; u.lang = v.lang; } else { u.lang = 'en-US'; u.pitch = retry ? 1 : .6; }
+        const u = new SpeechSynthesisUtterance(t); let started = false;
+        if (v) { u.voice = v; u.lang = v.lang; } else { u.lang = 'en-US'; u.pitch = at === 0 ? .6 : 1; }
         u.rate = 1; u.volume = 1;
-        u.onstart = () => vNote('🔊 Speaking with ' + (v ? v.name + (v.localService ? '' : ' (online)') : 'the default voice'));
-        u.onerror = e => { const er = e && e.error || 'unknown';
+        const next = why => { if (v) (SAY.bad = SAY.bad || []).push(v.name); vNote('✖ ' + why + (v ? ' (' + v.name + ')' : ' (default voice)') + ' · trying another voice'); try { ss.cancel(); } catch (e) {} setTimeout(() => say(t, at + 1, true), 200); };
+        u.onstart = () => { started = true; SAY.ok = v ? v.name : ''; vNote('🔊 Speaking with ' + (v ? v.name + (v.localService ? '' : ' (online)') : 'the default voice')); };
+        u.onerror = e => { const er = e && e.error || 'unknown'; started = true;
           if (er === 'not-allowed') vNote('✖ Chrome blocked the voice: click once anywhere on the Quotex page after it loads, then it works.');
-          else if (er !== 'interrupted' && er !== 'canceled') { if (v) (SAY.bad = SAY.bad || []).push(v.name); vNote('✖ Voice error: ' + er + (v ? ' (' + v.name + ')' : '') + (retry ? '' : ' · trying the default voice')); if (!retry) setTimeout(() => say(t, 1, true), 150); } };
+          else if (er !== 'interrupted' && er !== 'canceled') next('Voice error: ' + er); };
         SAY.u = u; try { ss.resume(); } catch (e) {} ss.speak(u);
+        setTimeout(() => { if (!started && SAY.u === u) next('No sound after 2.5 s'); }, 2500);   // the silent stall
       };
       if (ss.speaking || ss.pending) { ss.cancel(); setTimeout(go, 150); } else go();
     } catch (e) { vNote('✖ Voice error: ' + e.message); }
@@ -3107,7 +3121,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
       <div id="mano" style="display:none"></div>
     </div>
     <div id="card" style="margin-top:6px;zoom:.6"></div>
-      <div style="margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">Score level (📊 Score mode)<select id="scAl" style="width:auto"><option value="0">Off</option><option value="75">75% and up</option><option value="80">80% and up</option><option value="85">85% and up</option><option value="90">90% and up</option></select></label><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8;margin-top:4px">Final alert<select id="scS" style="width:auto"><option value="10">10 s before the candle</option><option value="7">7 s before</option><option value="5">5 s before</option><option value="0">At candle close (Score + Manual)</option></select></label><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8;margin-top:4px">Final Buy / Sell level<select id="finLv" style="width:auto"><option value="75">75%</option><option value="80">80%</option><option value="85">85%</option><option value="90">90%</option><option value="94">94%</option></select></label><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8;margin-top:4px">Strong level 💎<select id="stLv" style="width:auto"><option value="90">90%</option><option value="92">92%</option><option value="94">94%</option><option value="96">96%</option></select></label><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8;margin-top:4px">🔶 Live GET READY<select id="lsRdy" style="width:auto"><option value="30">30 s before the close</option><option value="20">20 s before</option><option value="15">15 s before</option><option value="10">10 s before</option></select></label><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8;margin-top:4px"><input type="checkbox" id="vc" style="width:auto"> 🔊 Voice call (male): "Buy" / "Sell" at your final level, "Buy strong" at your strong level, else "Skip". Manual: GO needs the checks and your final level. Live: the bot and the Desk must both say GO</label><div class="m">At candle close: the final call comes the moment the candle before your trade closes, read on that closed candle. Enter at once and use Quotex's <b>time</b> setting (expiry at the end of that candle), not the 1:00 duration. Manual mode then also answers at the close (otherwise 5 s before). <button id="vct" style="width:auto;padding:2px 8px">Test voice</button> <span id="vcs"></span></div>
+      <div style="margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">Score level (📊 Score mode)<select id="scAl" style="width:auto"><option value="0">Off</option><option value="75">75% and up</option><option value="80">80% and up</option><option value="85">85% and up</option><option value="90">90% and up</option></select></label><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8;margin-top:4px">Final alert<select id="scS" style="width:auto"><option value="10">10 s before the candle</option><option value="7">7 s before</option><option value="5">5 s before</option><option value="0">At candle close (Score + Manual)</option></select></label><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8;margin-top:4px">Final Buy / Sell level<select id="finLv" style="width:auto"><option value="75">75%</option><option value="80">80%</option><option value="85">85%</option><option value="90">90%</option><option value="94">94%</option></select></label><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8;margin-top:4px">Strong level 💎<select id="stLv" style="width:auto"><option value="90">90%</option><option value="92">92%</option><option value="94">94%</option><option value="96">96%</option></select></label><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8;margin-top:4px">🔶 Live GET READY<select id="lsRdy" style="width:auto"><option value="30">30 s before the close</option><option value="20">20 s before</option><option value="15">15 s before</option><option value="10">10 s before</option></select></label><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8;margin-top:4px"><input type="checkbox" id="vc" style="width:auto"> 🔊 Voice call (male): "Buy" / "Sell" at your final level, "Buy strong" at your strong level, else "Skip". Manual: GO needs the checks and your final level. Live: the bot and the Desk must both say GO</label><div class="m">At candle close: the final call comes the moment the candle before your trade closes, read on that closed candle. Enter at once and use Quotex's <b>time</b> setting (expiry at the end of that candle), not the 1:00 duration. Manual mode then also answers at the close (otherwise 5 s before). <select id="vsel" style="width:auto;max-width:190px"><option value="">Voice: Auto (male)</option></select> <button id="vct" style="width:auto;padding:2px 8px">Test voice</button> <span id="vcs"></span></div>
       <div class="m" id="scst"></div><div class="m" id="tmst" style="margin-top:4px"></div><div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px;align-items:center"><span class="m" style="width:100%">Glance roles (tap to switch · Support counts in the score, Warn only warns):</span><span id="glroles" style="display:contents"></span><span class="m" style="width:100%;margin-top:4px">Bad-signal filters:</span><button data-scf="ga"></button><button data-scf="nw"></button><button data-scf="pa"></button><button data-scf="cr"></button></div><div class="m" id="scfr" style="white-space:pre-line"></div></div>
       <div id="tpw" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">⚡ Trend pause · 15s (Binodex)<select id="tpS" style="width:auto"><option value="0">Off</option><option value="30">On · 30s trades</option><option value="15">On · 15s trades</option></select></label>
       <div class="m">Quick trend, then one candle against it with a wick on the trend side: signal at its close, trade the trend. 1m trend must agree. Open the pair on Binodex's <b>15s</b> chart. Demo first.</div><div class="m" id="tpst"></div></div>
@@ -3228,7 +3242,10 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
     for (const [id, k, d] of [['finLv', 'finLv', 85], ['stLv', 'stLv', 94], ['lsRdy', 'lsRdy', 30]]) { $(id).value = String(+cfg[k] || d); $(id).addEventListener('change', () => { cfg[k] = +$(id).value; if (k === 'stLv') STRONG = cfg.stLv; put('cfg2', cfg); render(); }); }
     $('scS').value = String(scS()); $('scS').addEventListener('change', () => { cfg.scS = +$('scS').value; put('cfg2', cfg); });
     $('vc').checked = cfg.voice !== false; $('vc').addEventListener('change', () => { cfg.voice = $('vc').checked; put('cfg2', cfg); if (cfg.voice) say('Voice on'); });
-    $('vct').addEventListener('click', e => { e.preventDefault(); const n = typeof speechSynthesis !== 'undefined' ? speechSynthesis.getVoices().length : 0; vNote(n ? 'Testing… (' + n + ' voices found)' : 'Testing… (voices still loading)'); say('Buy strong', 0, true); setTimeout(() => say('Sell', 0, true), 1800); });
+    $('vct').addEventListener('click', e => { e.preventDefault(); const n = typeof speechSynthesis !== 'undefined' ? speechSynthesis.getVoices().length : 0; vNote(n ? 'Testing… (' + n + ' voices found)' : 'Testing… (voices still loading)'); SAY.bad = []; say('Euro Dollar, buy strong', 0, true); });
+    const vFill = () => { const el = $('vsel'); if (!el) return; const V = enVoices(), h = '<option value="">Voice: Auto (male)</option>' + V.map(v => `<option value="${esc(v.name)}">${v.localService ? '💻 ' : '🌐 '}${esc(v.name)}</option>`).join(''); if (el.dataset.h !== h) { el.innerHTML = h; el.dataset.h = h; } el.value = V.some(v => v.name === cfg.vName) ? cfg.vName : ''; };
+    vFill(); setTimeout(vFill, 1500); try { speechSynthesis.addEventListener('voiceschanged', vFill); } catch (e) {}
+    $('vsel').addEventListener('change', () => { cfg.vName = $('vsel').value; put('cfg2', cfg); SAY.bad = []; SAY.ok = null; say('Euro Dollar, sell', 0, true); });
     $('scAl').value = String(+cfg.scAl || 0); $('scAl').addEventListener('change', () => { cfg.scAl = +$('scAl').value; put('cfg2', cfg); drawGlp(); });
     $('sca').addEventListener('click', () => { scA = null; drawSc(); });
     $('tpa').addEventListener('click', () => { tpA = null; drawTp(); });
