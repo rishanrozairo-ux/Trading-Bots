@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.25.2
+// @version      2.26.0
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -2081,23 +2081,38 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
     const speak = (id, t) => { if (said.has(id)) return; said.add(id); say(t); };
     function ready(s, d, L, T, why) { if (RD[T] || cool(T)) return; RD[T] = { s, d, L }; cur = { T, stage: 'ready', s, d, L, why };
       chBeep('ls:' + s + ':' + T + ':r', 'open'); speak('r' + T, `Get ready, ${spk(s)}, ${d > 0 ? 'buy' : 'sell'}`); }
-    // the Desk's score for one side, on Deriv's candles (when the pair is not open in this tab)
-    function dScore(k, d, L) { const C = verify(k, d), need = C.filter(c => !c.opt), pass = need.filter(c => c.ok).length; return { C, pct: Math.round(100 * (pass + (L >= 1 ? 1 : .5)) / (need.length + 1)) }; }
-    // the pair open in this tab on Quotex (not OTC), if it has prices
-    const qPair = s => { const c = code(s); for (const n in A) if (n.toUpperCase() === c && isLive(n)) return n; return null; };
+    // 2.26.0 the Desk's real score on the scanner's own timeframe (1m: 1m + 5m trend, 5m: 5m + 15m trend): its checks
+    // plus its chart glances (round number, swing-level touch, RSI hook, EMA 20 pullback support; reversal patterns the
+    // other way are the 'Reversal set-up against' veto), worked out on the Quotex chart's candles when the pair is open
+    // in this tab, else on Deriv's candles. Same formula as Manual and Score mode (scoreOf).
+    function glOn(K, dec) { const I = DK.calc(K), i = K.length - 1, a = { nm: 'ls', dec, k: { 5: K, 15: K, 60: K, 300: K }, I: { 5: I, 15: I, 60: I, 300: I }, f: {}, J: {} }, out = [];
+      for (const [g, , fn] of GL) for (const d of [1, -1]) { let J = null; FD = d; try { J = fn(a, i, I); } catch (e) {} finally { FD = 0; }
+        if (J && (g === 'rn' ? J.C && J.C[0].ok && J.C[1].ok : J.ok)) { out.push({ g, d }); break; } }
+      return out; }
+    function deskScore(K, dec, d) { const C = verify(K, d), G = glOn(K, dec), gl = { s: G.filter(x => x.d === d).map(x => x.g), o: G.filter(x => x.d !== d).map(x => x.g) };
+      const S = scoreOf(C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k), gl); return { C, gl, pct: S ? S.pct : null }; }
+    // the pair open in this tab on Quotex (not OTC), with enough candles of this timeframe up to the one that just closed
+    function qCandles(s, T) { const c = code(s); for (const n in A) { if (n.toUpperCase() !== c || !isLive(n)) continue; const a = A[n], k0 = a.k[TFc] || [], f = a.f[TFc];
+      const k = f && f.t === T - TFc && (!k0.length || k0[k0.length - 1].t < f.t) ? k0.concat([{ t: f.t, o: f.o, h: f.h, l: f.l, c: f.c }]) : k0;
+      if (k.length >= NEED && k[k.length - 1].t === T - TFc) return { K: k.slice(-400), dec: a.dec || 5 }; } return null; }
     function final(g, T) { const x = P[g.s]; if (!x) return;
       const k = x.f && x.f.t === T - TFc ? x.k.concat([x.f]) : x.k.length && x.k[x.k.length - 1].t === T - TFc ? x.k : null; if (!k) return;
       let r = null; try { r = setupAt(k.slice(-400), x.pip || 5); } catch (e) {}
-      const held = !!(r && r.dr && r.dr.d === g.d), w = g.d > 0 ? 'buy' : 'sell', L = held ? lvl({ bo: r.dr.bo }) : g.L, K = k.slice(-400);
-      // 📊 the Desk: its score on both sides, from the Quotex chart if the pair is open in this tab, else from Deriv's candles
-      let src = 'Deriv candles', C = [], U = null, D = null; const qn = qPair(g.s);
-      if (qn) { try { U = liveScore(qn, 1); D = liveScore(qn, -1); } catch (e) {} if (U || D) { src = 'Quotex chart'; try { const rr = chJudge(A[qn], g.d); if (!rr.wait) C = rr.C; } catch (e) {} } }
-      if (!U && !D) { const u = dScore(K, 1, L), dn = dScore(K, -1, L); U = u; D = dn; C = (g.d > 0 ? u : dn).C; }
-      const pU = U ? U.pct : 0, pD = D ? D.pct : 0, dd = pU === pD ? 0 : pU > pD ? 1 : -1, pct = g.d > 0 ? pU : pD, dGo = dd === g.d && pct >= FIN(), go = held && dGo;
+      const held = !!(r && r.dr && r.dr.d === g.d), w = g.d > 0 ? 'buy' : 'sell', L = held ? lvl({ bo: r.dr.bo }) : g.L;
+      const q = qCandles(g.s, T), src = q ? 'Quotex chart' : 'Deriv candles', K = q ? q.K : k.slice(-400), dec = q ? q.dec : x.pip || 5;
+      let U = null, D = null; try { U = deskScore(K, dec, 1); D = deskScore(K, dec, -1); } catch (e) {}
+      const M = g.d > 0 ? U : D, pU = U && U.pct || 0, pD = D && D.pct || 0, dd = pU === pD ? 0 : pU > pD ? 1 : -1, pct = M ? M.pct : null;
+      // vetoes you switched on (Score mode settings): a reversal pattern the other way; the last 2 Live trades on this pair lost
+      const vt = [], wa = M ? M.gl.o.filter(gg => glRole(gg) === 'w') : [];
+      if (scOn('ga') && wa.length) vt.push('Reversal set-up against (' + wa.map(gg => GLN[gg]).join(', ') + ')');
+      if (scOn('pa')) { const rs = manl.filter(y => y.ls && y.ok && y.a === code(g.s) && y.tf === TFc && (y.res === 'win' || y.res === 'loss') && y.T >= T - 20 * TFc).sort((y, z) => z.T - y.T).slice(0, 2); if (rs.length === 2 && rs.every(y => y.res === 'loss')) vt.push('Pause after 2 losses'); }
+      const dGo = pct != null && dd === g.d && pct >= FIN() && !vt.length, go = held && dGo;
       const chk = [(held ? '✓ ' : '✗ ') + '🔶 Bot: double rejection ' + (held ? 'held' : 'did not hold') + ' at the close',
-        (dGo ? '✓ ' : '✗ ') + `📊 Desk: ${w} ${pct}% (your level ${FIN()}%)` + (dd && dd !== g.d ? ' · the Desk favours ' + (dd > 0 ? 'buy' : 'sell') + ' ' + Math.max(pU, pD) + '%' : '') + ' · ' + src]
-        .concat(C.map(c => '   ' + (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k));
-      manl.unshift({ id: 'ls:' + g.s + ':' + T, a: code(g.s), dir: g.d, T, exp: TFc, tf: TFc, lv: 1, ls: 1, v: 23, ok: go, bot: held, desk: dGo, pct, fin: FIN(), src2: src, L, chk, src: null }); manSave();
+        (dGo ? '✓ ' : '✗ ') + `📊 Desk: ${w} ${pct != null ? pct : '--'}% (your level ${FIN()}%)` + (dd && dd !== g.d ? ' · the Desk favours ' + (dd > 0 ? 'buy' : 'sell') + ' ' + Math.max(pU, pD) + '%' : '') + ' · ' + src]
+        .concat(vt.map(v => '✗ Veto: ' + v))
+        .concat(M ? M.C.map(c => '   ' + (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k) : [])
+        .concat(M ? ['   Glances: ' + (M.gl.s.length || M.gl.o.length ? [...M.gl.s.map(gg => '✓ ' + GLN[gg]), ...M.gl.o.map(gg => '✗ ' + GLN[gg] + ' (other way)')].join(', ') : 'none')] : []);
+      manl.unshift({ id: 'ls:' + g.s + ':' + T, a: code(g.s), dir: g.d, T, exp: TFc, tf: TFc, lv: 1, ls: 1, v: 23, ok: go, bot: held, desk: dGo, pct, fin: FIN(), src2: src, fb: vt, gl: M ? M.gl : null, L, chk, src: null }); manSave();
       cur = { T, stage: go ? 'go' : 'no', s: g.s, d: g.d, L, pct, chk, held, dGo };
       chBeep('ls:' + g.s + ':' + T + ':f', go ? 'ok' : 'no');
       speak('f' + T, go ? `${spk(g.s)}, ${w}${pct >= STRONG ? ' strong' : ''}` : `${spk(g.s)}, skip`); }
@@ -2157,18 +2172,15 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
   // 2.19.4 bad-signal filters for score alerts. Each alert records which filters would block it, so each filter is measured
   // on every alert (/glance); a filter you switch on also stops the alert (it is still measured, marked "skipped").
   const SCF = { ga: 'Reversal set-up against', nw: 'Opposite candle forming', pa: 'Pause after 2 losses', cr: 'Back across EMA 20' };
-  const scOn = k => { const f = cfg.scF || {}; return k === 'ga' ? f.ga !== false : !!f[k]; };   // 2.19.8: the reversal veto is on unless switched off
+  const SCF_GONE = ['nw', 'cr'];   // 2.26.0: 'Opposite candle forming' and 'Back across EMA 20' removed
+  const scOn = k => { if (SCF_GONE.includes(k)) return false; const f = cfg.scF || {}; return k === 'ga' ? f.ga !== false : !!f[k]; };   // 2.19.8: the reversal veto is on unless switched off
   function scFilters(n, d, T) {
     const a = A[n], I = a.I[60], k = a.k[60], i = I ? I.c.length - 1 : -1, f = a.f[60], out = []; if (i < 4) return out;
     // pa: the last 2 measured alerts on this pair in the last 20 minutes both lost (the market turned against the checks)
     const rs = scl.filter(x => x.a === n && (x.res === 'win' || x.res === 'loss') && x.T >= T - 1200).sort((x, y) => x.T - y.T).slice(-2);
     if (rs.length === 2 && rs.every(x => x.res === 'loss')) out.push('pa');
-    // nw: the candle now forming (50 s old) must move the signal's way: a PUT needs it red and below the last close
     const c0 = f && f.t > k[k.length - 1].t ? f : k[k.length - 1], pc = f && f.t > k[k.length - 1].t ? I.c[i] : I.c[i - 1];
-    if (!(d > 0 ? c0.c > c0.o && c0.c > pc : c0.c < c0.o && c0.c < pc)) out.push('nw');
-    // cr: in the last 3 closed candles or now, price closed on the wrong side of EMA 20 (a PUT with a close above it)
     const e = I.e20[i], cl = [I.c[i], I.c[i - 1], I.c[i - 2], c0.c];
-    if (cl.some(c => d > 0 ? c < e : c > e)) out.push('cr');
     // ga: any glance pattern points the other way (the glance as a veto, not a vote)
     const g = glTag(n, d); if (g && g.o.some(x => glRole(x) === 'w')) out.push('ga');
     return out;
@@ -2176,7 +2188,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
   // each filter: what it would have blocked and what it let through, this setup only
   function scFRep() {
     const L = scl.filter(x => x.fb && x.gv === GVc() && (x.res === 'win' || x.res === 'loss')); if (!L.length) return '';
-    return Object.keys(SCF).map(k => { const b = L.filter(x => x.fb.includes(k)), p = L.filter(x => !x.fb.includes(k));
+    return Object.keys(SCF).filter(k => !SCF_GONE.includes(k)).map(k => { const b = L.filter(x => x.fb.includes(k)), p = L.filter(x => !x.fb.includes(k));
       return `${SCF[k]}${scOn(k) ? ' (on)' : ''}: would block ${wl(b)} · lets through ${wl(p)}`; }).join('\n');
   }
   // 2.20.1 timing check: is the browser running the Desk on time, and how late do messages reach Telegram?
@@ -3141,7 +3153,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
     </div>
     <div id="card" style="margin-top:6px;zoom:.6"></div>
       <div style="margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">Score level (📊 Score mode)<select id="scAl" style="width:auto"><option value="0">Off</option><option value="75">75% and up</option><option value="80">80% and up</option><option value="85">85% and up</option><option value="90">90% and up</option></select></label><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8;margin-top:4px">Final alert<select id="scS" style="width:auto"><option value="10">10 s before the candle</option><option value="7">7 s before</option><option value="5">5 s before</option><option value="0">At candle close (Score + Manual)</option></select></label><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8;margin-top:4px">Final Buy / Sell level<select id="finLv" style="width:auto"><option value="75">75%</option><option value="80">80%</option><option value="85">85%</option><option value="90">90%</option><option value="94">94%</option></select></label><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8;margin-top:4px">Strong level 💎<select id="stLv" style="width:auto"><option value="90">90%</option><option value="92">92%</option><option value="94">94%</option><option value="96">96%</option></select></label><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8;margin-top:4px">🔶 Live GET READY<select id="lsRdy" style="width:auto"><option value="30">30 s before the close</option><option value="20">20 s before</option><option value="15">15 s before</option><option value="10">10 s before</option></select></label><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8;margin-top:4px"><input type="checkbox" id="vc" style="width:auto"> 🔊 Voice call (male): "Buy" / "Sell" at your final level, "Buy strong" at your strong level, else "Skip". Manual: GO needs the checks and your final level. Live: the bot and the Desk must both say GO</label><div class="m">At candle close: the final call comes the moment the candle before your trade closes, read on that closed candle. Enter at once and use Quotex's <b>time</b> setting (expiry at the end of that candle), not the 1:00 duration. Manual mode then also answers at the close (otherwise 5 s before). <select id="vsel" style="width:auto;max-width:190px"><option value="">🔊 Built-in Desk voice</option></select> <button id="vct" style="width:auto;padding:2px 8px">Test voice</button> <span id="vcs"></span></div>
-      <div class="m" id="scst"></div><div class="m" id="tmst" style="margin-top:4px"></div><div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px;align-items:center"><span class="m" style="width:100%">Glance roles (tap to switch · Support counts in the score, Warn only warns):</span><span id="glroles" style="display:contents"></span><span class="m" style="width:100%;margin-top:4px">Bad-signal filters:</span><button data-scf="ga"></button><button data-scf="nw"></button><button data-scf="pa"></button><button data-scf="cr"></button></div><div class="m" id="scfr" style="white-space:pre-line"></div></div>
+      <div class="m" id="scst"></div><div class="m" id="tmst" style="margin-top:4px"></div><div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px;align-items:center"><span class="m" style="width:100%">Glance roles (tap to switch · Support counts in the score, Warn only warns):</span><span id="glroles" style="display:contents"></span><span class="m" style="width:100%;margin-top:4px">Bad-signal filters:</span><button data-scf="ga"></button><button data-scf="pa"></button></div><div class="m" id="scfr" style="white-space:pre-line"></div></div>
       <div id="tpw" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">⚡ Trend pause · 15s (Binodex)<select id="tpS" style="width:auto"><option value="0">Off</option><option value="30">On · 30s trades</option><option value="15">On · 15s trades</option></select></label>
       <div class="m">Quick trend, then one candle against it with a wick on the trend side: signal at its close, trade the trend. 1m trend must agree. Open the pair on Binodex's <b>15s</b> chart. Demo first.</div><div class="m" id="tpst"></div></div>
 </div>
