@@ -118,6 +118,7 @@ td:first-child,th:first-child{white-space:normal;text-align:left;word-break:brea
 @keyframes lrg{from{box-shadow:0 0 6px #c77dff}to{box-shadow:0 0 22px #e0aaff}}
 .pill{display:inline-block;font-size:12px;padding:4px 9px;border-radius:999px;background:var(--card);border:1px solid var(--line);color:var(--mut);margin:2px}.pill.on{background:#2a1645;border-color:#c77dff;color:#e9d2ff}
 #ov.rd .box{outline:3px dashed #ffd166;outline-offset:-3px}#ov.cf .box{outline:4px solid #2ee59d;outline-offset:-4px}#ov.nt .box{filter:grayscale(.85)}
+.abNc{color:#ffb4a8;font-weight:600}
 </style>
 <meta name="theme-color" content="#0c0a06">
 <meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Double Rejection">
@@ -618,7 +619,7 @@ function autoBar(){const a=acct(),T=aToday(),run=AT.filter(y=>!y.res).length,w=T
  const st=lim?'⏸ '+lim:fxShut(t)?'⏸ Deriv forex closed now (21:00–23:59 GMT / weekend)':!inHours(t)?`⏸ Waiting: trades only ${hh(S.hrFrom)}–${hh(S.hrTo)} MVT`:`▶ TRADING NOW${S.hrOn?' until '+hh(S.hrTo)+' MVT':''}`;
  const live=!lim&&!fxShut(t)&&inHours(t),b=typeof bal!=='undefined'?bal:null;
  return box(live?'go':lim?'warn':'wait',`AUTO-TRADE ON · ${st}`,
-  `DEMO ${esc(a.id)} · ${SET}${S.aAll?' · every signal':' · alerted signal only'} · $${S.stake} a trade, 15 min<br>Today ${T.length} trade${T.length===1?'':'s'}${w+l?` · ${w}W ${l}L · ${pl>=0?'+':''}${pl.toFixed(2)} ${esc(a.cur||'')}`:''}${run?` · ${run} running`:''}${b!=null?` · balance ${(+b).toFixed(2)}`:''}`)}
+  `DEMO ${esc(a.id)} · ${SET}${S.aAll?' · every signal':' · alerted signal only'} · $${S.stake} a trade, 15 min<br>Today ${T.length} trade${T.length===1?'':'s'}${w+l?` · ${w}W ${l}L · ${pl>=0?'+':''}${pl.toFixed(2)} ${esc(a.cur||'')}`:''}${run?` · ${run} running`:''}${b!=null?` · balance ${(+b).toFixed(2)}`:''}${(()=>{const td=dayM(t),N=TR.filter(o=>o.ac&&o.cf===0&&dayM(o.T)===td);if(!N.length)return '';const z=N.reduce((x,y)=>y.T>x.T?y:x);return `<br><span class="abNc">✖ Not confirmed at the close today: ${N.length} · last ${nice(z.s)} ${z.dir} ${hm(z.T)} · no trade</span>`})()}`)}
 // Deriv sells no forex contract under 5 hours from 21:00 to 23:59 GMT (02:00–04:59 MVT); forex is shut at the weekend
 // auto-trade hours in Maldives time (MVT = UTC+5); from > to runs past midnight
 const inHours=t=>{if(!S.hrOn)return true;const h=(new Date(t*1000).getUTCHours()+5)%24,a=+S.hrFrom,b=+S.hrTo;return a===b?true:a<b?h>=a&&h<b:h>=a||h<b};
