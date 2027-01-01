@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.23.1
+// @version      2.23.2
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -1415,12 +1415,31 @@
   const said = new Set();
   function maleVoice() {
     if (typeof speechSynthesis === 'undefined') return null;
-    const V = speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang)), F = /female|zira|samantha|susan|hazel|karen|victoria|moira|tessa|fiona|serena|libby|sonia|aria|jenny|catherine|kate|emma|amy|joanna|salli|kimberly|ivy/i;
+    const V = speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang) && !(SAY.bad || []).includes(v.name)), F = /female|zira|samantha|susan|hazel|karen|victoria|moira|tessa|fiona|serena|libby|sonia|aria|jenny|catherine|kate|emma|amy|joanna|salli|kimberly|ivy/i;
+    V.sort((a, b) => (b.localService ? 1 : 0) - (a.localService ? 1 : 0));   // 2.23.2: voices on this computer first (online ones can fail)
     return V.find(v => /\bmale\b/i.test(v.name)) || V.find(v => /david|mark|daniel|alex|fred|george|james|guy|ryan|thomas|aaron|arthur|oliver|rishi|brian|matthew|justin|joey|eric|christopher|roger|steffan/i.test(v.name) && !F.test(v.name)) || null;
   }
-  function say(t) {
-    if (cfg.voice === false || typeof speechSynthesis === 'undefined') return;
-    try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t), v = maleVoice(); if (v) { u.voice = v; u.lang = v.lang; } else { u.lang = 'en-GB'; u.pitch = .55; } u.rate = 1; u.volume = 1; speechSynthesis.speak(u); } catch (e) {}
+  // 2.23.2: Chrome drops speech started right after cancel(), can leave the voice paused, and an online voice can fail:
+  // speak after a short pause, resume first, keep the utterance referenced, and retry once with the default voice.
+  // The status line under Test voice says which voice spoke, or why nothing was heard.
+  const SAY = { u: null };
+  const vNote = t => { try { const el = $('vcs'); if (el) el.textContent = t; } catch (e) {} };
+  function say(t, retry, force) {
+    if ((cfg.voice === false && !force) || typeof speechSynthesis === 'undefined') { if (typeof speechSynthesis === 'undefined') vNote('This browser has no voice (speech) support.'); return; }
+    try {
+      const ss = speechSynthesis;
+      const go = () => {
+        const u = new SpeechSynthesisUtterance(t), v = retry ? null : maleVoice();
+        if (v) { u.voice = v; u.lang = v.lang; } else { u.lang = 'en-US'; u.pitch = retry ? 1 : .6; }
+        u.rate = 1; u.volume = 1;
+        u.onstart = () => vNote('🔊 Speaking with ' + (v ? v.name + (v.localService ? '' : ' (online)') : 'the default voice'));
+        u.onerror = e => { const er = e && e.error || 'unknown';
+          if (er === 'not-allowed') vNote('✖ Chrome blocked the voice: click once anywhere on the Quotex page after it loads, then it works.');
+          else if (er !== 'interrupted' && er !== 'canceled') { if (v) (SAY.bad = SAY.bad || []).push(v.name); vNote('✖ Voice error: ' + er + (v ? ' (' + v.name + ')' : '') + (retry ? '' : ' · trying the default voice')); if (!retry) setTimeout(() => say(t, 1, true), 150); } };
+        SAY.u = u; try { ss.resume(); } catch (e) {} ss.speak(u);
+      };
+      if (ss.speaking || ss.pending) { ss.cancel(); setTimeout(go, 150); } else go();
+    } catch (e) { vNote('✖ Voice error: ' + e.message); }
   }
   function sayCall(id, d, pct, man) {
     if (said.has(id)) return; said.add(id);
@@ -2614,7 +2633,7 @@
       <div id="mano" style="display:none"></div>
     </div>
     <div id="card" style="margin-top:6px;zoom:.6"></div>
-      <div style="margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">Score level (📊 Score mode)<select id="scAl" style="width:auto"><option value="0">Off</option><option value="75">75% and up</option><option value="80">80% and up</option><option value="85">85% and up</option><option value="90">90% and up</option></select></label><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8;margin-top:4px">Final alert<select id="scS" style="width:auto"><option value="10">10 s before the candle</option><option value="7">7 s before</option><option value="5">5 s before</option><option value="0">At candle close (Score + Manual)</option></select></label><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8;margin-top:4px"><input type="checkbox" id="vc" style="width:auto"> 🔊 Voice call (male): Score mode "Buy strong" / "Sell strong" at 94%+, "Buy" / "Sell" at 85%+; Manual says what the card says (GO = Buy / Sell, strong at 94%+; NO GO = No trade)</label><div class="m">At candle close: the final call comes the moment the candle before your trade closes, read on that closed candle. Enter at once and use Quotex's <b>time</b> setting (expiry at the end of that candle), not the 1:00 duration. Manual mode then also answers at the close (otherwise 5 s before). <button id="vct" style="width:auto;padding:2px 8px">Test voice</button></div>
+      <div style="margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">Score level (📊 Score mode)<select id="scAl" style="width:auto"><option value="0">Off</option><option value="75">75% and up</option><option value="80">80% and up</option><option value="85">85% and up</option><option value="90">90% and up</option></select></label><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8;margin-top:4px">Final alert<select id="scS" style="width:auto"><option value="10">10 s before the candle</option><option value="7">7 s before</option><option value="5">5 s before</option><option value="0">At candle close (Score + Manual)</option></select></label><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8;margin-top:4px"><input type="checkbox" id="vc" style="width:auto"> 🔊 Voice call (male): Score mode "Buy strong" / "Sell strong" at 94%+, "Buy" / "Sell" at 85%+; Manual says what the card says (GO = Buy / Sell, strong at 94%+; NO GO = No trade)</label><div class="m">At candle close: the final call comes the moment the candle before your trade closes, read on that closed candle. Enter at once and use Quotex's <b>time</b> setting (expiry at the end of that candle), not the 1:00 duration. Manual mode then also answers at the close (otherwise 5 s before). <button id="vct" style="width:auto;padding:2px 8px">Test voice</button> <span id="vcs"></span></div>
       <div class="m" id="scst"></div><div class="m" id="tmst" style="margin-top:4px"></div><div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px;align-items:center"><span class="m" style="width:100%">Glance roles (tap to switch · Support counts in the score, Warn only warns):</span><span id="glroles" style="display:contents"></span><span class="m" style="width:100%;margin-top:4px">Bad-signal filters:</span><button data-scf="ga"></button><button data-scf="nw"></button><button data-scf="pa"></button><button data-scf="cr"></button></div><div class="m" id="scfr" style="white-space:pre-line"></div></div>
       <div id="tpw" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #1b4a5c"><label style="display:flex;gap:6px;align-items:center;font-size:13px;color:#e6f4f8">⚡ Trend pause · 15s (Binodex)<select id="tpS" style="width:auto"><option value="0">Off</option><option value="30">On · 30s trades</option><option value="15">On · 15s trades</option></select></label>
       <div class="m">Quick trend, then one candle against it with a wick on the trend side: signal at its close, trade the trend. 1m trend must agree. Open the pair on Binodex's <b>15s</b> chart. Demo first.</div><div class="m" id="tpst"></div></div>
@@ -2734,7 +2753,7 @@
     drawScf(); setInterval(drawScf, 15000);
     $('scS').value = String(scS()); $('scS').addEventListener('change', () => { cfg.scS = +$('scS').value; put('cfg2', cfg); });
     $('vc').checked = cfg.voice !== false; $('vc').addEventListener('change', () => { cfg.voice = $('vc').checked; put('cfg2', cfg); if (cfg.voice) say('Voice on'); });
-    $('vct').addEventListener('click', e => { e.preventDefault(); const was = cfg.voice; cfg.voice = true; say('Buy strong'); setTimeout(() => say('Sell'), 1600); cfg.voice = was; });
+    $('vct').addEventListener('click', e => { e.preventDefault(); const n = typeof speechSynthesis !== 'undefined' ? speechSynthesis.getVoices().length : 0; vNote(n ? 'Testing… (' + n + ' voices found)' : 'Testing… (voices still loading)'); say('Buy strong', 0, true); setTimeout(() => say('Sell', 0, true), 1800); });
     $('scAl').value = String(+cfg.scAl || 0); $('scAl').addEventListener('change', () => { cfg.scAl = +$('scAl').value; put('cfg2', cfg); drawGlp(); });
     $('sca').addEventListener('click', () => { scA = null; drawSc(); });
     $('tpa').addEventListener('click', () => { tpA = null; drawTp(); });
