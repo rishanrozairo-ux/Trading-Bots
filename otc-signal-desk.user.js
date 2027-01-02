@@ -2295,7 +2295,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
     const r = chJudge(A[n], d);
     let fb = []; try { fb = scFilters(n, d, T); } catch (e) {}
     const skip = fb.some(k => scOn(k));
-    const rec = { id: 'sc:' + n + ':' + T, a: n, dir: d, T, exp: 60, pay: payOf(n), pct: S.pct, lvl: +cfg.scAl, gv: GVc(), v: 23, tm: scS(), fb, skip: skip || undefined, chk: r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k), gl: glTag(n, d) };
+    const rec = { id: 'sc:' + n + ':' + T, a: n, dir: d, T, exp: 60, pay: payOf(n), pct: S.pct, lvl: +cfg.scAl, rdy: pr && pr.d === d ? Math.max(0, Math.round(pr.at)) : 0, gv: GVc(), v: 23, tm: scS(), fb, skip: skip || undefined, chk: r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k), gl: glTag(n, d) };
     scl.push(rec); scSave(); chTrack[rec.id] = { x: { id: rec.id, T, exp: 60, dir: d }, n, lastQ: A[n].px, sc: true };
     if (skip) { if (pr) { pr.no = 'vetoed: ' + fb.filter(k => scOn(k)).map(k => SCF[k]).join(', '); pr.noAt = qNow(); } if (tgLead && cfg.tgChat && cfg.tgSig) { const G = rec.gl, wa = G ? G.o.filter(g => glRole(g) === 'w').map(g => GLN[g]) : [];
       tgA(`🟡✖️ <b>NO SIGNAL: ${d > 0 ? 'BUY' : 'SELL'} ${esc(nice(n))}</b> · score ${S.pct}% · do not enter at ${hms(T)}\nVetoed: ${esc(fb.filter(k => scOn(k)).map(k => k === 'ga' && wa.length ? SCF[k] + ' (' + wa.join(', ') + ')' : SCF[k]).join(', '))}${pr ? '' : '\n<i>Measured anyway, to check the veto.</i>'}`); } drawSc(); return; }   // stopped by a filter you switched on: measured, not alerted
@@ -2337,7 +2337,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
       let fb = []; try { fb = scFilters(n, d, T); } catch (e) {}
       if (fb.some(k => scOn(k))) continue;
       if (cfg.best && T < brkUntil) continue;
-      scPre[n] = { T, d, pct: S.pct };
+      scPre[n] = { T, d, pct: S.pct, at: T - qNow() };   // 2.27.3: when the score first reached your level (s before the candle)
       if (cfg.best && SHP[T]) continue;   // one GET READY per candle (the panel shows the best one)
       if (cfg.best) SHP[T] = n;
       try { chBeep('rdy:' + n + ':' + T, 'sc'); } catch (e) {}
@@ -2492,12 +2492,18 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
     const nbox = `<div style="margin-top:8px;opacity:.85"><div style="font-size:14px;font-weight:700;color:#ffb4a8">✖ NOT CONFIRMED · ${sc ? 'vetoed, under ' + FIN() + '%, not best or in a break' : lv ? 'bot and Desk did not both say GO' : 'NO GO'}</div>` +
       `<div style="font-size:14px;margin:4px 0">Would have won ${rate(M(N))} <span class="m">· today ${(t => t.length ? W(t) + '/' + t.length : '0')(M(tdy(N)))}</span></div>` +
       (N.length ? tbl(N, 220) : '<div class="m">None yet.</div>') + `</div>`;
-    return top + cbox + nbox + `<div class="m">Counted from Desk 2.23.0 on. The result is the trade candle, from its open to its close.</div>`;
+    // 2.27.3 timing edge: did the score form early and hold, or only at the last moment? All measured alerts (not vetoed)
+    let tbox = '';
+    if (sc) { const L = M(scl.filter(x => x.rdy != null && !x.skip)), G = [['Early · formed 20–30 s before', x => x.rdy >= 20], ['Middle · 10–20 s before', x => x.rdy > 0 && x.rdy < 20], ['At the final only', x => x.rdy === 0]];
+      tbox = `<div style="margin-top:8px;border:1px solid #1b4a5c;border-radius:10px;padding:6px 8px"><div style="font-weight:800;color:#e6f4f8">⏱ When the score formed · every alert at your Score level, not vetoed</div>` +
+        G.map(([nm, f]) => `<div style="font-size:14px">${nm}: ${rate(L.filter(f))}</div>`).join('') +
+        `<div class="m">${L.length ? 'Trust a difference only after 50+ results in each row.' : 'Counted from Desk 2.27.3 on.'} Break-even ${pct(B)}.</div></div>`; }
+    return top + cbox + tbox + nbox + `<div class="m">Counted from Desk 2.23.0 on. The result is the trade candle, from its open to its close.</div>`;
   }
   function scCsv() {
     const q = v => { v = v == null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
-    const out = [['date', 'entry_time', 'pair', 'side', 'score_pct', 'your_level', 'strong', 'result', 'entry', 'exit', 'payout', 'vetoed', 'filters_warned', 'glance_same_way', 'glance_against', 'shown']].concat(get('scl', scl).map(x => {
-      const d = new Date(x.T * 1000); return [d.toLocaleDateString(), d.toLocaleTimeString(), nice(x.a), x.dir > 0 ? 'BUY' : 'SELL', x.pct, x.lvl, isStrong(x.pct) ? 'yes' : '', x.res || '', x.en ?? '', x.ex ?? '', x.pay || '', x.skip ? 'yes' : '', (x.fb || []).map(k => SCF[k]).join(' + '), x.gl ? x.gl.s.map(g => GLN[g] || g).join(' + ') : '', x.gl ? x.gl.o.map(g => GLN[g] || g).join(' + ') : '', x.skip ? 'vetoed' : x.nb === 'not best' ? 'not best' : x.nb === 'break' ? 'break' : x.pct >= FIN() ? 'yes (voice call)' : 'under final level']; }));
+    const out = [['date', 'entry_time', 'pair', 'side', 'score_pct', 'your_level', 'strong', 'result', 'entry', 'exit', 'payout', 'vetoed', 'filters_warned', 'glance_same_way', 'glance_against', 'shown', 'score_formed_s_before']].concat(get('scl', scl).map(x => {
+      const d = new Date(x.T * 1000); return [d.toLocaleDateString(), d.toLocaleTimeString(), nice(x.a), x.dir > 0 ? 'BUY' : 'SELL', x.pct, x.lvl, isStrong(x.pct) ? 'yes' : '', x.res || '', x.en ?? '', x.ex ?? '', x.pay || '', x.skip ? 'yes' : '', (x.fb || []).map(k => SCF[k]).join(' + '), x.gl ? x.gl.s.map(g => GLN[g] || g).join(' + ') : '', x.gl ? x.gl.o.map(g => GLN[g] || g).join(' + ') : '', x.skip ? 'vetoed' : x.nb === 'not best' ? 'not best' : x.nb === 'break' ? 'break' : x.pct >= FIN() ? 'yes (voice call)' : 'under final level', x.rdy == null ? '' : x.rdy ? x.rdy : 'at final']; }));
     const u = URL.createObjectURL(new Blob([out.map(r => r.map(q).join(',')).join('\n')], { type: 'text/csv' })), el = document.createElement('a');
     el.href = u; el.download = 'score-alerts-' + new Date().toISOString().slice(0, 10) + '.csv'; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000);
   }
