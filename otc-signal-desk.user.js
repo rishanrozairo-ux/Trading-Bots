@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.27.3
+// @version      2.28.0
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -2833,7 +2833,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
       if (!p.done && now < p.T) { const S = liveScore(n, p.d), up = p.d > 0, low = S && S.pct < +cfg.scAl;
         out.push(`<div style="border:3px dashed #ffd84a;border-radius:12px;padding:8px;margin-bottom:8px;background:#2a2a10;text-align:center">
           <div style="font-size:15px;font-weight:900;color:#ffd84a">⏳ GET READY · wait for the final alert</div>
-          <div style="font-size:22px;font-weight:900;color:${up ? '#2fd3a0' : '#ff6b70'}">${up ? '▲ BUY' : '▼ SELL'} ${S ? S.pct + '%' : ''} <span style="color:#e6f4f8;font-size:16px">${nice(n)}</span></div>
+          <div style="font-size:22px;font-weight:900;color:${up ? '#2fd3a0' : '#ff6b70'}">${up ? '▲ BUY' : '▼ SELL'} ${S ? S.pct + '%' : ''} <span class="pn" style="color:#e6f4f8;font-size:16px">${nice(n)}</span></div>
           <div style="font-size:24px;font-weight:900;color:#fff">ENTER AT ${hms(p.T)} <span style="color:#ffd84a">· in ${Math.max(0, Math.ceil(p.T - now))}s</span></div>
           <div class="m">final alert at ${hms(p.T - scS())}${isBg(n) ? ' · 🛰 scanned pair: open it in Quotex now' : ''}${low ? ' · <b style="color:#ff6b70">score now under your level</b>' : ''}</div></div>`); }
       else if (p.no && now < p.noAt + 8) out.push(`<div style="border:3px solid #7a8a93;border-radius:12px;padding:8px;margin-bottom:8px;background:#1d2529;text-align:center">
@@ -2845,7 +2845,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
       out.push(`<div class="${now < x.T ? (st ? 'stp' : 'scg') : ''}" style="border:3px solid ${col};border-radius:12px;padding:8px;margin-bottom:8px;background:${st ? '#2a1640' : up ? '#0c3a2e' : '#3a1418'};text-align:center">
           ${st ? `<div style="font-size:18px;font-weight:900;color:${STC}">💎 STRONG ${up ? 'BUY' : 'SELL'}</div>` : ''}
           <div style="font-size:30px;font-weight:900;color:${col}">${up ? '▲ BUY' : '▼ SELL'} ${x.pct}%</div>
-          <div style="font-size:16px;font-weight:800;color:#e6f4f8">${nice(x.a)} · 1m trade${x.pay ? ' · ' + x.pay + '%' : ''}</div>${x.pick ? `<div style="font-weight:800;color:#ffd84a">🎯 Best of ${x.of} this candle · ${esc(x.pick)}</div>` : ''}
+          <div style="font-size:16px;font-weight:800;color:#e6f4f8"><span class="pn">${nice(x.a)}</span> · 1m trade${x.pay ? ' · ' + x.pay + '%' : ''}</div>${x.pick ? `<div style="font-weight:800;color:#ffd84a">🎯 Best of ${x.of} this candle · ${esc(x.pick)}</div>` : ''}
           <div style="font-size:24px;font-weight:900;color:#fff">${now < x.T ? `ENTER AT ${hms(x.T)} <span style="color:#ffd84a">· in ${Math.max(0, Math.ceil(x.T - now))}s</span>` : `In the trade · entered ${hms(x.T)}`}</div></div>`); }
     return out.join('');
   }
@@ -3253,6 +3253,12 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
   .stp{animation:stp .8s ease-in-out infinite alternate}@keyframes stp{from{box-shadow:0 0 6px #c77dff}to{box-shadow:0 0 26px #e0aaff}}
   @keyframes drg{from{box-shadow:0 0 6px #ff9f43}to{box-shadow:0 0 26px #ffc98f}}@keyframes lrin{0%{transform:scale(.3);opacity:0}100%{transform:scale(1);opacity:1}}@keyframes lrout{0%{transform:scale(1);opacity:1}100%{transform:scale(.3);opacity:0;max-height:0;padding:0;margin:0}}
   #sca.scgo{animation:scgo .7s ease-in-out infinite alternate}@keyframes scgo{from{box-shadow:0 0 0 0 #ffd84a00}to{box-shadow:0 0 0 5px #ffd84acc}}
+  .p.ph{left:0!important;width:100vw!important;max-width:100vw;border-radius:0 0 14px 14px;font-size:15px}
+  .p.ph .top{grid-template-columns:1fr}.p.ph .rc{order:-1}.p.ph .rz{display:none}
+  .p.ph .lc,.p.ph #bst{display:none}.p.ph.phm .lc,.p.ph.phm #bst{display:grid}
+  .p.ph .b{max-height:78vh;padding:8px}.p.ph .h{flex-wrap:wrap;padding:8px}.p.ph .h b{flex:0 0 auto}
+  .p.ph .cd .n{font-size:52px}.p.ph .pn{display:block;font-size:34px!important;font-weight:900;letter-spacing:1px;margin:2px 0}
+  .phw{display:flex!important;gap:6px;align-items:center;font-size:13px;color:#e6f4f8}
   @media (prefers-reduced-motion:no-preference){.al.on .box{animation:pop .25s ease-out}@keyframes pop{from{transform:scale(.85)}to{transform:scale(1)}}}
   `;
   const HTML = `<div class="p" id="p"><div class="h" id="h"><span class="dot" id="dot"></span><b title="OTC signal desk">Desk</b><span class="mds" id="mds"><button data-mode="man" title="You press UP or DOWN, the bot checks it (OTC, 1m)">✋ Manual</button><button data-mode="live" title="Live pairs: you press UP or DOWN, checked on the 5m chart for the next 5m candle">📈 Live</button><button data-mode="score" title="Alerts (and Telegram) only when a pair open in this tab reaches your score level">📊 Score</button></span><span class="mds"><button id="awy" title="Telegram alerts to your phone: off at the laptop, on when you are away (then only Telegram channel signals for pairs open in this tab, and their results)">📵 Phone off</button></span><button id="md" class="md" style="display:none"></button><span id="clk" class="clk" title="Quotex time (from its price ticks), and seconds to the next 1-minute candle"></span><button id="mn">–</button></div>
@@ -3343,6 +3349,18 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
     $('tf').value = SP(); $('ex').value = cfg.exp; $('mtl').textContent = tfn(CP()) + ' trend must agree'; $('dl').value = cfg.del; $('ms').value = cfg.minS; $('pa').value = cfg.pay; $('mp').value = cfg.minPay;
     $('mt').checked = cfg.mtf; $('ed').checked = cfg.edge; $('sn').checked = cfg.snd; $('bg').value = cfg.big ? (cfg.alw === 'panel' ? 'panel' : 'window') : 'off'; $('pr').value = cfg.pre; $('tg1').checked = cfg.tgSig; $('tg2').checked = cfg.tgPre; $('tg3').checked = cfg.tgRes; $('tgt').placeholder = cfg.tgTok ? 'Saved · paste to replace' : '123456:ABC...'; $('dn').checked = cfg.dn && typeof Notification !== 'undefined' && Notification.permission === 'granted';
   }
+  // 2.28.0 phone: a touch phone (shorter screen side under 600 px) gets a full-width compact panel and keeps the screen on.
+  // Laptops and Chromebooks (short side 600+ px) keep the normal panel, even in a narrow window.
+  const PHONE = (() => { try { return (matchMedia('(pointer:coarse)').matches || /Android|iPhone|iPod/i.test(navigator.userAgent)) && Math.min(screen.width, screen.height) < 600; } catch (e) { return false; } })();
+  let WL = null;
+  async function wakeOn() {
+    if (!PHONE || cfg.wake === false || WL || document.visibilityState !== 'visible') return;
+    try { WL = await navigator.wakeLock.request('screen'); WL.addEventListener('release', () => { WL = null; wakeTxt(); }); } catch (e) { WL = null; }
+    wakeTxt();
+  }
+  function wakeOff() { try { WL && WL.release(); } catch (e) {} WL = null; wakeTxt(); }
+  function wakeTxt() { const el = $ && root && $('wkst'); if (!el) return; el.textContent = cfg.wake === false ? 'off' : !('wakeLock' in navigator) ? 'this browser cannot keep the screen on: set the phone\'s screen timeout to the longest' : WL ? '✅ screen stays on' : 'waiting: tap the page once'; }
+  if (PHONE) { document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wakeOn(); }); addEventListener('pointerdown', () => wakeOn(), true); }
   function mount() {
     if ((host && host.isConnected) || !document.body) return;
     clearInterval(timer);
@@ -3355,13 +3373,14 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
     const p = $('p');
     const al = document.createElement('div'); al.id = 'al'; al.className = 'al'; p.appendChild(al); al.addEventListener('click', () => { chA = null; closeAlert(); });
     const chb = document.createElement('div'); chb.id = 'chb'; chb.className = 'chb'; p.appendChild(chb); chb.addEventListener('click', () => { chA = null; chb.className = 'chb'; });
-    if (!cfg.wide) { cfg.wide = 1; cfg.x = null; cfg.y = 10; put('cfg2', cfg); }   // 2.15: wider panel, back to the right corner once
+    if (!cfg.wide) { cfg.wide = 1; cfg.x = null; cfg.y = 10; put('cfg2', cfg); }
+    if (PHONE) { $('cd').after($('card'), $('rcard')); p.classList.add('ph'); const k = document.createElement('label'); k.className = 'phw'; k.innerHTML = '<input id="wk" type="checkbox" style="width:auto"> 📱 Keep the screen on (phone) · <span id="wkst"></span>'; $('morb').prepend(k); $('wk').checked = cfg.wake !== false; $('wk').addEventListener('change', () => { cfg.wake = $('wk').checked; put('cfg2', cfg); cfg.wake ? wakeOn() : wakeOff(); }); wakeTxt(); wakeOn(); }   // 2.15: wider panel, back to the right corner once
     p.style.left = (cfg.x == null ? Math.max(8, innerWidth - Math.min(680, innerWidth - 16) - 10) : Math.min(cfg.x, innerWidth - 60)) + 'px';
     p.style.top = Math.min(cfg.y, innerHeight - 50) + 'px';
     $('b').style.display = cfg.min ? 'none' : '';
     // resize from the bottom-right corner (2.15.1); double-click the corner for the normal size
     const rz = document.createElement('div'); rz.className = 'rz'; rz.textContent = '⤡'; rz.title = 'Drag to make the panel bigger or smaller · double-click: normal size'; p.appendChild(rz);
-    const fit = () => { const w = cfg.pw ? Math.max(380, Math.min(cfg.pw, innerWidth - 16)) : null; p.style.width = w ? w + 'px' : ''; p.classList.toggle('one', (w || 680) < 560);
+    const fit = () => { if (PHONE) { p.style.left = '0px'; p.style.width = ''; $('b').style.maxHeight = ''; $('b').style.height = ''; return; } const w = cfg.pw ? Math.max(380, Math.min(cfg.pw, innerWidth - 16)) : null; p.style.width = w ? w + 'px' : ''; p.classList.toggle('one', (w || 680) < 560);
       const ow = p.offsetWidth; if (p.offsetLeft + ow > innerWidth - 8) { cfg.x = Math.max(8, innerWidth - 8 - ow); p.style.left = cfg.x + 'px'; }   // keep it on screen: grow to the left
       $('b').style.maxHeight = cfg.ph ? Math.max(160, Math.min(cfg.ph, innerHeight - 60)) + 'px' : ''; $('b').style.height = cfg.ph ? $('b').style.maxHeight : ''; };
     fit();
@@ -3375,9 +3394,9 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
 
     let drag = null;
     $('h').addEventListener('pointerdown', e => { if (e.target.id === 'mn') return; drag = { dx: e.clientX - p.offsetLeft, dy: e.clientY - p.offsetTop }; $('h').setPointerCapture(e.pointerId); });
-    $('h').addEventListener('pointermove', e => { if (!drag) return; cfg.x = Math.max(0, Math.min(innerWidth - 60, e.clientX - drag.dx)); cfg.y = Math.max(0, Math.min(innerHeight - 40, e.clientY - drag.dy)); p.style.left = cfg.x + 'px'; p.style.top = cfg.y + 'px'; });
+    $('h').addEventListener('pointermove', e => { if (!drag) return; if (!PHONE) cfg.x = Math.max(0, Math.min(innerWidth - 60, e.clientX - drag.dx)); cfg.y = Math.max(0, Math.min(innerHeight - 40, e.clientY - drag.dy)); if (!PHONE) p.style.left = cfg.x + 'px'; p.style.top = cfg.y + 'px'; });
     $('h').addEventListener('pointerup', () => { drag = null; put('cfg2', cfg); });
-    const drawMor = () => { $('morb').style.display = cfg.more ? 'grid' : 'none'; $('mor').textContent = cfg.more ? '▲ Hide results, pairs and settings' : '▼ Show results, pairs and settings'; };
+    const drawMor = () => { p.classList.toggle('phm', !!cfg.more); $('morb').style.display = cfg.more ? 'grid' : 'none'; $('mor').textContent = cfg.more ? '▲ Hide results, pairs and settings' : '▼ Show results, pairs and settings'; };
     $('mor').addEventListener('click', () => { cfg.more = !cfg.more; put('cfg2', cfg); drawMor(); }); drawMor();
     const drawScf = () => { for (const b of root.querySelectorAll('[data-scf]')) { const on = scOn(b.dataset.scf); b.textContent = (on ? '✅ ' : '◻ ') + SCF[b.dataset.scf]; b.style.opacity = on ? 1 : .7; } const r = $('scfr'); if (r) { const t = scFRep(); r.textContent = t ? 'Measured on this setup\'s alerts:\n' + t : 'Off = warn only (⚠ in the message). On = no alert, still measured. Each filter\'s record shows in /glance.'; } };
     const drawRoles = () => { const el = $('glroles'); if (el) el.innerHTML = GL.map(([g]) => `<button data-glr="${g}">${glRole(g) === 's' ? '👍 Support' : '⚠ Warn'} · ${esc(GLN[g])}</button>`).join(''); };
