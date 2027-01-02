@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         OTC Signal Desk
 // @namespace    otc-signal-desk
-// @version      2.27.0
+// @version      2.27.1
 // @updateURL    https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @downloadURL  https://raw.githubusercontent.com/rishanrozairo-ux/Trading-Bots/main/otc-signal-desk.user.js
 // @description  Trend bounce, pin bar across two round lines, double rejection and Fib pullback + SAR flip signals for Quotex pairs, including OTC, on 15-second candles (1-minute check) or 1-minute candles (5-minute check), built from the prices your Quotex or Binodex tabs already receive. Signals only: it never places a trade.
@@ -124,7 +124,7 @@
            candle); without room: NO GO / SKIP, the bot alert is held back, no score alert.
    2.15.4: Optional score alert (off by default, left column): 10 s before each 1m candle, a pair open in this tab
            scoring at or above the level gets an alert (beep, box, Telegram). Every alert is scored win/loss; in the CSV.
-   2.15.3: Under each score box (CALL / PUT): checks passed and glance patterns same / against.
+   2.15.3: Under each score box (BUY / SELL): checks passed and glance patterns same / against.
    2.15.2: Bot: pin bar is the long-wick pin bar (wick at least 2x a normal candle, same at any zoom), like the glance.
            Every bot signal also gets the 5 checks, the glance and the score (shown, sent, saved, counted, in the CSV);
            information only, the alert is not held back.
@@ -1253,7 +1253,7 @@
     const r = a ? chJudge(a, 1) : { wait: true };
     if (r.wait) return t + `\nStill collecting 1m candles${r.n1 != null ? ': ' + r.n1 + '/52' : ''}. Open this pair's chart for a minute or two.`;
     const side = d => { const S = liveScore(n, d), J = chJudge(a, d); if (!S) return { S: null, txt: '' };
-      return { S, txt: `\n<b>${d > 0 ? '🟢⬆️ if CALL' : '🔴⬇️ if PUT'}: ${S.pct}%</b>${lvl && S.pct >= lvl ? ' · <b>at your level</b>' : ''}\n${esc(J.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k).join('\n'))}\nglance: ${S.s} same way, ${S.o} against\n` }; };
+      return { S, txt: `\n<b>${d > 0 ? '🟢⬆️ if BUY' : '🔴⬇️ if SELL'}: ${S.pct}%</b>${lvl && S.pct >= lvl ? ' · <b>at your level</b>' : ''}\n${esc(J.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k).join('\n'))}\nglance: ${S.s} same way, ${S.o} against\n` }; };
     const up = side(1), dn = side(-1); t += up.txt + dn.txt;
     const best = Math.max(up.S ? up.S.pct : 0, dn.S ? dn.S.pct : 0), left = 60 - Math.floor(now % 60);
     t += `\nYour alert level: <b>${lvl ? lvl + '%' : 'Off'}</b> · next 1m candle in ${left}s · break-even ${pct(be(pay))}`;
@@ -1345,7 +1345,7 @@
     return t + (st === 'dr' && ln != null && a ? ` · on round line <b>${px(a, ln)}</b>` : '') + '\n';
   }
   // 2.16.7: coloured markers at the start of Telegram trade lines: 🟢⬆️ BUY/CALL, 🔴⬇️ SELL/PUT, 🟡✋ no trade
-  const tgB = d => d > 0 ? '🟢⬆️ BUY' : '🔴⬇️ SELL', tgC = d => d > 0 ? '🟢⬆️ CALL' : '🔴⬇️ PUT', TG_NO = '🟡✋ ';
+  const tgB = d => d > 0 ? '🟢⬆️ BUY' : '🔴⬇️ SELL', tgC = d => d > 0 ? '🟢⬆️ BUY' : '🔴⬇️ SELL', TG_NO = '🟡✋ ';
   // 2.20.0: the overall score at the moment of a bot signal (kept with the signal); 94%+ is marked 💎 STRONG
   const sigSc = s => { if (s.scp === undefined) { let S = null; try { S = liveScore(s.a, s.dir); } catch (e) {} s.scp = S ? S.pct : null; } return s.scp; };
   function tgOnSig(s) {
@@ -1573,7 +1573,7 @@
     const { x, kind, m } = chA, el = $('al'), left = Math.max(0, Math.ceil(x.T - Date.now() / 1000)), full = cfg.alw === 'window';
     const cnt = `${left > 0 ? `Enter at ${hms(x.T)} · in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'Entry time now'} · ${tfn(x.exp)} trade`;
     el.className = 'al on ' + (kind === 'ok' ? 'bu' : kind === 'no' || kind === 'late' ? 'se' : 'op') + (full ? ' full' : ''); $('p').classList.toggle('alerting', !full);
-    const side = x.dir > 0 ? '▲ CALL' : '▼ PUT', from = esc(x.ch || 'channel');
+    const side = x.dir > 0 ? '▲ BUY' : '▼ SELL', from = esc(x.ch || 'channel');
     if (kind === 'late') { el.innerHTML = `<div class="box"><div class="ad">LATE</div><div class="ap">${side} ${esc(chLabel(x))}</div><div>${from}: entry ${hms(x.T)} already passed. Skip it.</div>${m.who ? `<div class="m" style="color:#e6f4f8">${esc(m.who)}</div>` : ''}<div class="m">Tap to close</div></div>`; return; }
     if (kind === 'open') el.innerHTML = `<div class="box"><div class="ad">OPEN</div><div class="ap">${esc(chLabel(x))}</div><div>${from} says ${side}</div><div class="aw">Open this pair on the 1m chart: I'll check it at once</div><div class="m" style="color:#e6f4f8">${cnt}</div><div class="m">Tap to close</div></div>`;
     else el.innerHTML = `<div class="box"><div class="ad">${kind === 'ok' ? 'PROCEED' : 'SKIP'}</div><div class="ap">${side} ${esc(chLabel(x))}</div><div>${kind === 'ok' ? '✅ Your checks agree with' : '✖ Your checks do not agree with'} ${from}</div><div class="m" style="text-align:left;white-space:pre-line;color:#e6f4f8">${esc(m.r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k).join('\n'))}</div>${glWarn(m.gl, x.dir)}<div class="aw">${cnt}</div><div class="m">Tap to close</div></div>`;
@@ -1581,7 +1581,7 @@
   // a steady strip at the top of the page: no overlay, no animation, the chart stays usable
   function drawChBanner() {
     const { x, kind, m } = chA, el = $('chb'), left = Math.max(0, Math.ceil(x.T - Date.now() / 1000));
-    const side = x.dir > 0 ? '▲ CALL' : '▼ PUT', from = esc(x.ch || 'channel'), when = left > 0 ? `enter ${hms(x.T)} · in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'entry time now';
+    const side = x.dir > 0 ? '▲ BUY' : '▼ SELL', from = esc(x.ch || 'channel'), when = left > 0 ? `enter ${hms(x.T)} · in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'entry time now';
     el.className = 'chb on ' + (kind === 'ok' ? 'bu' : kind === 'no' || kind === 'late' ? 'se' : 'op');
     if (kind === 'late') { el.innerHTML = `<b>⏰ LATE: ${side} ${esc(chLabel(x))}</b> · ${from} · entry ${hms(x.T)} already passed (${Math.max(0, x.late || 0)} s) · skip it${m.who ? `<div style="font-size:13px;opacity:.85">${esc(m.who)}</div>` : ''} <span class="x">✕</span>`; return; }
     const fail = m ? m.r.C.filter(c => !c.ok && !c.opt).map(c => c.k) : [];
@@ -1609,19 +1609,19 @@
     if (m.stage === 1) {
       if (x.chkd) return; x.chkd = x.sent1 = true; x.ok = m.r.ok; x.gl = m.gl || null; x.chk = m.r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k); chSave();
       const left = x.T - Date.now() / 1000;
-      chTg(`📥 <b>${esc(x.ch || 'Channel')}: ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${esc(chLabel(x))}</b> · ${tfn(x.exp)} · enter at <b>${hms(x.T)}</b>${left > 0 ? ` (in ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')})` : ' (time already passed)'}${x.pay ? ' · ' + x.pay + '%' : ''}\n` +
+      chTg(`📥 <b>${esc(x.ch || 'Channel')}: ${x.dir > 0 ? '▲ BUY' : '▼ SELL'} ${esc(chLabel(x))}</b> · ${tfn(x.exp)} · enter at <b>${hms(x.T)}</b>${left > 0 ? ` (in ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')})` : ' (time already passed)'}${x.pay ? ' · ' + x.pay + '%' : ''}\n` +
         (m.r.ok ? (x.dir > 0 ? '🟢⬆️' : '🔴⬇️') + ' <b>PROCEED</b>: your checks agree' : TG_NO + '<b>SKIP</b>: your checks do not agree') + '\n' + esc(x.chk.join('\n')) + (x.gl && x.gl.o.length ? `\n⚠ <b>Chart says the opposite</b>: ${esc(x.gl.o.map(g => GLN[g]).join(', '))}${x.gl.s.length ? ' (same way: ' + esc(x.gl.s.map(g => GLN[g]).join(', ')) + ')' : ''}` : `\n👁 Glance (info only): ${esc(glTxt(x.gl))}`) + ((S => S ? `\n📊 Overall score ${S.pct}% (${scTxt(S)}) · a glance only` : '')(scoreOf(x.chk, x.gl))) + (x.pay ? `\nBreak-even at ${x.pay}%: ${pct(be(x.pay))}` : '') + '\n' + chStatsTxt(x.ch), x);
     } else if (m.stage === 2 && x.chkd && !x.sent2) {   // 2.17.3: a FINAL message 10 s before entry every time (before: only if it changed)
       const chg = m.r.ok !== x.ok;
       x.sent2 = true; x.ok = m.r.ok; x.chk = m.r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k); chSave();
-      chTg(`${m.r.ok ? (x.dir > 0 ? '🟢⬆️' : '🔴⬇️') : TG_NO}<b>FINAL: ${m.r.ok ? 'PROCEED' : 'SKIP'}</b>${chg ? ' ⚠ <b>changed</b>' : ' (same as before)'} · ${esc(x.ch || 'channel')} ${x.dir > 0 ? 'CALL' : 'PUT'} <b>${esc(chLabel(x))}</b> · enter at <b>${hms(x.T)}</b>\n` + esc(x.chk.join('\n')), x);
+      chTg(`${m.r.ok ? (x.dir > 0 ? '🟢⬆️' : '🔴⬇️') : TG_NO}<b>FINAL: ${m.r.ok ? 'PROCEED' : 'SKIP'}</b>${chg ? ' ⚠ <b>changed</b>' : ' (same as before)'} · ${esc(x.ch || 'channel')} ${x.dir > 0 ? 'BUY' : 'SELL'} <b>${esc(chLabel(x))}</b> · enter at <b>${hms(x.T)}</b>\n` + esc(x.chk.join('\n')), x);
     }
   }
   function chGotRes(m) {
     if (!tgLead) return;
     const x = chl.find(y => y.id === m.id); if (!x || x.res) return;
     x.en = m.en; x.ex = m.ex; x.res = m.res; if (m.src) x.src = m.src; chSave();
-    chTg(`${m.res === 'win' ? '✅ WIN' : m.res === 'loss' ? '❌ LOSS' : '➖ DRAW'} · ${esc(x.ch || 'channel')} ${x.dir > 0 ? 'CALL' : 'PUT'} ${esc(chLabel(x))} · ${x.ok ? 'was confirmed (PROCEED)' : x.ok === false ? 'was NOT confirmed (SKIP)' : 'not checked in time'}${x.chkd ? ' · glance: ' + esc(glTxt(x.gl)) : ''}\n${px(A[x.a], m.en)} → ${px(A[x.a], m.ex)} (Quotex prices)\n` + chStatsTxt(x.ch), x);
+    chTg(`${m.res === 'win' ? '✅ WIN' : m.res === 'loss' ? '❌ LOSS' : '➖ DRAW'} · ${esc(x.ch || 'channel')} ${x.dir > 0 ? 'BUY' : 'SELL'} ${esc(chLabel(x))} · ${x.ok ? 'was confirmed (PROCEED)' : x.ok === false ? 'was NOT confirmed (SKIP)' : 'not checked in time'}${x.chkd ? ' · glance: ' + esc(glTxt(x.gl)) : ''}\n${px(A[x.a], m.en)} → ${px(A[x.a], m.ex)} (Quotex prices)\n` + chStatsTxt(x.ch), x);
   }
   function chStats(name) {
     const L = get('chl', chl).filter(x => !name || (x.ch || '') === name), g = f => { const d = L.filter(x => f(x) && (x.res === 'win' || x.res === 'loss')), w = d.filter(x => x.res === 'win').length; return { w, n: d.length }; };
@@ -1657,10 +1657,10 @@
       x.sent1 = true; x.late = Math.round(got - x.T); x.got = got; chSave();
       const who = post ? (post >= x.T - 3 ? `the channel posted it at ${hms(post)}, ${Math.round(post - x.T) >= 0 ? Math.round(post - x.T) + ' s after' : 'right at'} its own entry time` : `the channel posted it at ${hms(post)} (${Math.round(x.T - post)} s ahead), but it reached this bot only at ${hms(got)}: keep the relay page open in its own window, not minimised`) : 'no post time';
       bc({ type: 'clate', x }); chShow(x, { late: true, who });
-      chTg(`⏰ <b>LATE · ${esc(chn || 'Channel')}: ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${esc(chLabel(x))}</b> for ${hms(x.T)}, arrived ${x.late} s ${x.late >= 0 ? 'after' : 'before'} the entry time. Skip it.\n<i>${esc(who)}.</i>`); return true; }
+      chTg(`⏰ <b>LATE · ${esc(chn || 'Channel')}: ${x.dir > 0 ? '▲ BUY' : '▼ SELL'} ${esc(chLabel(x))}</b> for ${hms(x.T)}, arrived ${x.late} s ${x.late >= 0 ? 'after' : 'before'} the entry time. Skip it.\n<i>${esc(who)}.</i>`); return true; }
     bc({ type: 'cq', x }); chQueue(x);
     setTimeout(() => { const y = chl.find(z => z.id === x.id); if (y && !y.chkd && !y.sent1) { y.sent1 = true; chSave();
-      chTg(`📥 <b>${esc(chn || 'Channel')}: ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${esc(chLabel(x))}</b> · ${tfn(x.exp)} · enter at <b>${hms(x.T)}</b>\n👉 <b>Open ${esc(chLabel(x))} in Quotex now</b> (1m chart). I'll check it as soon as it loads and send ✅ PROCEED or ✖ SKIP.`); } }, 3000);
+      chTg(`📥 <b>${esc(chn || 'Channel')}: ${x.dir > 0 ? '▲ BUY' : '▼ SELL'} ${esc(chLabel(x))}</b> · ${tfn(x.exp)} · enter at <b>${hms(x.T)}</b>\n👉 <b>Open ${esc(chLabel(x))} in Quotex now</b> (1m chart). I'll check it as soon as it loads and send ✅ PROCEED or ✖ SKIP.`); } }, 3000);
     return true;
   }
   // read the channel's public page t.me/s/NAME (needs the Telegram helper script 1.1)
@@ -2281,12 +2281,12 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
   }
   function scFinal(n, T, left) {
     const pr = scPre[n] && scPre[n].T === T && !scPre[n].done ? scPre[n] : null;
-    const gone = why => { if (!pr) return; pr.done = true; pr.no = why; pr.noAt = qNow(); if (cfg.best && SHP[T] !== n) return; try { sayCall('sc:' + n + ':' + T, pr.d, null, 'no'); } catch (e) {} if (tgLead && cfg.tgChat && cfg.tgSig) tgA(`🟡✖️ <b>NO SIGNAL</b>: ${pr.d > 0 ? 'CALL' : 'PUT'} ${esc(nice(n))} did not hold (${esc(why)}). Do not enter at ${hms(T)}.`); };
+    const gone = why => { if (!pr) return; pr.done = true; pr.no = why; pr.noAt = qNow(); if (cfg.best && SHP[T] !== n) return; try { sayCall('sc:' + n + ':' + T, pr.d, null, 'no'); } catch (e) {} if (tgLead && cfg.tgChat && cfg.tgSig) tgA(`🟡✖️ <b>NO SIGNAL</b>: ${pr.d > 0 ? 'BUY' : 'SELL'} ${esc(nice(n))} did not hold (${esc(why)}). Do not enter at ${hms(T)}.`); };
     if (!isLive(n) || scLast[n] === T) return;
     const U = liveScore(n, 1), D = liveScore(n, -1); if (!U && !D) { if (left < 3) gone('no score'); return; } scLast[n] = T;
     const d = (U ? U.pct : 0) >= (D ? D.pct : 0) ? 1 : -1, S = d > 0 ? U : D;
     if (!S || S.pct < +cfg.scAl || (U && D && U.pct === D.pct)) { gone(S ? 'score fell to ' + S.pct + '%' : 'no score'); return; }
-    if (pr && pr.d !== d) gone('it turned to ' + (d > 0 ? 'CALL' : 'PUT'));
+    if (pr && pr.d !== d) gone('it turned to ' + (d > 0 ? 'BUY' : 'SELL'));
     if (pr) pr.done = true;
     const r = chJudge(A[n], d);
     let fb = []; try { fb = scFilters(n, d, T); } catch (e) {}
@@ -2294,7 +2294,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
     const rec = { id: 'sc:' + n + ':' + T, a: n, dir: d, T, exp: 60, pay: payOf(n), pct: S.pct, lvl: +cfg.scAl, gv: GVc(), v: 23, tm: scS(), fb, skip: skip || undefined, chk: r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k), gl: glTag(n, d) };
     scl.push(rec); scSave(); chTrack[rec.id] = { x: { id: rec.id, T, exp: 60, dir: d }, n, lastQ: A[n].px, sc: true };
     if (skip) { if (pr) { pr.no = 'vetoed: ' + fb.filter(k => scOn(k)).map(k => SCF[k]).join(', '); pr.noAt = qNow(); } if (tgLead && cfg.tgChat && cfg.tgSig) { const G = rec.gl, wa = G ? G.o.filter(g => glRole(g) === 'w').map(g => GLN[g]) : [];
-      tgA(`🟡✖️ <b>NO SIGNAL: ${d > 0 ? 'CALL' : 'PUT'} ${esc(nice(n))}</b> · score ${S.pct}% · do not enter at ${hms(T)}\nVetoed: ${esc(fb.filter(k => scOn(k)).map(k => k === 'ga' && wa.length ? SCF[k] + ' (' + wa.join(', ') + ')' : SCF[k]).join(', '))}${pr ? '' : '\n<i>Measured anyway, to check the veto.</i>'}`); } drawSc(); return; }   // stopped by a filter you switched on: measured, not alerted
+      tgA(`🟡✖️ <b>NO SIGNAL: ${d > 0 ? 'BUY' : 'SELL'} ${esc(nice(n))}</b> · score ${S.pct}% · do not enter at ${hms(T)}\nVetoed: ${esc(fb.filter(k => scOn(k)).map(k => k === 'ga' && wa.length ? SCF[k] + ' (' + wa.join(', ') + ')' : SCF[k]).join(', '))}${pr ? '' : '\n<i>Measured anyway, to check the veto.</i>'}`); } drawSc(); return; }   // stopped by a filter you switched on: measured, not alerted
     if (cfg.best) { if (T < brkUntil) { rec.nb = T === lastPickT ? 'not best' : 'break'; scSave(); return; } rec.nb = 'pick'; scSave(); poolAdd({ rec, S, pay: rec.pay }); return; }
     scGo(rec, S, fb);
   }
@@ -2319,7 +2319,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
   function scGo(rec, S, fb) {
     const d = rec.dir, n = rec.a, T = rec.T;
     scA = rec; chBeep(rec.id, 'sc'); sayCall(rec.id, d, S.pct, null); drawSc(); scNote(rec);   // 2.19.9: in the Desk panel only, no full-screen alert
-    if (tgLead && cfg.tgChat && cfg.tgSig) scMsg(rec, `${isStrong(S.pct) ? '💎💎 <b>STRONG</b> ' : ''}${tgC(d)} 📊 <b>Score alert ${S.pct}%: ${d > 0 ? 'CALL' : 'PUT'} ${esc(nice(n))}</b> · 1m · enter at <b>${hms(T)}</b>${rec.pay ? ' · ' + rec.pay + '%' : ''}\n${esc(scTxt(S))}\n${esc(glLines(rec.gl))}\n${esc(ckLine(rec.chk))}${fb.length ? '\n⚠ Filters warn: ' + esc(fb.map(k => SCF[k]).join(', ')) : ''}\n<i>A glance only, not a tested signal. ${esc(scAlStats())}</i>`);
+    if (tgLead && cfg.tgChat && cfg.tgSig) scMsg(rec, `${isStrong(S.pct) ? '💎💎 <b>STRONG</b> ' : ''}${tgC(d)} 📊 <b>Score alert ${S.pct}%: ${d > 0 ? 'BUY' : 'SELL'} ${esc(nice(n))}</b> · 1m · enter at <b>${hms(T)}</b>${rec.pay ? ' · ' + rec.pay + '%' : ''}\n${esc(scTxt(S))}\n${esc(glLines(rec.gl))}\n${esc(ckLine(rec.chk))}${fb.length ? '\n⚠ Filters warn: ' + esc(fb.map(k => SCF[k]).join(', ')) : ''}\n<i>A glance only, not a tested signal. ${esc(scAlStats())}</i>`);
   }
   // GET READY: from 30 s before the candle until the final call, the first time a pair's score reaches your level
   // (and no filter you switched on blocks it), once per pair per candle
@@ -2336,7 +2336,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
       if (cfg.best && SHP[T]) continue;   // one GET READY per candle (the panel shows the best one)
       if (cfg.best) SHP[T] = n;
       try { chBeep('rdy:' + n + ':' + T, 'sc'); } catch (e) {}
-      if (tgLead && cfg.tgChat && cfg.tgSig) tgA(`⏳ Get ready: <b>${d > 0 ? '🟢 CALL' : '🔴 PUT'} ${esc(nice(n))}?</b>\n👉 <b>Enter the ${hms(T)} candle</b> (1m) · only after the final alert at ${hms(T - scS())}\nScore ${S.pct}% so far${fb.length ? '\n⚠ Filters warn: ' + esc(fb.map(k => SCF[k]).join(', ')) : ''}\n<i>Open the pair now. Enter only after the final alert.</i>`);
+      if (tgLead && cfg.tgChat && cfg.tgSig) tgA(`⏳ Get ready: <b>${d > 0 ? '🟢 BUY' : '🔴 SELL'} ${esc(nice(n))}?</b>\n👉 <b>Enter the ${hms(T)} candle</b> (1m) · only after the final alert at ${hms(T - scS())}\nScore ${S.pct}% so far${fb.length ? '\n⚠ Filters warn: ' + esc(fb.map(k => SCF[k]).join(', ')) : ''}\n<i>Open the pair now. Enter only after the final alert.</i>`);
     }
   }
   // 2.15.7: every score alert gets a result: from live prices, or else from the candle history (entry = that candle's open,
@@ -2360,7 +2360,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
     if (scA && scA.id === m.id) Object.assign(scA, { res: m.res, en: m.en, ex: m.ex });
     drawSc();
     if (tgLead && cfg.tgChat && cfg.tgRes && !x.skip && !x.nb) { const a = A[x.a];
-      scResMsg(x, `${x.res === 'win' ? '✅ WIN' : x.res === 'loss' ? '❌ LOSS' : '➖ DRAW'} · 📊 Score alert ${x.pct}% ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${esc(nice(x.a))} · entry ${hms(x.T)}\n${a ? px(a, x.en) + ' → ' + px(a, x.ex) : ''}${m.src ? ' (from the candle, live prices were missed)' : ''}\n${esc(glLines(x.gl))}\n${esc(glRecLine(x))}\n${esc(scAlStats())} · /glance for all patterns`); }
+      scResMsg(x, `${x.res === 'win' ? '✅ WIN' : x.res === 'loss' ? '❌ LOSS' : '➖ DRAW'} · 📊 Score alert ${x.pct}% ${x.dir > 0 ? '▲ BUY' : '▼ SELL'} ${esc(nice(x.a))} · entry ${hms(x.T)}\n${a ? px(a, x.en) + ' → ' + px(a, x.ex) : ''}${m.src ? ' (from the candle, live prices were missed)' : ''}\n${esc(glLines(x.gl))}\n${esc(glRecLine(x))}\n${esc(scAlStats())} · /glance for all patterns`); }
   }
   // 2.20.5: a Manual check whose live result was missed (you switched to another pair) is measured from that pair's 1m candle
   // history as soon as its chart is open again: entry = the candle's open, exit = the close of the last candle of the trade
@@ -2403,7 +2403,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
     const live = scl.filter(x => !x.skip && !x.nb), cur = M(live.filter(x => x.gv === GVc())), all = M(live);
     const pays = cur.filter(x => x.pay).map(x => x.pay), pay = pays.length ? pays.reduce((a, b) => a + b, 0) / pays.length : cfg.pay, B = be(pay);
     const rate = L => L.length ? `<b class="${W(L) / L.length > B ? 'up' : 'dn'}">${W(L)}/${L.length} · ${pct(W(L) / L.length)}</b>` : '<span class="m">none yet</span>';
-    const bands = [['under 80%', x => x.pct < 80], ['80–89%', x => x.pct >= 80 && x.pct < 90], ['90–93%', x => x.pct >= 90 && x.pct < STRONG], ['💎 94%+', x => x.pct >= STRONG]];
+    const bands = [['under 80%', x => x.pct < 80], ['80–89%', x => x.pct >= 80 && x.pct < 90], ['90%–' + (STRONG - 1) + '%', x => x.pct >= 90 && x.pct < STRONG], ['💎 ' + STRONG + '%+', x => x.pct >= STRONG]];
     const today = new Date().toDateString(), td = M(live.filter(x => new Date(x.T * 1000).toDateString() === today));
     const vet = M(scl.filter(x => x.skip));
     const dt = t => { const d = new Date(t * 1000); return (d.toDateString() === today ? '' : d.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ') + hm(t); };
@@ -2413,7 +2413,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
       `<div class="m">By score (this setup): ${bands.map(([t, f]) => `${t} ${rate(cur.filter(f))}`).join(' · ')}</div>` +
       (vet.length ? `<div class="m">Vetoed (not sent, measured anyway): would have won ${W(vet)}/${vet.length} · ${pct(W(vet) / vet.length)}</div>` : '') +
       `<div style="max-height:340px;overflow:auto;margin-top:6px"><table><tr class="m"><td>Time</td><td>Pair</td><td>Side</td><td>Score</td><td>Result</td></tr>${scl.slice(-300).reverse().map(x =>
-        `<tr${x.skip ? ' style="opacity:.55"' : ''}><td>${dt(x.T)}</td><td>${esc(nice(x.a))}</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? '▲ CALL' : '▼ PUT'}</td><td${isStrong(x.pct) ? ` style="color:${STC};font-weight:800"` : ''}>${isStrong(x.pct) ? '💎 ' : ''}${x.pct}%</td><td class="${x.skip ? '' : x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${x.skip ? 'vetoed · would ' + (x.res === 'win' ? 'win' : x.res === 'loss' ? 'lose' : x.res || '…') : resTxt(x)}</td></tr>`).join('')}</table></div>` +
+        `<tr${x.skip ? ' style="opacity:.55"' : ''}><td>${dt(x.T)}</td><td>${esc(nice(x.a))}</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? '▲ BUY' : '▼ SELL'}</td><td${isStrong(x.pct) ? ` style="color:${STC};font-weight:800"` : ''}>${isStrong(x.pct) ? '💎 ' : ''}${x.pct}%</td><td class="${x.skip ? '' : x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${x.skip ? 'vetoed · would ' + (x.res === 'win' ? 'win' : x.res === 'loss' ? 'lose' : x.res || '…') : resTxt(x)}</td></tr>`).join('')}</table></div>` +
       `<div class="m">Faded rows were vetoed by a filter (no alert sent). Totals count sent alerts only.</div>` + lrResHTML() + manResHTML();
   }
   // 2.20.5: ✋ Manual checks (your UP / DOWN presses): GO and NO GO, each with its score and result
@@ -2428,7 +2428,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
     return `<div style="margin-top:12px;padding-top:8px;border-top:1px solid #1b4a5c"><b style="color:#e6f4f8">📡 Channel signals</b></div>` +
       `<div style="font-size:14px;margin:4px 0">All ${rate(M(L))} <span class="m">· PROCEED ${rate(M(L.filter(x => x.ok === true)))} · SKIP ${rate(M(L.filter(x => x.ok === false)))} · break-even ${pct(B)}</span></div>` +
       `<div style="max-height:300px;overflow:auto"><table><tr class="m"><td>Time</td><td>Channel</td><td>Pair</td><td>Side</td><td>Check</td><td>Result</td></tr>${L.slice(0, 200).map(x =>
-        `<tr><td>${dt(x.T)}</td><td>${esc((x.ch || 'forwarded').slice(0, 18))}</td><td>${esc(chLabel(x))}</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? '▲ CALL' : '▼ PUT'}</td><td class="${x.ok === true ? 'up' : x.ok === false ? 'dn' : ''}">${x.ok === true ? '✅ PROCEED' : x.ok === false ? '✖ SKIP' : 'not checked'}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${res(x)}${x.src === 'candles' ? ' ·c' : ''}</td></tr>`).join('')}</table></div>` +
+        `<tr><td>${dt(x.T)}</td><td>${esc((x.ch || 'forwarded').slice(0, 18))}</td><td>${esc(chLabel(x))}</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? '▲ BUY' : '▼ SELL'}</td><td class="${x.ok === true ? 'up' : x.ok === false ? 'dn' : ''}">${x.ok === true ? '✅ PROCEED' : x.ok === false ? '✖ SKIP' : 'not checked'}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${res(x)}${x.src === 'candles' ? ' ·c' : ''}</td></tr>`).join('')}</table></div>` +
       `<div class="m">Every channel signal gets a result: from live prices, or from the pair's candles when you open its chart again (·c), so moving to the next signal's pair does not lose it.</div>`;
   }
   // 2.21.0: Live mode results: your Live checks only (5m trades), by FINAL answer and by score
@@ -2443,7 +2443,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
     const lvl = +cfg.scAl || 80, sc = x => { const S = scoreOf(x.chk, x.gl); return S ? S.pct : null; };
     return top + `<div style="font-size:14px;margin:4px 0">GO ${rate(M(L.filter(x => x.ok === true)))} <span class="m">· NO GO ${rate(M(L.filter(x => x.ok === false)))} · score ${lvl}%+ ${rate(M(L.filter(x => sc(x) >= lvl)))} · under ${lvl}% ${rate(M(L.filter(x => sc(x) != null && sc(x) < lvl)))} · all ${rate(M(L))} · break-even ${pct(B)}</span></div>` +
       `<div style="max-height:300px;overflow:auto"><table><tr class="m"><td>Time</td><td>Pair</td><td>Side</td><td>Check</td><td>Score</td><td>Result</td></tr>${L.slice(0, 200).map(x => { const p = sc(x);
-        return `<tr><td>${dt(x.T)}</td><td>${esc(nice(x.a))}</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? '▲ CALL' : '▼ PUT'}</td><td class="${x.ok === true ? 'up' : x.ok === false ? 'dn' : ''}">${x.ok === true ? '✅ GO' : x.ok === false ? '✖ NO GO' : '–'}</td><td>${p != null ? p + '%' : '–'}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${res(x)}${x.src === 'candles' ? ' ·c' : ''}</td></tr>`; }).join('')}</table></div>` +
+        return `<tr><td>${dt(x.T)}</td><td>${esc(nice(x.a))}</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? '▲ BUY' : '▼ SELL'}</td><td class="${x.ok === true ? 'up' : x.ok === false ? 'dn' : ''}">${x.ok === true ? '✅ GO' : x.ok === false ? '✖ NO GO' : '–'}</td><td>${p != null ? p + '%' : '–'}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${res(x)}${x.src === 'candles' ? ' ·c' : ''}</td></tr>`; }).join('')}</table></div>` +
       '<div class="m">The result is the 5m candle you entered on (open → close). The score is the one frozen at the FINAL answer, 5 s before the candle.</div>';
   }
   function manResHTML() {
@@ -2455,7 +2455,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
     return `<div style="margin-top:12px;padding-top:8px;border-top:1px solid #1b4a5c"><b style="color:#e6f4f8">✋ Manual checks (your own UP / DOWN)</b><button data-r="manclr" style="float:right">Clear</button></div>` +
       `<div style="font-size:14px;margin:4px 0">GO ${rate(M(own.filter(x => x.ok === true)))} <span class="m">· NO GO ${rate(M(own.filter(x => x.ok === false)))} · break-even ${pct(B)}</span></div>` +
       `<div style="max-height:260px;overflow:auto"><table><tr class="m"><td>Time</td><td>Pair</td><td>Side</td><td>Check</td><td>Score</td><td>Result</td></tr>${own.slice(0, 200).map(x => { const S = scoreOf(x.chk, x.gl);
-        return `<tr><td>${dt(x.T)}</td><td>${esc(nice(x.a))}</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? '▲ CALL' : '▼ PUT'}</td><td class="${x.ok === true ? 'up' : x.ok === false ? 'dn' : ''}">${x.ok === true ? '✅ GO' : x.ok === false ? '✖ NO GO' : '–'}</td><td>${S ? S.pct + '%' : '–'}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${res(x)}${x.src === 'candles' ? ' ·c' : ''}</td></tr>`; }).join('')}</table></div>` +
+        return `<tr><td>${dt(x.T)}</td><td>${esc(nice(x.a))}</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? '▲ BUY' : '▼ SELL'}</td><td class="${x.ok === true ? 'up' : x.ok === false ? 'dn' : ''}">${x.ok === true ? '✅ GO' : x.ok === false ? '✖ NO GO' : '–'}</td><td>${S ? S.pct + '%' : '–'}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${res(x)}${x.src === 'candles' ? ' ·c' : ''}</td></tr>`; }).join('')}</table></div>` +
       `<div class="m">If you switch to another pair before the trade ends, the result is filled in from that pair's candles when you open its chart again (·c).</div>` + chResHTML();
   }
   // 2.23.0 RESULTS (Manual and Score modes): only the confirmed trades of the new setup (final call with the voice).
@@ -2477,27 +2477,27 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
     const res = x => x.res === 'win' ? '✅ WIN' : x.res === 'loss' ? '❌ LOSS' : x.res === 'draw' ? '➖ DRAW' : qNow() < x.T + (x.exp || 60) + 5 ? '⏳ running' : '… open the pair';
     const pc = x => sc || x.ls ? x.pct : (S => S ? S.pct : null)(scoreOf(x.chk, x.gl));
     const tbl = (X, h) => `<div style="max-height:${h}px;overflow:auto"><table><tr class="m"><td>Time</td><td>Pair</td><td>Side</td>${sc ? '' : '<td>From</td>'}<td>Score</td><td>Result</td></tr>${[...X].sort((a, b) => b.T - a.T).slice(0, 200).map(x => { const p = pc(x);
-      return `<tr><td>${dt(x.T)}</td><td>${esc(nice(x.a))}</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? '▲ CALL' : '▼ PUT'}</td>${sc ? '' : `<td>${x.ls ? '🔶 ' + (x.tf / 60) + 'm' : x.src ? '📥 TG' : '✋ you'}</td>`}<td${p != null && p >= STRONG ? ` style="color:${STC};font-weight:800"` : ''}>${p != null ? (p >= STRONG ? '💎 ' : '') + p + '%' : '–'}${sc && x.skip ? ' · vetoed' : ''}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${res(x)}</td></tr>`; }).join('')}</table></div>`;
+      return `<tr><td>${dt(x.T)}</td><td>${esc(nice(x.a))}</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? '▲ BUY' : '▼ SELL'}</td>${sc ? '' : `<td>${x.ls ? '🔶 ' + (x.tf / 60) + 'm' : x.src ? '📥 TG' : '✋ you'}</td>`}<td${p != null && p >= STRONG ? ` style="color:${STC};font-weight:800"` : ''}>${p != null ? (p >= STRONG ? '💎 ' : '') + p + '%' : '–'}${sc && x.skip ? ' · vetoed' : ''}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${res(x)}</td></tr>`; }).join('')}</table></div>`;
     const st = M(C.filter(x => (pc(x) || 0) >= STRONG));
     const cbox = `<div style="border:3px solid #2fd3a0;border-radius:12px;padding:8px 10px;margin:6px 0;background:#0b3a30">` +
       `<div style="font-size:16px;font-weight:800;color:#2fd3a0">✅ CONFIRMED · ${sc ? 'voice call' : lv ? 'Live: bot GO + Desk GO' : 'GO'}</div>` +
-      `<div style="font-size:15px;margin:4px 0">${rate(M(C))} <span class="m">· 💎 94%+ ${rate(st)} · today ${(t => t.length ? W(t) + '/' + t.length : '0')(M(tdy(C)))} · break-even ${pct(B)}</span></div>` +
+      `<div style="font-size:15px;margin:4px 0">${rate(M(C))} <span class="m">· 💎 ${STRONG}%+ ${rate(st)} · today ${(t => t.length ? W(t) + '/' + t.length : '0')(M(tdy(C)))} · break-even ${pct(B)}</span></div>` +
       (C.length ? tbl(C, 300) : `<div class="m">No confirmed trades yet.</div>`) + `</div>`;
-    const nbox = `<div style="margin-top:8px;opacity:.85"><div style="font-size:14px;font-weight:700;color:#ffb4a8">✖ NOT CONFIRMED · ${sc ? 'vetoed or under ' + FIN() + '%' : lv ? 'bot and Desk did not both say GO' : 'NO GO'}</div>` +
+    const nbox = `<div style="margin-top:8px;opacity:.85"><div style="font-size:14px;font-weight:700;color:#ffb4a8">✖ NOT CONFIRMED · ${sc ? 'vetoed, under ' + FIN() + '%, not best or in a break' : lv ? 'bot and Desk did not both say GO' : 'NO GO'}</div>` +
       `<div style="font-size:14px;margin:4px 0">Would have won ${rate(M(N))} <span class="m">· today ${(t => t.length ? W(t) + '/' + t.length : '0')(M(tdy(N)))}</span></div>` +
       (N.length ? tbl(N, 220) : '<div class="m">None yet.</div>') + `</div>`;
     return top + cbox + nbox + `<div class="m">Counted from Desk 2.23.0 on. The result is the trade candle, from its open to its close.</div>`;
   }
   function scCsv() {
     const q = v => { v = v == null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
-    const out = [['date', 'entry_time', 'pair', 'side', 'score_pct', 'your_level', 'strong', 'result', 'entry', 'exit', 'payout', 'vetoed', 'filters_warned', 'glance_same_way', 'glance_against']].concat(get('scl', scl).map(x => {
-      const d = new Date(x.T * 1000); return [d.toLocaleDateString(), d.toLocaleTimeString(), nice(x.a), x.dir > 0 ? 'CALL' : 'PUT', x.pct, x.lvl, isStrong(x.pct) ? 'yes' : '', x.res || '', x.en ?? '', x.ex ?? '', x.pay || '', x.skip ? 'yes' : '', (x.fb || []).map(k => SCF[k]).join(' + '), x.gl ? x.gl.s.map(g => GLN[g] || g).join(' + ') : '', x.gl ? x.gl.o.map(g => GLN[g] || g).join(' + ') : '']; }));
+    const out = [['date', 'entry_time', 'pair', 'side', 'score_pct', 'your_level', 'strong', 'result', 'entry', 'exit', 'payout', 'vetoed', 'filters_warned', 'glance_same_way', 'glance_against', 'shown']].concat(get('scl', scl).map(x => {
+      const d = new Date(x.T * 1000); return [d.toLocaleDateString(), d.toLocaleTimeString(), nice(x.a), x.dir > 0 ? 'BUY' : 'SELL', x.pct, x.lvl, isStrong(x.pct) ? 'yes' : '', x.res || '', x.en ?? '', x.ex ?? '', x.pay || '', x.skip ? 'yes' : '', (x.fb || []).map(k => SCF[k]).join(' + '), x.gl ? x.gl.s.map(g => GLN[g] || g).join(' + ') : '', x.gl ? x.gl.o.map(g => GLN[g] || g).join(' + ') : '', x.skip ? 'vetoed' : x.nb === 'not best' ? 'not best' : x.nb === 'break' ? 'break' : x.pct >= FIN() ? 'yes (voice call)' : 'under final level']; }));
     const u = URL.createObjectURL(new Blob([out.map(r => r.map(q).join(',')).join('\n')], { type: 'text/csv' })), el = document.createElement('a');
     el.href = u; el.download = 'score-alerts-' + new Date().toISOString().slice(0, 10) + '.csv'; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000);
   }
   function scListHTML() {
     if (!scl.length) return '';
-    return `<div class="m" style="margin-top:8px;color:#e6f4f8"><b>📊 Score alerts</b> · ${esc(scAlStats().replace(/^Score alerts,?\s*/, ''))}</div><table>${scl.slice(-10).reverse().map(x => `<tr><td>${hm(x.T)}</td><td>${nice(x.a)}</td><td>${x.pct}%</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? 'CALL' : 'PUT'}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${x.skip ? 'skipped · ' : ''}${x.res || (qNow() > x.T + x.exp + 30 ? 'open the pair to measure' : 'running')}${x.src ? ' ·c' : ''}</td></tr>`).join('')}</table>${scl.some(x => x.src) ? '<div class="m">·c = measured from the candle (live prices were missed)</div>' : ''}`;
+    return `<div class="m" style="margin-top:8px;color:#e6f4f8"><b>📊 Score alerts</b> · ${esc(scAlStats().replace(/^Score alerts,?\s*/, ''))}</div><table>${scl.slice(-10).reverse().map(x => `<tr><td>${hm(x.T)}</td><td>${nice(x.a)}</td><td>${x.pct}%</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? 'BUY' : 'SELL'}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${x.skip ? 'skipped · ' : ''}${x.res || (qNow() > x.T + x.exp + 30 ? 'open the pair to measure' : 'running')}${x.src ? ' ·c' : ''}</td></tr>`).join('')}</table>${scl.some(x => x.src) ? '<div class="m">·c = measured from the candle (live prices were missed)</div>' : ''}`;
   }
   // 2.19.3: totals count this setup only (the glance patterns in use when the alert was sent); all time beside it
   const GVc = () => GL.map(x => x[0] + ':' + glRole(x[0])).join();
@@ -2534,7 +2534,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
   /* ---- ⚡ Trend pause, 15 s candles (2.18.2, Binodex only, its own switch) ----
      quick trend: 3+ of the last 4 closed 15s candles go the trend's way, rising (falling) 2+ normal candles in total, the last one
      with the trend; pause candle: against the trend (red in an uptrend), a wick on the trend side at least as long as its body,
-     giving back at most half of the candle before. Signal at the pause candle's close: CALL in an uptrend (PUT in a downtrend),
+     giving back at most half of the candle before. Signal at the pause candle's close: BUY in an uptrend (SELL in a downtrend),
      entry on the next candle, 30 s (2 candles) or 15 s. Required: the 1m trend agrees. 5m, RSI and MACD are shown and saved with
      every signal, not required: the stats show whether they help. A heads-up 5 s before the close when the forming candle looks like a pause. */
   let tpl = get('tpl', []), tpA = null; const tpRdy = {};
@@ -2563,8 +2563,8 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
     if (tpl.some(x => x.id === rec.id)) return;
     tpl.push(rec); tpSave(); chTrack[rec.id] = { x: { id: rec.id, T, exp, dir: m.d }, n, lastQ: a.px, tp: true };
     if (!take) return;                                                               // saved for the stats, no alert (1m trend against)
-    tpA = rec; chBeep(rec.id, 'tp'); flashTitle(rec, `⚡ ${m.d > 0 ? '▲ CALL' : '▼ PUT'} ${nice(n)} NOW`); drawTp(); bigShow(rec, 'tp');
-    if (tgLead && cfg.tgChat && cfg.tgSig) tgA(`${tgC(m.d)} ⚡ <b>Trend pause: ${m.d > 0 ? 'CALL' : 'PUT'} ${esc(nice(n))}</b> · 15s candles · ${exp}s trade · enter NOW (${hms(T)})${rec.pay ? ' · ' + rec.pay + '%' : ''}\n${esc(chk.join('\n'))}\n<i>Not a tested signal. ${esc(tpStatsTxt())}</i>`);
+    tpA = rec; chBeep(rec.id, 'tp'); flashTitle(rec, `⚡ ${m.d > 0 ? '▲ BUY' : '▼ SELL'} ${nice(n)} NOW`); drawTp(); bigShow(rec, 'tp');
+    if (tgLead && cfg.tgChat && cfg.tgSig) tgA(`${tgC(m.d)} ⚡ <b>Trend pause: ${m.d > 0 ? 'BUY' : 'SELL'} ${esc(nice(n))}</b> · 15s candles · ${exp}s trade · enter NOW (${hms(T)})${rec.pay ? ' · ' + rec.pay + '%' : ''}\n${esc(chk.join('\n'))}\n<i>Not a tested signal. ${esc(tpStatsTxt())}</i>`);
   }
   function tpReady() {   // heads-up: forming 15s candle already looks like a pause, 5 s or less before it closes
     if (!BDX || !+cfg.tp) return; const now = qNow();
@@ -2575,7 +2575,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
   }
   function tpRes(m) { tpl = get('tpl', tpl); const x = tpl.find(y => y.id === m.id); if (!x || x.res) return; x.en = m.en; x.ex = m.ex; x.res = m.res; tpSave();
     if (tpA && tpA.id === x.id) { tpA = x; drawTp(); }
-    if (x.take && tgLead && cfg.tgChat && cfg.tgSig) tgA(`⚡ Trend pause ${x.dir > 0 ? 'CALL' : 'PUT'} ${esc(nice(x.a))}: ${x.res === 'win' ? '✅ WIN' : x.res === 'loss' ? '❌ LOSS' : '➖ DRAW'}\n${esc(tpStatsTxt())}`); }
+    if (x.take && tgLead && cfg.tgChat && cfg.tgSig) tgA(`⚡ Trend pause ${x.dir > 0 ? 'BUY' : 'SELL'} ${esc(nice(x.a))}: ${x.res === 'win' ? '✅ WIN' : x.res === 'loss' ? '❌ LOSS' : '➖ DRAW'}\n${esc(tpStatsTxt())}`); }
   const wr = L => { const d = L.filter(x => x.res === 'win' || x.res === 'loss'), w = d.filter(x => x.res === 'win').length; return d.length ? `${w}/${d.length} (${pct(w / d.length)})` : '0'; };
   function tpStatsTxt() { const L = get('tpl', tpl); return `Taken ${wr(L.filter(x => x.take))} · skipped (1m against) ${wr(L.filter(x => !x.take))}`; }
   function tpStatsHTML() {
@@ -2589,14 +2589,14 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
     if (!x || now > x.T + (x.exp || 0) + 20 || (x.rdy && now > x.T + 3)) { el.style.display = 'none'; return; }
     const up = x.dir > 0, col = up ? '#2fd3a0' : '#ff6b70';
     el.style.display = ''; el.style.borderColor = x.rdy ? '#ffd84a' : col; el.classList.toggle('scgo', !x.rdy && now < x.T + 3);
-    el.innerHTML = x.rdy ? `<div class="m">⚡ Trend pause · get ready</div><div style="font-size:20px;font-weight:900;color:#ffd84a">${up ? '▲ CALL' : '▼ PUT'} soon? <span style="color:#e6f4f8;font-size:16px">${nice(x.a)}</span></div><div>the pause candle closes in ${Math.max(0, Math.ceil(x.T - now))}s: the signal comes only if it still qualifies</div>`
-      : `<div class="m">⚡ Trend pause · 15s candles · not a tested signal · tap to close</div><div style="font-size:24px;font-weight:900;color:${col}">${up ? '▲ CALL' : '▼ PUT'} <span style="color:#e6f4f8;font-size:18px">${nice(x.a)}</span></div>` +
+    el.innerHTML = x.rdy ? `<div class="m">⚡ Trend pause · get ready</div><div style="font-size:20px;font-weight:900;color:#ffd84a">${up ? '▲ BUY' : '▼ SELL'} soon? <span style="color:#e6f4f8;font-size:16px">${nice(x.a)}</span></div><div>the pause candle closes in ${Math.max(0, Math.ceil(x.T - now))}s: the signal comes only if it still qualifies</div>`
+      : `<div class="m">⚡ Trend pause · 15s candles · not a tested signal · tap to close</div><div style="font-size:24px;font-weight:900;color:${col}">${up ? '▲ BUY' : '▼ SELL'} <span style="color:#e6f4f8;font-size:18px">${nice(x.a)}</span></div>` +
         `<div>${now < x.T + 3 ? '<b>ENTER NOW</b>' : x.res ? (x.res === 'win' ? '✅ WIN' : x.res === 'loss' ? '❌ LOSS' : '➖ DRAW') + ` · ${px(A[x.a], x.en)} → ${px(A[x.a], x.ex)}` : `in the trade · ends in ${Math.max(0, Math.ceil(x.T + x.exp - now))}s`} · ${x.exp}s trade${x.pay ? ' · ' + x.pay + '%' : ''}</div>` +
         `<div style="text-align:left;font-size:12px;margin-top:3px">${x.chk.map((c, i) => `<div style="color:${c[0] === '✓' ? '#2fd3a0' : c[0] === '✗' ? (i ? '#ffd84a' : '#ff6b70') : '#9cc0cc'}">${esc(c)}${i ? '' : ' (required)'}</div>`).join('')}</div>`;
   }
   // 2.18.1: score level reached: tab title flashes and a system notification (if allowed in Settings) shows over other windows
   function scNote(x) {
-    const t = `📊 ${x.pct}% ${x.dir > 0 ? '▲ CALL' : '▼ PUT'} ${nice(x.a)}`;
+    const t = `📊 ${x.pct}% ${x.dir > 0 ? '▲ BUY' : '▼ SELL'} ${nice(x.a)}`;
     flashTitle(x, t);
     if (cfg.dn && typeof Notification !== 'undefined' && Notification.permission === 'granted') try {
       const nt = new Notification(t + ' · score level reached', { body: `Enter at ${hms(x.T)} · 1m trade${x.pay ? ' · ' + x.pay + '%' : ''}\n${x.chk.map(c => c.replace(/^· /, '– ')).join('\n')}`, tag: x.id, requireInteraction: false });
@@ -2609,9 +2609,9 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
     const L = Object.keys(scPre).map(n => Object.assign({ n }, scPre[n])).filter(p => p.no ? now < p.noAt + 6 : !p.done && now < p.T).sort((a, b) => a.T - b.T);
     if (!L.length) { el.style.display = 'none'; return; }
     el.style.display = ''; el.innerHTML = L.map(p => {
-      if (p.no) return `<div style="color:#c9d6dc"><b style="color:#ffd84a">✖ NOT CONFIRMED</b> · ${p.d > 0 ? 'CALL' : 'PUT'} ${nice(p.n)} · <b>do not enter ${hms(p.T)}</b><div class="m">${esc(p.no)}</div></div>`;
+      if (p.no) return `<div style="color:#c9d6dc"><b style="color:#ffd84a">✖ NOT CONFIRMED</b> · ${p.d > 0 ? 'BUY' : 'SELL'} ${nice(p.n)} · <b>do not enter ${hms(p.T)}</b><div class="m">${esc(p.no)}</div></div>`;
       const S = liveScore(p.n, p.d), up = p.d > 0;
-      return `<div class="m" style="color:#ffd84a">⏳ GET READY · wait for the final alert</div><div style="font-size:20px;font-weight:900;color:${up ? '#2fd3a0' : '#ff6b70'}">${up ? '▲ CALL' : '▼ PUT'} <span style="color:#e6f4f8;font-size:16px">${nice(p.n)}</span> <span style="font-size:15px">${S ? S.pct + '%' : ''}</span></div>` +
+      return `<div class="m" style="color:#ffd84a">⏳ GET READY · wait for the final alert</div><div style="font-size:20px;font-weight:900;color:${up ? '#2fd3a0' : '#ff6b70'}">${up ? '▲ BUY' : '▼ SELL'} <span style="color:#e6f4f8;font-size:16px">${nice(p.n)}</span> <span style="font-size:15px">${S ? S.pct + '%' : ''}</span></div>` +
         `<div style="font-size:17px;font-weight:900;color:#ffd84a">Enter the ${hms(p.T)} candle · in ${Math.max(0, Math.ceil(p.T - now))}s</div><div class="m">final alert at ${hms(p.T - scS())}${S && S.pct < +cfg.scAl ? ' · <span style="color:#ff6b70">score now under your level</span>' : ''}</div>`;
     }).join('<hr style="border:0;border-top:1px solid #444;margin:6px 0">');
   }
@@ -2621,7 +2621,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
   // or NO GO, cleared soon after
   function manBox() {
     if (!MM() || !man || manNote) return '';
-    const now = qNow(), up = man.dir > 0, side = up ? '▲ CALL' : '▼ PUT', src = man.src ? `<div style="font-weight:800;color:#4aa3ff">📡 from ${esc(man.src)}</div>` : '';
+    const now = qNow(), up = man.dir > 0, side = up ? '▲ BUY' : '▼ SELL', src = man.src ? `<div style="font-weight:800;color:#4aa3ff">📡 from ${esc(man.src)}</div>` : '';
     const card = (bd, bg, inner, cls) => `<div class="${cls || ''}" style="border:3px ${bd};border-radius:12px;padding:8px;margin-bottom:8px;background:${bg};text-align:center">${src}${inner}</div>`;
     if (man.late) return now < man.T + 8 ? card('solid #7a8a93', '#1d2529', `<div style="font-size:22px;font-weight:900;color:#ffd84a">⏱ TOO LATE</div><div style="font-size:16px;font-weight:800;color:#e6f4f8">${side} ${nice(man.a)} · skip the ${hms(man.T)} candle</div>`) : '';
     const k = man.kind || 'wait', r = man.r || { wait: true };
@@ -2695,7 +2695,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
   const lrFill = spFill;
   function spResHTML(kd) {
     const X = SPX[kd], L0 = SPL[kd], tl = X.exp === 60 ? '1 min' : X.exp / 60 + ' min', bg = kd === 'lr' ? '#2a164533' : '#3a240033';
-    if (!L0.length && kd === 'rf') return `<div class="rh" style="margin-top:10px"><b style="color:${X.col}">${X.nm}</b></div><div class="m">No RSI moves yet. Recorded when a 1m candle closes with RSI(14) just past 25 (CALL) or 75 (PUT), one per move, measured at 1, 3 and 5 minutes from the next candle. No pop-up.</div>`;
+    if (!L0.length && kd === 'rf') return `<div class="rh" style="margin-top:10px"><b style="color:${X.col}">${X.nm}</b></div><div class="m">No RSI moves yet. Recorded when a 1m candle closes with RSI(14) just past 25 (BUY) or 75 (SELL), one per move, measured at 1, 3 and 5 minutes from the next candle. No pop-up.</div>`;
     if (!L0.length) return `<div class="rh" style="margin-top:10px"><b style="color:${X.col}">${X.nm}</b></div><div class="m">No pop-ups yet. Each one is measured as if taken: its direction, ${tl} from the next 1m candle, other filters and the trend ignored.</div>`;
     const M = L => L.filter(x => x.res === 'win' || x.res === 'loss'), W = L => L.filter(x => x.res === 'win').length;
     const pays = L0.filter(x => x.pay).map(x => x.pay), B = be(pays.length ? pays.reduce((a, b) => a + b, 0) / pays.length : cfg.pay);
@@ -2709,26 +2709,26 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
     const rt = x => x.res === 'win' ? '✅ WIN' : x.res === 'loss' ? '❌ LOSS' : x.res === 'draw' ? '➖ DRAW' : qNow() < x.T + x.exp + 5 ? '⏳ running' : '… open the pair';
     return `<div class="rh" style="margin-top:10px"><b style="color:${X.col}">${X.nm}</b><button data-r="${kd}csv">Export CSV</button><button data-r="${kd}clr">Clear</button></div>` +
       `<div style="font-size:14px;margin:4px 0;border:1px solid ${X.col};border-radius:8px;padding:4px 8px;background:${bg}">${kd === 'rf' ? 'All RSI moves (5 min)' : 'All pop-ups'}: ${rate(all)} <span class="m">· break-even ${pct(B)} · ${units >= 0 ? '+' : ''}${units.toFixed(2)} units · today ${td.length ? W(td) + 'W ' + (td.length - W(td)) + 'L' : '0'} · longest losing run ${mx}</span></div>` +
-      (kd === 'rf' ? `<div style="font-size:13px;margin:3px 0">By trade length: 1 min ${rate1(L0)} · 3 min ${rate(L0.filter(x => x.r3 === 'win' || x.r3 === 'loss').map(x => ({ res: x.r3 })))} · 5 min ${rate(all)} · ▲ CALL (RSI under 25) ${rate(all.filter(x => x.dir > 0))} · ▼ PUT (RSI over 75) ${rate(all.filter(x => x.dir < 0))}</div><div class="m">One trade per RSI move: recorded when a 1m candle closes with RSI(14) just past 25 or 75, entry at the next candle, no pop-up. Backtest on 48 h of USD/BRL OTC: 1 min 70% (28W 12L), 5 min 57% (20W 15L).</div>` : `<div class="m">Still showing at entry ${rate(kept)} · popped down before entry ${rate(gone)}`) + (kd === 'dr' ? ` · on a round price ${rate(all.filter(x => x.on))} · not round ${rate(all.filter(x => !x.on))}</div><div style="font-size:13px;margin:3px 0">Colours match (▼ green→red · ▲ red→green): ${rate(all.filter(x => x.cm === 1))} · don't match ${rate(all.filter(x => x.cm === 0))}</div><div class="m">Same pop-ups on the next 1-min candle only: all ${rate1(L0)} · colours match ${rate1(L0.filter(x => x.cm === 1))} · don't match ${rate1(L0.filter(x => x.cm === 0))} · ▲ CALL ${rate(all.filter(x => x.dir > 0))} · ▼ PUT ${rate(all.filter(x => x.dir < 0))}` : '') + (kd === 'rf' ? '' : ` · measured as if taken, other filters ignored, ${tl} from the next candle</div>`) +
+      (kd === 'rf' ? `<div style="font-size:13px;margin:3px 0">By trade length: 1 min ${rate1(L0)} · 3 min ${rate(L0.filter(x => x.r3 === 'win' || x.r3 === 'loss').map(x => ({ res: x.r3 })))} · 5 min ${rate(all)} · ▲ BUY (RSI under 25) ${rate(all.filter(x => x.dir > 0))} · ▼ SELL (RSI over 75) ${rate(all.filter(x => x.dir < 0))}</div><div class="m">One trade per RSI move: recorded when a 1m candle closes with RSI(14) just past 25 or 75, entry at the next candle, no pop-up. Backtest on 48 h of USD/BRL OTC: 1 min 70% (28W 12L), 5 min 57% (20W 15L).</div>` : `<div class="m">Still showing at entry ${rate(kept)} · popped down before entry ${rate(gone)}`) + (kd === 'dr' ? ` · on a round price ${rate(all.filter(x => x.on))} · not round ${rate(all.filter(x => !x.on))}</div><div style="font-size:13px;margin:3px 0">Colours match (▼ green→red · ▲ red→green): ${rate(all.filter(x => x.cm === 1))} · don't match ${rate(all.filter(x => x.cm === 0))}</div><div class="m">Same pop-ups on the next 1-min candle only: all ${rate1(L0)} · colours match ${rate1(L0.filter(x => x.cm === 1))} · don't match ${rate1(L0.filter(x => x.cm === 0))} · ▲ BUY ${rate(all.filter(x => x.dir > 0))} · ▼ SELL ${rate(all.filter(x => x.dir < 0))}` : '') + (kd === 'rf' ? '' : ` · measured as if taken, other filters ignored, ${tl} from the next candle</div>`) +
       (kd === 'dr' ? `<div style="font-size:13px;margin:3px 0">2nd candle a pin bar (rule from 2.20.19): ${rate(all.filter(x => x.pb))} · colours ✓ too ${rate(all.filter(x => x.pb && x.cm === 1))} · older pop-ups without the rule ${rate(all.filter(x => !x.pb))}</div>` : '') +
       // 2.20.18: double rejection with the right colours WHILE the score was validated (at or above your level) for the same side
       (kd === 'dr' ? (() => { const V = x => x.cm === 1 && x.sc != null && x.sc >= (x.lvl || spLvl()), N = x => x.cm === 1 && x.sc != null && !V(x);
         return `<div style="font-size:14px;margin:4px 0;border:2px solid #2fd3a0;border-radius:8px;padding:4px 8px;background:#0d3b2c66">⭐ Colours ✓ + score validated (≥ your level, now ${spLvl()}%): 5 min ${rate(all.filter(V))} · 1 min ${rate1(L0.filter(V))}<br><span class="m">Colours ✓ but score under the level: 5 min ${rate(all.filter(N))} · 1 min ${rate1(L0.filter(N))}</span></div>`; })() : '') +
       // 2.20.18: by the overall score at entry (the Desk's score for the set-up's side)
-      (() => { const BD = [['no score', x => x.sc == null], ['under 80%', x => x.sc < 80], ['80–89%', x => x.sc >= 80 && x.sc < 90], ['90–93%', x => x.sc >= 90 && x.sc < STRONG], ['94%+', x => x.sc >= STRONG]].filter(([, f], j) => j || L0.some(f));
+      (() => { const BD = [['no score', x => x.sc == null], ['under 80%', x => x.sc < 80], ['80–89%', x => x.sc >= 80 && x.sc < 90], ['90%–' + (STRONG - 1) + '%', x => x.sc >= 90 && x.sc < STRONG], ['💎 ' + STRONG + '%+', x => x.sc >= STRONG]].filter(([, f], j) => j || L0.some(f));
         if (!L0.some(x => x.sc != null)) return '<div class="m">By score: none recorded yet (pop-ups from 2.20.18 on record the score)</div>';
         const td = v => `<td>${v}</td>`, A0 = all, C1 = all.filter(x => x.cm === 1), C0 = L0.filter(x => x.cm === 1);
         return `<div style="margin-top:4px"><b style="font-size:13px">By overall score at entry</b><table><tr class="m"><td>Score</td><td>All (${tl})</td>${kd === 'dr' ? `<td>Colours ✓ (${tl})</td><td>Colours ✓ (1 min)</td>` : ''}</tr>` +
           BD.map(([nm, f]) => `<tr>${td(nm)}${td(rate(A0.filter(f)))}${kd === 'dr' ? td(rate(C1.filter(f))) + td(rate1(C0.filter(f))) : ''}</tr>`).join('') + '</table></div>'; })() +
       (byP.length > 1 ? `<div class="m">By pair: ${byP.map(([a, L]) => esc(nice(a)) + ' ' + rate(L)).join(' · ')}</div>` : '') +
       `<div style="max-height:240px;overflow:auto;margin-top:6px"><table><tr class="m"><td>Entry</td><td>Pair</td><td>Side</td><td>Score</td><td>Line</td><td>Result</td></tr>${L0.slice(-200).reverse().map(x =>
-        `<tr${x.gone ? ' style="opacity:.6"' : ''}><td>${dt(x.T)}</td><td>${esc(nice(x.a))}</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? '▲ CALL' : '▼ PUT'}</td><td${x.sc >= STRONG ? ` style="color:${STC};font-weight:800"` : ''}>${x.sc != null ? x.sc + '%' : '–'}</td><td>${px(A[x.a], x.L)}${kd === 'dr' && x.on ? ' <span class="m">· round</span>' : ''}${kd === 'dr' && x.cm != null ? (x.cm ? ' <span class="up">· colours ✓</span>' : ' <span class="m">· colours ✗</span>') : ''}${x.gone ? ' <span class="m">· gone</span>' : ''}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${rt(x)}${x.en != null && x.ex != null ? ' <span class="m">' + px(A[x.a], x.en) + ' → ' + px(A[x.a], x.ex) + '</span>' : ''}${x.r1 ? ' <span class="m">· 1 min ' + (x.r1 === 'win' ? 'won' : x.r1 === 'loss' ? 'lost' : 'draw') + '</span>' : ''}</td></tr>`).join('')}</table></div>` +
+        `<tr${x.gone ? ' style="opacity:.6"' : ''}><td>${dt(x.T)}</td><td>${esc(nice(x.a))}</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? '▲ BUY' : '▼ SELL'}</td><td${x.sc >= STRONG ? ` style="color:${STC};font-weight:800"` : ''}>${x.sc != null ? x.sc + '%' : '–'}</td><td>${px(A[x.a], x.L)}${kd === 'dr' && x.on ? ' <span class="m">· round</span>' : ''}${kd === 'dr' && x.cm != null ? (x.cm ? ' <span class="up">· colours ✓</span>' : ' <span class="m">· colours ✗</span>') : ''}${x.gone ? ' <span class="m">· gone</span>' : ''}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${rt(x)}${x.en != null && x.ex != null ? ' <span class="m">' + px(A[x.a], x.en) + ' → ' + px(A[x.a], x.ex) + '</span>' : ''}${x.r1 ? ' <span class="m">· 1 min ' + (x.r1 === 'win' ? 'won' : x.r1 === 'loss' ? 'lost' : 'draw') + '</span>' : ''}</td></tr>`).join('')}</table></div>` +
       (kd === 'rf' ? '' : `<div class="m">Faded rows: the banner popped down before the entry candle.</div>`);
   }
   const lrResHTML = () => spResHTML('lr') + spResHTML('dr') + spResHTML('rf');
   function spCSV(kd) { const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
     const out = [['date', 'entry_time', 'pair', 'side', 'score_pct', 'your_level', 'validated', 'line', 'on_round_price', 'colours_match', 'result_1min', 'trade_min', 'popped_at_sec', 'gone_before_entry', 'result', 'entry', 'exit', 'payout', 'result_3min', 'rsi']].concat(SPL[kd].map(x => { const d = new Date(x.T * 1000);
-      return [d.toLocaleDateString(), d.toLocaleTimeString(), nice(x.a), x.dir > 0 ? 'CALL' : 'PUT', x.sc ?? '', x.lvl ?? '', x.cm === 1 && x.sc != null && x.sc >= (x.lvl || 85) ? 'yes' : '', x.L, x.on ? 'yes' : '', x.cm == null ? '' : x.cm ? 'yes' : 'no', x.r1 || '', (x.exp || 60) / 60, x.sec, x.gone ? 'yes' : '', x.res || '', x.en ?? '', x.ex ?? '', x.pay ?? '', x.r3 || '', x.rs ?? '']; }));
+      return [d.toLocaleDateString(), d.toLocaleTimeString(), nice(x.a), x.dir > 0 ? 'BUY' : 'SELL', x.sc ?? '', x.lvl ?? '', x.cm === 1 && x.sc != null && x.sc >= (x.lvl || 85) ? 'yes' : '', x.L, x.on ? 'yes' : '', x.cm == null ? '' : x.cm ? 'yes' : 'no', x.r1 || '', (x.exp || 60) / 60, x.sec, x.gone ? 'yes' : '', x.res || '', x.en ?? '', x.ex ?? '', x.pay ?? '', x.r3 || '', x.rs ?? '']; }));
     const u = URL.createObjectURL(new Blob([out.map(r => r.map(q).join(',')).join('\n')], { type: 'text/csv' })), el = document.createElement('a');
     el.href = u; el.download = SPX[kd].file + '-' + new Date().toISOString().slice(0, 10) + '.csv'; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000); }
   // the banner for one set-up: pops up when it appears, pops down when it goes (offset animations: the card is redrawn every second)
@@ -2746,7 +2746,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
     const sub = lr ? `earlier ${sh.d > 0 ? 'support' : 'resistance'} ${px(a, sh.S)} on round ${px(a, sh.L)} · reversal candle turning ${sh.d > 0 ? 'up' : 'down'} · 1 min · info only`
       : `two candles rejected at ${px(a, sh.L)}${sh.on ? ' (round price)' : ''} · ${sh.cs || ''} ${sh.col ? '✓ colours match' : '✗ colours don\'t match'} · reversal ${sh.d > 0 ? 'up' : 'down'} · 5-minute trade · info only`;
     return `<div style="margin:0 0 5px;padding:5px 8px;border-radius:10px;border:${val ? '3px solid #2fd3a0' : '2px solid ' + SPX[kd].col};background:${lr ? 'linear-gradient(135deg,#3a1a5c,#1d0f30)' : 'linear-gradient(135deg,#5a3200,#2a1600)'};text-align:center;${anim}">
-        <div style="font-size:15px;font-weight:900;color:${c1};letter-spacing:.02em">${head} · <span style="color:${sh.d > 0 ? '#2fd3a0' : '#ff6b70'}">${sh.d > 0 ? '▲ CALL' : '▼ PUT'}</span>${dir ? (sh.d === dir ? ' ✓' : ' ✗') : ''}</div>
+        <div style="font-size:15px;font-weight:900;color:${c1};letter-spacing:.02em">${head} · <span style="color:${sh.d > 0 ? '#2fd3a0' : '#ff6b70'}">${sh.d > 0 ? '▲ BUY' : '▼ SELL'}</span>${dir ? (sh.d === dir ? ' ✓' : ' ✗') : ''}</div>
         <div style="font-size:11px;color:${c2}">${sub}${scT}</div>${val ? '<div style="margin-top:3px;font-size:13px;font-weight:900;color:#2fd3a0">⭐ COLOURS ✓ + SCORE VALIDATED</div>' : ''}</div>`;
   }
   function infoCards(n, dir) {
@@ -2774,7 +2774,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
       const hits = G.out.filter(x => x.hit), up = hits.filter(x => x.hit.d > 0).length, dn = hits.length - up;
       const chip = x => { const h = x.hit, w = glRole(x.g) === 'w', c = h ? (h.d > 0 ? '#2fd3a0' : '#ff6b70') : '#1b4a5c', ag = h && dir ? (h.d === dir ? ' ✓' : ' ✗') : '';
         return `<div style="display:flex;justify-content:space-between;align-items:center;gap:4px;border:1px solid ${c};border-radius:8px;padding:2px 6px;font-size:12px;background:${h ? c + '1f' : 'transparent'}">
-          <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:${h ? '#e6f4f8' : '#7f9fab'}">${w ? '⚠' : '👍'} ${SH[x.g] || GLN[x.g] || x.g}</span><b style="color:${h ? c : '#4f6f7b'};white-space:nowrap">${h ? (h.d > 0 ? '▲ CALL' : '▼ PUT') + ag : '–'}</b></div>`; };
+          <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:${h ? '#e6f4f8' : '#7f9fab'}">${w ? '⚠' : '👍'} ${SH[x.g] || GLN[x.g] || x.g}</span><b style="color:${h ? c : '#4f6f7b'};white-space:nowrap">${h ? (h.d > 0 ? '▲ BUY' : '▼ SELL') + ag : '–'}</b></div>`; };
       const lrB = LIVE() ? '' : spBanner('lr', n, a, dir, G) + spBanner('dr', n, a, dir, G);   // 2.20.14 / 2.20.17 special set-ups (OTC modes only)
       out += `<div style="${cardS}">${lrB}<div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px"><b style="color:#e6f4f8;font-size:13px">Chart glance</b><span class="m">${LIVE() ? '5m · ' : ''}${G.live ? 'forming ' + Math.floor(qNow() % BT()) + 's' : 'just closed'} · <b style="color:#2fd3a0">▲ ${up}</b> · <b style="color:#ff6b70">▼ ${dn}</b></span></div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px">${G.out.filter(x => SH[x.g]).map(chip).join('')}</div><div class="m" style="font-size:11px;margin-top:3px">👍 support (counts in the score) · ⚠ warn (vetoes when against)</div></div>`;
@@ -2785,7 +2785,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
   function resCard() {
     const now = qNow(), L = (cfg.mode === 'score' ? scl : manl).filter(x => x.T && x.T <= now).sort((x, y) => y.T - x.T), x = L[0];
     if (!x) return '';
-    const exp = x.exp || 60, end = x.T + exp, side = x.dir > 0 ? '▲ CALL' : '▼ PUT', sc = x.dir > 0 ? '#2fd3a0' : '#ff6b70';
+    const exp = x.exp || 60, end = x.T + exp, side = x.dir > 0 ? '▲ BUY' : '▼ SELL', sc = x.dir > 0 ? '#2fd3a0' : '#ff6b70';
     const tag = cfg.mode === 'score' ? (x.skip ? 'vetoed (not sent)' : x.nb ? (x.nb === 'break' ? 'break (not sent)' : 'not best (not sent)') : x.pct != null ? 'score ' + x.pct + '%' : '') : (x.ok === true ? 'GO' : x.ok === false ? 'NO GO · not taken' : '') + (x.src && x.src !== 'candles' ? ' · 📡 ' + esc(x.src) : '');
     const what = `<b style="color:${sc}">${side}</b> <b style="color:#e6f4f8">${esc(nice(x.a))}</b> <span class="m">· ${hm(x.T)}${tag ? ' · ' + tag : ''}</span>`;
     const px = v => v == null ? '' : (+v).toFixed(Math.min(5, Math.max(2, (String(v).split('.')[1] || '').length)));
@@ -2821,18 +2821,18 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
       if (!p.done && now < p.T) { const S = liveScore(n, p.d), up = p.d > 0, low = S && S.pct < +cfg.scAl;
         out.push(`<div style="border:3px dashed #ffd84a;border-radius:12px;padding:8px;margin-bottom:8px;background:#2a2a10;text-align:center">
           <div style="font-size:15px;font-weight:900;color:#ffd84a">⏳ GET READY · wait for the final alert</div>
-          <div style="font-size:22px;font-weight:900;color:${up ? '#2fd3a0' : '#ff6b70'}">${up ? '▲ CALL' : '▼ PUT'} ${S ? S.pct + '%' : ''} <span style="color:#e6f4f8;font-size:16px">${nice(n)}</span></div>
+          <div style="font-size:22px;font-weight:900;color:${up ? '#2fd3a0' : '#ff6b70'}">${up ? '▲ BUY' : '▼ SELL'} ${S ? S.pct + '%' : ''} <span style="color:#e6f4f8;font-size:16px">${nice(n)}</span></div>
           <div style="font-size:24px;font-weight:900;color:#fff">ENTER AT ${hms(p.T)} <span style="color:#ffd84a">· in ${Math.max(0, Math.ceil(p.T - now))}s</span></div>
           <div class="m">final alert at ${hms(p.T - scS())}${isBg(n) ? ' · 🛰 scanned pair: open it in Quotex now' : ''}${low ? ' · <b style="color:#ff6b70">score now under your level</b>' : ''}</div></div>`); }
       else if (p.no && now < p.noAt + 8) out.push(`<div style="border:3px solid #7a8a93;border-radius:12px;padding:8px;margin-bottom:8px;background:#1d2529;text-align:center">
           <div style="font-size:22px;font-weight:900;color:#ffd84a">✖ NO TRADE</div>
-          <div style="font-size:16px;font-weight:800;color:#e6f4f8">${p.d > 0 ? 'CALL' : 'PUT'} ${nice(n)} · do not enter ${hms(p.T)}</div><div class="m">${esc(p.no)}</div></div>`);
+          <div style="font-size:16px;font-weight:800;color:#e6f4f8">${p.d > 0 ? 'BUY' : 'SELL'} ${nice(n)} · do not enter ${hms(p.T)}</div><div class="m">${esc(p.no)}</div></div>`);
     }
     const x = scA;
     if (x && !x.skip && !x.nb && now < x.T + 10) { const up = x.d != null ? x.d > 0 : x.dir > 0, st = isStrong(x.pct), col = st ? STC : up ? '#2fd3a0' : '#ff6b70';
       out.push(`<div class="${now < x.T ? (st ? 'stp' : 'scg') : ''}" style="border:3px solid ${col};border-radius:12px;padding:8px;margin-bottom:8px;background:${st ? '#2a1640' : up ? '#0c3a2e' : '#3a1418'};text-align:center">
           ${st ? `<div style="font-size:18px;font-weight:900;color:${STC}">💎 STRONG ${up ? 'BUY' : 'SELL'}</div>` : ''}
-          <div style="font-size:30px;font-weight:900;color:${col}">${up ? '▲ CALL' : '▼ PUT'} ${x.pct}%</div>
+          <div style="font-size:30px;font-weight:900;color:${col}">${up ? '▲ BUY' : '▼ SELL'} ${x.pct}%</div>
           <div style="font-size:16px;font-weight:800;color:#e6f4f8">${nice(x.a)} · 1m trade${x.pay ? ' · ' + x.pay + '%' : ''}</div>${x.pick ? `<div style="font-weight:800;color:#ffd84a">🎯 Best of ${x.of} this candle · ${esc(x.pick)}</div>` : ''}
           <div style="font-size:24px;font-weight:900;color:#fff">${now < x.T ? `ENTER AT ${hms(x.T)} <span style="color:#ffd84a">· in ${Math.max(0, Math.ceil(x.T - now))}s</span>` : `In the trade · entered ${hms(x.T)}`}</div></div>`); }
     return out.join('');
@@ -2843,7 +2843,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
     if (!scA || now > scA.T + scA.exp + 20) { el.style.display = 'none'; return; }
     const x = scA, up = x.dir > 0, S = scoreOf(x.chk, x.gl);
     el.style.display = ''; el.style.borderColor = isStrong(x.pct) ? STC : up ? '#2fd3a0' : '#ff6b70';
-    el.innerHTML = `${isStrong(x.pct) ? '<div style="font-size:16px;font-weight:900;color:' + STC + '">💎 STRONG SIGNAL</div>' : ''}<div class="m">📊 Score alert · a glance only, not a tested signal · tap to close</div><div style="font-size:24px;font-weight:900;color:${up ? '#2fd3a0' : '#ff6b70'}">${x.pct}% ${up ? '▲ CALL' : '▼ PUT'} <span style="color:#e6f4f8;font-size:18px">${nice(x.a)}</span></div>` +
+    el.innerHTML = `${isStrong(x.pct) ? '<div style="font-size:16px;font-weight:900;color:' + STC + '">💎 STRONG SIGNAL</div>' : ''}<div class="m">📊 Score alert · a glance only, not a tested signal · tap to close</div><div style="font-size:24px;font-weight:900;color:${up ? '#2fd3a0' : '#ff6b70'}">${x.pct}% ${up ? '▲ BUY' : '▼ SELL'} <span style="color:#e6f4f8;font-size:18px">${nice(x.a)}</span></div>` +
       `<div>${now < x.T ? `enter at <b>${hms(x.T)}</b> · in ${Math.max(0, Math.ceil(x.T - now))}s · 1m trade` : x.res ? `${x.res === 'win' ? '✅ WIN' : x.res === 'loss' ? '❌ LOSS' : '➖ DRAW'} · ${px(A[x.a], x.en)} → ${px(A[x.a], x.ex)}` : `in the trade · ends in ${Math.max(0, Math.ceil(x.T + x.exp - now))}s`}</div>` +
       (S ? `<div class="m">${scTxt(S)}</div>` : '') + `<div style="text-align:left;font-size:12px;margin-top:3px">${x.chk.map(c => `<div style="color:${c[0] === '✓' ? '#2fd3a0' : c[0] === '✗' ? '#ff6b70' : '#9cc0cc'}">${esc(c)}</div>`).join('')}</div>` + glWarn(x.gl, x.dir);
     el.classList.toggle('scgo', now < x.T);
@@ -2967,7 +2967,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
     // 2.20.19: the SECOND candle must also be a pin bar with its long wick at the line (PUT: long upper wick,
     // CALL: long lower wick): that wick at least 2x the body and 60% of the candle, the other wick at most 25%.
     let dr = null; { const h = (out.find(x => x.g === 'dr') || {}).hit; if (h && h.L != null && pinShape(k[k.length - 1], h.d)) { const i = k.length - 1, G1 = k[i - 1].c > k[i - 1].o, R1 = k[i - 1].c < k[i - 1].o, G2 = k[i].c > k[i].o, R2 = k[i].c < k[i].o;
-      dr = { d: h.d, L: h.L, on: !!h.strong, col: h.d < 0 ? G1 && R2 : R1 && G2, cs: (G1 ? 'green' : R1 ? 'red' : 'doji') + ' → ' + (G2 ? 'green' : R2 ? 'red' : 'doji') }; } }   // 2.20.17 colours: PUT green→red, CALL red→green
+      dr = { d: h.d, L: h.L, on: !!h.strong, col: h.d < 0 ? G1 && R2 : R1 && G2, cs: (G1 ? 'green' : R1 ? 'red' : 'doji') + ' → ' + (G2 ? 'green' : R2 ? 'red' : 'doji') }; } }   // 2.20.17 colours: SELL green→red, BUY red→green
     glC = { k: key, v: { out, live, lr, dr } }; return glC.v;
   }
   function pinShape(c, d) { const rg = c.h - c.l, body = Math.abs(c.c - c.o), top = Math.max(c.o, c.c), bot = Math.min(c.o, c.c);
@@ -2976,7 +2976,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
   // one clear line: chart patterns AGAINST your signal (or with it)
   function glWarn(gl, dir) {
     if (!gl) return '';
-    const nm = g => ({ bb: 'Bollinger stretch', en: 'Engulfing', pw: 'Long-wick pin bar', dr: 'Double rejection', rn: 'Round-number rejection', bc: 'Big candle', sw: 'Swing-level touch', rh: 'RSI hook', ep: 'EMA 20 pullback', bk: 'Break of last candle' })[g], arrow = d => d > 0 ? '▲ CALL' : '▼ PUT';
+    const nm = g => ({ bb: 'Bollinger stretch', en: 'Engulfing', pw: 'Long-wick pin bar', dr: 'Double rejection', rn: 'Round-number rejection', bc: 'Big candle', sw: 'Swing-level touch', rh: 'RSI hook', ep: 'EMA 20 pullback', bk: 'Break of last candle' })[g], arrow = d => d > 0 ? '▲ BUY' : '▼ SELL';
     if (gl.o.length) return `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#3a2a00;border:2px solid #ffb74a;color:#ffd84a;font-weight:800">⚠ Chart says the opposite: ${gl.o.map(nm).join(', ')} → ${arrow(-dir)}. Think twice before you take it.</div>`;
     if (gl.s.length) return `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#0d3b2c;border:2px solid #2fd3a0;color:#bff5df;font-weight:700">👍 Chart agrees: ${gl.s.map(nm).join(', ')} → ${arrow(dir)}</div>`;
     return '';
@@ -3002,8 +3002,8 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
   function glanceHTML(n, dir, saved) {
     const G = saved || glance(n);
     if (G.wait != null) return `<div class="m">Chart glance: collecting ${BTN()} candles ${G.wait}/${LIVE() ? 52 : 58}</div>`;
-    return (saved ? '' : miniChart(n)) + (G.lr ? `<div style="margin-top:4px;padding:4px 8px;border-radius:8px;border:2px solid ${STC};background:#2a1645;color:#e9d2ff;font-weight:800">💎 Level + round number: ${G.lr.d > 0 ? '▲ CALL' : '▼ PUT'} · earlier ${G.lr.d > 0 ? 'support' : 'resistance'} ${px(A[n], G.lr.S)} on round ${px(A[n], G.lr.L)} · info only</div>` : '') + `<div class="m" style="margin-top:4px"><b style="color:#e6f4f8">Chart glance</b> · ${G.at ? 'as at FINAL ' + hms(G.at) + ' · ' : ''}${G.live ? 'forming candle (' + (G.sec != null ? G.sec : Math.floor(qNow() % 60)) + 's)' : 'just-closed candle'} + the one before · info only</div>` + G.out.map(x => !x.hit ? `<div class="m">· ${x.nm}: none</div>` :
-      `<div style="font-size:13px"><b class="${x.hit.d > 0 ? 'up' : 'dn'}">${x.hit.d > 0 ? '▲' : '▼'} ${x.nm}</b> ${x.hit.d > 0 ? 'CALL' : 'PUT'}${x.hit.strong ? ' · strong' : ''}${x.hit.ln ? ' · <span class="m">' + x.hit.ln + '</span>' : ''} · ${x.hit.live ? 'forming candle' : 'just-closed candle'}${dir ? (x.hit.d === dir ? ' · <span class="up">same as your signal</span>' : ' · <span class="dn">opposite to your signal</span>') : ''}</div>`).join('');
+    return (saved ? '' : miniChart(n)) + (G.lr ? `<div style="margin-top:4px;padding:4px 8px;border-radius:8px;border:2px solid ${STC};background:#2a1645;color:#e9d2ff;font-weight:800">💎 Level + round number: ${G.lr.d > 0 ? '▲ BUY' : '▼ SELL'} · earlier ${G.lr.d > 0 ? 'support' : 'resistance'} ${px(A[n], G.lr.S)} on round ${px(A[n], G.lr.L)} · info only</div>` : '') + `<div class="m" style="margin-top:4px"><b style="color:#e6f4f8">Chart glance</b> · ${G.at ? 'as at FINAL ' + hms(G.at) + ' · ' : ''}${G.live ? 'forming candle (' + (G.sec != null ? G.sec : Math.floor(qNow() % 60)) + 's)' : 'just-closed candle'} + the one before · info only</div>` + G.out.map(x => !x.hit ? `<div class="m">· ${x.nm}: none</div>` :
+      `<div style="font-size:13px"><b class="${x.hit.d > 0 ? 'up' : 'dn'}">${x.hit.d > 0 ? '▲' : '▼'} ${x.nm}</b> ${x.hit.d > 0 ? 'BUY' : 'SELL'}${x.hit.strong ? ' · strong' : ''}${x.hit.ln ? ' · <span class="m">' + x.hit.ln + '</span>' : ''} · ${x.hit.live ? 'forming candle' : 'just-closed candle'}${dir ? (x.hit.d === dir ? ' · <span class="up">same as your signal</span>' : ' · <span class="dn">opposite to your signal</span>') : ''}</div>`).join('');
   }
   // what the glance says about one signal: patterns pointing the same way, and the opposite way (null = not enough candles)
   function glTag(n, dir) { const G = glance(n); if (!G || G.wait != null) return null; const s = [], o = [];
@@ -3040,7 +3040,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
     for (const n in A) { if (!isLive(n)) continue;
       for (const d of [1, -1]) { let S = null; try { S = liveScore(n, d); } catch (e) {} if (!S || !isStrong(S.pct)) continue;
         const id = 'st:' + n + ':' + d + ':' + T; if (pinged.has(id)) continue; chBeep(id, 'st');
-        try { if (window.Notification && Notification.permission === 'granted') new Notification(`💎 STRONG ${S.pct}%: ${d > 0 ? 'CALL' : 'PUT'} ${nice(n)}`, { body: 'Score reached ' + S.pct + '% on the live candle. A glance only.', tag: 'otcsd-st' }); } catch (e) {} } }
+        try { if (window.Notification && Notification.permission === 'granted') new Notification(`💎 STRONG ${S.pct}%: ${d > 0 ? 'BUY' : 'SELL'} ${nice(n)}`, { body: 'Score reached ' + S.pct + '% on the live candle. A glance only.', tag: 'otcsd-st' }); } catch (e) {} } }
   }
   const scTxt = S => `checks ${S.pass}/${S.tot} · support ${S.s} same way, ${S.o} against, ${S.none} none` + (S.warn && S.warn.length ? ` · ⚠ warn: ${S.warn.map(g => GLN[g] || g).join(', ')}` : '');
   function scoreHTML(n, dir, saved) {
@@ -3053,13 +3053,13 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
       const at = S && +cfg.scAl && S.pct >= +cfg.scAl, st = S && isStrong(S.pct), c = S ? scCol(S.pct) : '#1b4a5c'; return `<div class="${st ? 'stp' : ''}" style="flex:1;border-radius:10px;padding:6px 8px;background:${st ? 'linear-gradient(135deg,#5a189a,#240046)' : S ? c + '1f' : '#0b3040'};border:3px solid ${c};text-align:center${at || st ? ';box-shadow:0 0 ' + (st ? 22 : 14) + 'px ' + c : ''}">
       ${st ? '<div style="font-size:15px;font-weight:900;color:#fff;letter-spacing:.5px">💎 STRONG</div>' : ''}<div style="font-size:14px;font-weight:800;color:#e6f4f8">${lab}${at && !st ? ' · at your level' : ''}</div><div style="font:900 ${big ? 46 : 40}px/1.05 ui-monospace,Menlo,Consolas,monospace;color:${S ? c : '#9cc0cc'}">${S ? S.pct + '%' : '--'}</div>${S ? `<div class="m">${big ? scTxt(S) : `checks ${S.pass}/${S.tot} · support ${S.s} same, ${S.o} against`}</div>` : ''}${note || ''}</div>`; };
     const head = cfg.mode === 'score' || MM() ? `<div style="margin-top:4px">` : `<div style="margin-top:6px;padding-top:6px;border-top:1px solid #1b4a5c"><b style="color:#e6f4f8;font-size:16px">Overall score</b> <span class="m">· a glance only</span>`;
-    if (dir) { const S = saved !== undefined ? saved : liveScore(n, dir); return head + `<div style="display:flex;gap:6px;margin-top:4px">${box((dir > 0 ? '▲ CALL' : '▼ PUT') + (saved !== undefined ? ' · as at FINAL' : ''), S, true)}</div></div>`; }
+    if (dir) { const S = saved !== undefined ? saved : liveScore(n, dir); return head + `<div style="display:flex;gap:6px;margin-top:4px">${box((dir > 0 ? '▲ BUY' : '▼ SELL') + (saved !== undefined ? ' · as at FINAL' : ''), S, true)}</div></div>`; }
     const U = liveScore(n, 1), D = liveScore(n, -1);
     // 2.19.9: the score stays live (decide at the last second); during a score alert on this pair its side also shows
     // the score the alert was sent at, with an arrow if the live score is now lower or higher
     const L = cfg.mode === 'score' && scA && scA.a === n && qNow() < scA.T + scA.exp ? scA : null;
     const lk = (d, lab, S) => L && L.dir === d ? box(lab + ' · live', S, false, `<div style="font-size:13px;font-weight:800;color:${scCol(L.pct)}">alert was ${L.pct}%${S && S.pct < L.pct ? ' · now lower ↓' : S && S.pct > L.pct ? ' · now higher ↑' : ''}</div>`) : box(lab, S);
-    return head + `<div style="display:flex;gap:6px;margin-top:4px">${lk(1, 'if ▲ CALL', U)}${lk(-1, 'if ▼ PUT', D)}</div>${U || D ? '' : '<div class="m">Needs 52 ' + BTN() + ' candles.</div>'}</div>`;
+    return head + `<div style="display:flex;gap:6px;margin-top:4px">${lk(1, 'if ▲ BUY', U)}${lk(-1, 'if ▼ SELL', D)}</div>${U || D ? '' : '<div class="m">Needs 52 ' + BTN() + ' candles.</div>'}</div>`;
   }
   // 2.18.1: Score mode shows your 5 checks for both ways: what passed for CALL and for PUT
   function chkTable(n) {
@@ -3071,7 +3071,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
       if (i === 3) return u.k.replace(/^MACD /, '').replace(/its signal line/, 'signal');
       if (i === 4) return u.ok && d.ok ? 'no setup against' : (u.ok ? d.k : u.k).replace(/^Your strategy (shows the )?/i, '');
       return u.k.replace(/^(1m|5m|15m) trend:? ?/, '').replace(/\s*\(EMA.*\)/, '').replace(/its signal line/, 'signal'); };
-    return `<table style="width:100%;border-collapse:collapse;margin-top:5px;font-size:12px"><tr class="m"><td style="text-align:left">Your 5 checks</td><td style="text-align:center;color:#2fd3a0">▲ CALL</td><td style="text-align:center;color:#ff6b70">▼ PUT</td></tr>` +
+    return `<table style="width:100%;border-collapse:collapse;margin-top:5px;font-size:12px"><tr class="m"><td style="text-align:left">Your 5 checks</td><td style="text-align:center;color:#2fd3a0">▲ BUY</td><td style="text-align:center;color:#ff6b70">▼ SELL</td></tr>` +
       NM.map((nm, i) => U.C[i] ? `<tr style="border-top:1px solid #1b4a5c"><td style="text-align:left;padding:2px 0">${nm} <span class="m">${esc(det(i))}</span></td><td style="text-align:center">${mk(U.C[i])}</td><td style="text-align:center">${mk(D.C[i])}</td></tr>` : '').join('') + '</table>';
   }
   // results by score: 80%+, 60–79%, under 60%
@@ -3096,7 +3096,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
     manCheck();
     const now = qNow(), left = 60 - Math.floor(now % 60), s = sel && A[sel];
     $('manp').innerHTML = sel ? `<b style="font-size:14px">${nice(sel)}</b>${payOf(sel) ? ` <span class="m">${payOf(sel)}%</span>` : ''}${isLive(sel) ? '' : ' <span class="dn">no prices in this tab</span>'} ` : '<span class="m">Open the pair\'s chart in Quotex (1m)</span>';
-    const el = $('mano'), side = d => d > 0 ? '▲ CALL' : '▼ PUT';
+    const el = $('mano'), side = d => d > 0 ? '▲ BUY' : '▼ SELL';
     if (manNote) el.innerHTML = `<div class="mo wt">${esc(manNote)}</div>`;
     else if (!man || (man.a !== sel && !man.src)) el.innerHTML = `<div class="m">${LIVE() ? 'Live pair mode: open the pair from your Double Rejection Bot signal in Quotex (5m chart), then press UP or DOWN before the next 5m candle opens. Checked on 5m candles for a 5 min trade: 5m trend, 15m trend, RSI and MACD on 5m, plus the 5m chart glance.' : 'Open the signal\'s pair in Quotex (1m chart), then press UP or DOWN before the next 1m candle opens.'} It keeps checking and gives the FINAL GO / NO GO 5 s before the candle (with a beep). GO = your checks agree, NO GO = skip it.</div>`;
     else if (man.late) el.innerHTML = `<div class="mo no"><div class="big">LATE</div><div>${side(man.dir)} ${nice(man.a)}: under 3 s left before ${hms(man.T)}. Skip this candle.</div>${A[man.a] ? glWarn(glTag(man.a, man.dir), man.dir) : ''}</div>`;
@@ -3106,9 +3106,9 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
       const when = !man.frozen || now < man.T ? `enter at ${hms(man.T)} · in ${Math.max(0, inT)}s · ${tfn(man.exp)} trade` : man.res ? `${man.res === 'win' ? '✅ WIN' : man.res === 'loss' ? '❌ LOSS' : '➖ DRAW'} · ${px(A[man.a], man.en)} → ${px(A[man.a], man.ex)}` : `in the trade · ends ${hms(end)} · in ${Math.max(0, Math.ceil(end - now))}s · final answer was given 5 s before entry`;
       // 2.18.6: one big answer on top: TAKE ▲ CALL / TAKE ▼ PUT (green) or SKIP (grey, red edge), readable at a glance
       const up = man.dir > 0, dcol = up ? '#2fd3a0' : '#ff6b70', fin = man.frozen && k !== 'wait', nFail = r.C ? r.C.filter(c => !c.ok && !c.opt).length : 0;
-      const ban = k === 'ok' ? `<div class="vb go"><div class="vt">${fin ? 'FINAL · ' : 'so far · '}GO</div><div class="vw">TAKE <span style="color:#04211b;background:#fff;border-radius:8px;padding:0 8px">${up ? '▲ CALL' : '▼ PUT'}</span></div><div class="vt">${nice(man.a)}${!man.frozen || now < man.T ? ` · enter ${hms(man.T)} · in ${Math.max(0, inT)}s` : ''}</div></div>`
-        : k === 'no' ? `<div class="vb no"><div class="vt">${fin ? 'FINAL · ' : 'so far · '}NO GO</div><div class="vw">✖ SKIP</div><div class="vt">don't trade <span style="color:${dcol};font-weight:900">${up ? '▲ CALL' : '▼ PUT'}</span> ${nice(man.a)} · ${nFail} check${nFail === 1 ? '' : 's'} against</div></div>`
-        : `<div class="vb wt"><div class="vt">checking…</div><div class="vw" style="color:${dcol}">${up ? '▲ CALL' : '▼ PUT'}</div><div class="vt">${nice(man.a)} · answer in ${Math.max(0, Math.ceil(man.T - FINAL_S - now))}s</div></div>`;
+      const ban = k === 'ok' ? `<div class="vb go"><div class="vt">${fin ? 'FINAL · ' : 'so far · '}GO</div><div class="vw">TAKE <span style="color:#04211b;background:#fff;border-radius:8px;padding:0 8px">${up ? '▲ BUY' : '▼ SELL'}</span></div><div class="vt">${nice(man.a)}${!man.frozen || now < man.T ? ` · enter ${hms(man.T)} · in ${Math.max(0, inT)}s` : ''}</div></div>`
+        : k === 'no' ? `<div class="vb no"><div class="vt">${fin ? 'FINAL · ' : 'so far · '}NO GO</div><div class="vw">✖ SKIP</div><div class="vt">don't trade <span style="color:${dcol};font-weight:900">${up ? '▲ BUY' : '▼ SELL'}</span> ${nice(man.a)} · ${nFail} check${nFail === 1 ? '' : 's'} against</div></div>`
+        : `<div class="vb wt"><div class="vt">checking…</div><div class="vw" style="color:${dcol}">${up ? '▲ BUY' : '▼ SELL'}</div><div class="vt">${nice(man.a)} · answer in ${Math.max(0, Math.ceil(man.T - FINAL_S - now))}s</div></div>`;
       el.innerHTML = `<div class="mo ${k === 'ok' ? 'go' : k === 'no' ? 'no' : 'wt'}"><div class="big" style="font-size:16px">${head} <span style="font-size:15px">${side(man.dir)} ${nice(man.a)}</span></div>${man.src ? `<div style="font-weight:700;color:#4aa3ff">📥 Telegram signal · ${esc(man.src)}</div>` : ''}<div>${when}</div>` +
         (r.wait ? `<div class="m">Collecting ${BTN()} candles: ${r.n1 || 0}/52. Switch this pair's chart to ${BTN()} once so Quotex sends the history.</div>` : `<div class="m" style="white-space:pre-line;color:#e6f4f8">${esc(r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k).join('\n'))}</div>`) + (A[man.a] ? glWarn(man.frozen ? (manl.find(y => y.id === man.id) || {}).gl : glTag(man.a, man.dir), man.dir) : '') + `</div>`;
     }
@@ -3163,7 +3163,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
     if (alertSig.custom) { const { x, custom } = alertSig, el = $('al'), full = cfg.alw === 'window', now = qNow();
       el.className = 'al on ' + (x.dir > 0 ? 'bu' : 'se') + (full ? ' full' : ''); $('p').classList.toggle('alerting', !full);
       const left = Math.max(0, Math.ceil(x.T - now));
-      el.innerHTML = `<div class="box"><div class="m">${custom === 'tp' ? '⚡ Trend pause · 15s candles' : `📊 Score alert ${x.pct}% · your level ${x.lvl}%`} · not a tested signal</div><div class="ad">${x.dir > 0 ? '▲ CALL' : '▼ PUT'}</div><div class="ap">${nice(x.a)}</div>` +
+      el.innerHTML = `<div class="box"><div class="m">${custom === 'tp' ? '⚡ Trend pause · 15s candles' : `📊 Score alert ${x.pct}% · your level ${x.lvl}%`} · not a tested signal</div><div class="ad">${x.dir > 0 ? '▲ BUY' : '▼ SELL'}</div><div class="ap">${nice(x.a)}</div>` +
         `<div class="aw">${custom === 'tp' ? 'ENTER NOW' : left ? `Enter at ${hms(x.T)} · in ${left}s` : 'ENTER NOW'}</div><div>${x.exp}s trade${x.pay ? ' · payout ' + x.pay + '%' : ''}</div>` +
         `<div class="m" style="color:#e6f4f8">${x.chk.filter(c => c[0] !== '·').map(c => esc(c.replace(/\s*\(.*?\)/, ''))).join(' · ')}</div><div class="m">Tap to close</div></div>`;
       return; }
@@ -3466,7 +3466,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
     const rows = get('chl', chl).filter(x => x.T).map(x => ({ T: x.T, src: x.ch || 'forwarded', a: x.a ? nice(x.a) : x.key, dir: x.dir, exp: x.exp, chk: x.ok === true ? 'PROCEED' : x.ok === false ? 'SKIP' : 'not checked', gl: x.gl, chkd: x.chkd, res: x.res, pay: x.pay, claim: x.claim, sc: scoreOf(x.chk, x.gl) }))
       .concat(get('scl', scl).map(x => ({ T: x.T, src: 'Score alert', a: nice(x.a), dir: x.dir, exp: x.exp, chk: 'score ' + x.pct + '% (level ' + x.lvl + '%)', gl: x.gl, chkd: true, res: x.res, pay: x.pay, sc: scoreOf(x.chk, x.gl) })))
       .concat(get('manl', manl).map(x => ({ T: x.T, src: 'Manual', a: nice(x.a), dir: x.dir, exp: x.exp, chk: x.ok === true ? 'GO' : x.ok === false ? 'NO GO' : 'not checked', gl: x.gl, chkd: true, res: x.res, pay: x.pay, sc: scoreOf(x.chk, x.gl) }))).sort((x, y) => x.T - y.T);
-    const out = [['entry_time_local', 'source', 'pair', 'direction', 'trade_s', 'check', 'glance', 'glance_same_way', 'glance_opposite', 'score_pct', 'payout', 'result', 'channel_claimed']].concat(rows.map(x => [new Date(x.T * 1000).toLocaleString(), x.src, x.a, x.dir > 0 ? 'CALL' : 'PUT', x.exp, x.chk,
+    const out = [['entry_time_local', 'source', 'pair', 'direction', 'trade_s', 'check', 'glance', 'glance_same_way', 'glance_opposite', 'score_pct', 'payout', 'result', 'channel_claimed']].concat(rows.map(x => [new Date(x.T * 1000).toLocaleString(), x.src, x.a, x.dir > 0 ? 'BUY' : 'SELL', x.exp, x.chk,
       x.chkd ? { same: 'same way', opp: 'opposite', mixed: 'both ways', none: 'no pattern', un: 'not enough candles' }[glGrp(x.gl)] : '', x.gl ? x.gl.s.map(g => GLN[g]).join(' + ') : '', x.gl ? x.gl.o.map(g => GLN[g]).join(' + ') : '', x.sc ? x.sc.pct : '', x.pay || '', x.res || '', x.claim || '']));
     const u = URL.createObjectURL(new Blob([out.map(r => r.map(q).join(',')).join('\n')], { type: 'text/csv' })), el = document.createElement('a');
     el.href = u; el.download = 'tg-and-manual-signals-' + new Date().toISOString().slice(0, 10) + '.csv'; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000);
