@@ -1748,7 +1748,7 @@
       man.frozen = true; if (kind !== 'wait') chBeep(man.id + ':final', kind);
       const rec = { id: man.id, a: man.a, dir: man.dir, T: man.T, exp: man.exp, pay: man.pay, gl: glTag(man.a, man.dir), glv: (G0 => G0 && G0.out ? { out: G0.out, live: G0.live, sec: Math.floor(qNow() % 60), at: qNow() } : null)(glance(man.a)), src: man.src || null, lv: man.lv, v: 23, tm: scS(), ok: r.wait ? null : kind === 'ok', fin: FIN(), chk: r.wait ? [] : r.C.map(c => (c.opt ? '· ' : c.ok ? '✓ ' : '✗ ') + c.k) };
       manl.unshift(rec); manSave();
-      if (!r.wait) try { const S1 = scoreOf(rec.chk, rec.gl); sayCall(rec.id, man.dir, S1 ? S1.pct : null, kind === 'ok' ? 'go' : 'no', '', !!(rec.gl && rec.gl.s.includes('fv'))); } catch (e) {}   // 2.22.1: Manual speaks the card's GO / NO GO
+      if (!r.wait) try { const S1 = scoreOf(rec.chk, rec.gl); sayCall(rec.id, man.dir, S1 ? S1.pct : null, kind === 'ok' ? 'go' : 'no', '', !!(rec.gl && rec.gl.fv === 1)); } catch (e) {}   // 2.22.1: Manual speaks the card's GO / NO GO
       chTrack[man.id] = { x: { id: man.id, T: man.T, exp: man.exp, dir: man.dir }, n: man.a, lastQ: a.px, man: true };
     }
   }
@@ -2260,7 +2260,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
     // ga: any glance pattern points the other way (the glance as a veto, not a vote)
     const g = glTag(n, d); if (g && g.o.some(x => glRole(x) === 'w')) out.push('ga');
     // fv (2.29.0): a fair value gap on the signal's side was filled in the last 5 candles and no untested gap is left within reach
-    try { if (!(g && g.s.includes('fv')) && fvFilled(k, I, i, d)) out.push('fv'); } catch (e) {}
+    try { if (!(g && g.fv === 1) && fvFilled(k, I, i, d)) out.push('fv'); } catch (e) {}
     return out;
   }
   // each filter: what it would have blocked and what it let through, this setup only
@@ -2316,7 +2316,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
   }
   function pick() {
     const c = POOL.c; clearTimeout(POOL.tm); POOL = { T: 0, c: [], tm: 0 }; if (!c.length) return;
-    const fvOf = x => !!(x.rec.gl && x.rec.gl.s.includes('fv'));   // 2.29.0: a pair with an untested gap to fill in the signal's direction always ranks first
+    const fvOf = x => !!(x.rec.gl && x.rec.gl.fv === 1);   // 2.29.0: a pair with an untested gap to fill in the signal's direction always ranks first
     for (const x of c) x.r = (fvOf(x) ? 100 : 0) + x.S.pct + (isStrong(x.S.pct) ? 5 : 0) + (x.pay || cfg.pay) / 20 + (x.rec.a === SHP[x.rec.T] ? 0.5 : 0);
     c.sort((x, y) => y.r - x.r);
     const w = c[0]; for (const x of c.slice(1)) x.rec.nb = 'not best';
@@ -2326,8 +2326,8 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
   }
   function scGo(rec, S, fb) {
     const d = rec.dir, n = rec.a, T = rec.T;
-    scA = rec; chBeep(rec.id, 'sc'); sayCall(rec.id, d, S.pct, null, RDYS[T] === n ? '' : spkQ(n), !!(rec.gl && rec.gl.s.includes('fv'))); drawSc(); scNote(rec);   // 2.19.9: in the Desk panel only, no full-screen alert
-    if (tgLead && cfg.tgChat && cfg.tgSig) scMsg(rec, `${isStrong(S.pct) ? '💎💎 <b>STRONG</b> ' : ''}${tgC(d)} 📊 <b>Score alert ${S.pct}%: ${d > 0 ? 'BUY' : 'SELL'} ${esc(nice(n))}</b> · 1m · enter at <b>${hms(T)}</b>${rec.pay ? ' · ' + rec.pay + '%' : ''}\n${esc(scTxt(S))}\n${esc(glLines(rec.gl))}\n${esc(ckLine(rec.chk))}${fb.length ? '\n⚠ Filters warn: ' + esc(fb.map(k => SCF[k]).join(', ')) : ''}\n<i>A glance only, not a tested signal. ${esc(scAlStats())}</i>`);
+    scA = rec; chBeep(rec.id, 'sc'); sayCall(rec.id, d, S.pct, null, RDYS[T] === n ? '' : spkQ(n), !!(rec.gl && rec.gl.fv === 1)); drawSc(); scNote(rec);   // 2.19.9: in the Desk panel only, no full-screen alert
+    if (tgLead && cfg.tgChat && cfg.tgSig) scMsg(rec, `${isStrong(S.pct) ? '💎💎 <b>STRONG</b> ' : ''}${tgC(d)} ${rec.gl && rec.gl.fv === 1 ? '⚡ <b>GAP TO FILL</b> ' : ''}📊 <b>Score alert ${S.pct}%: ${d > 0 ? 'BUY' : 'SELL'} ${esc(nice(n))}</b> · 1m · enter at <b>${hms(T)}</b>${rec.pay ? ' · ' + rec.pay + '%' : ''}\n${esc(scTxt(S))}\n${esc(glLines(rec.gl))}\n${esc(ckLine(rec.chk))}${fb.length ? '\n⚠ Filters warn: ' + esc(fb.map(k => SCF[k]).join(', ')) : ''}\n<i>A glance only, not a tested signal. ${esc(scAlStats())}</i>`);
   }
   // GET READY: from 30 s before the candle until the final call, the first time a pair's score reaches your level
   // (and no filter you switched on blocks it), once per pair per candle
@@ -2344,7 +2344,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
       if (cfg.best && SHP[T]) continue;   // one GET READY per candle (the panel shows the best one)
       if (cfg.best) SHP[T] = n;
       try { chBeep('rdy:' + n + ':' + T, 'sc'); } catch (e) {}
-      try { if (!said.has('rdy:' + n + ':' + T)) { said.add('rdy:' + n + ':' + T); RDYS[T] = n; say(`Get ready, ${spkQ(n)}, ${d > 0 ? 'buy' : 'sell'}`); } } catch (e) {}   // 2.27.2
+      try { if (!said.has('rdy:' + n + ':' + T)) { said.add('rdy:' + n + ':' + T); RDYS[T] = n; const G = glTag(n, d); say(`Get ready, ${spkQ(n)}, ${d > 0 ? 'buy' : 'sell'}${G && G.fv === 1 ? ', gap_to_fill' : ''}`); } } catch (e) {}   // 2.27.2 (2.29.0: + gap to fill)
       if (tgLead && cfg.tgChat && cfg.tgSig) tgA(`⏳ Get ready: <b>${d > 0 ? '🟢 BUY' : '🔴 SELL'} ${esc(nice(n))}?</b>\n👉 <b>Enter the ${hms(T)} candle</b> (1m) · only after the final alert at ${hms(T - scS())}\nScore ${S.pct}% so far${fb.length ? '\n⚠ Filters warn: ' + esc(fb.map(k => SCF[k]).join(', ')) : ''}\n<i>Open the pair now. Enter only after the final alert.</i>`);
     }
   }
@@ -2501,12 +2501,19 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
       tbox = `<div style="margin-top:8px;border:1px solid #1b4a5c;border-radius:10px;padding:6px 8px"><div style="font-weight:800;color:#e6f4f8">⏱ When the score formed · every alert at your Score level, not vetoed</div>` +
         G.map(([nm, f]) => `<div style="font-size:14px">${nm}: ${rate(L.filter(f))}</div>`).join('') +
         `<div class="m">${L.length ? 'Trust a difference only after 50+ results in each row.' : 'Counted from Desk 2.27.3 on.'} Break-even ${pct(B)}.</div></div>`; }
-    return top + cbox + tbox + nbox + `<div class="m">Counted from Desk 2.23.0 on. The result is the trade candle, from its open to its close.</div>`;
+    // 2.29.0 FVG: alerts with an untested gap to fill in the signal's direction, against the rest
+    let fbox = '';
+    if (sc) { const L = M(scl.filter(x => x.gl && x.gl.fv != null && !x.skip)), F = scl.filter(x => x.skip && (x.fb || []).includes('fv')), G = [['⚡ Gap to fill this way', x => x.gl.fv === 1], ['No gap within reach', x => x.gl.fv === 0], ['Gap the other way', x => x.gl.fv === -1]];
+      fbox = `<div style="margin-top:8px;border:1px solid #ffd84a88;border-radius:10px;padding:6px 8px"><div style="font-weight:800;color:#ffd84a">⚡ Fair value gap · every alert at your Score level, not vetoed</div>` +
+        G.map(([nm, f]) => `<div style="font-size:14px">${nm}: ${rate(L.filter(f))}</div>`).join('') +
+        `<div style="font-size:14px">Skipped, gap already filled: ${rate(M(F))} <span class="m">(would have won)</span></div>` +
+        `<div class="m">${L.length ? 'Trust a difference only after 50+ results in each row.' : 'Counted from Desk 2.29.0 on.'} Break-even ${pct(B)}.</div></div>`; }
+    return top + cbox + tbox + fbox + nbox + `<div class="m">Counted from Desk 2.23.0 on. The result is the trade candle, from its open to its close.</div>`;
   }
   function scCsv() {
     const q = v => { v = v == null ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
-    const out = [['date', 'entry_time', 'pair', 'side', 'score_pct', 'your_level', 'strong', 'result', 'entry', 'exit', 'payout', 'vetoed', 'filters_warned', 'glance_same_way', 'glance_against', 'shown', 'score_formed_s_before']].concat(get('scl', scl).map(x => {
-      const d = new Date(x.T * 1000); return [d.toLocaleDateString(), d.toLocaleTimeString(), nice(x.a), x.dir > 0 ? 'BUY' : 'SELL', x.pct, x.lvl, isStrong(x.pct) ? 'yes' : '', x.res || '', x.en ?? '', x.ex ?? '', x.pay || '', x.skip ? 'yes' : '', (x.fb || []).map(k => SCF[k]).join(' + '), x.gl ? x.gl.s.map(g => GLN[g] || g).join(' + ') : '', x.gl ? x.gl.o.map(g => GLN[g] || g).join(' + ') : '', x.skip ? 'vetoed' : x.nb === 'not best' ? 'not best' : x.nb === 'break' ? 'break' : x.pct >= FIN() ? 'yes (voice call)' : 'under final level', x.rdy == null ? '' : x.rdy ? x.rdy : 'at final']; }));
+    const out = [['date', 'entry_time', 'pair', 'side', 'score_pct', 'your_level', 'strong', 'result', 'entry', 'exit', 'payout', 'vetoed', 'filters_warned', 'glance_same_way', 'glance_against', 'shown', 'score_formed_s_before', 'fvg']].concat(get('scl', scl).map(x => {
+      const d = new Date(x.T * 1000); return [d.toLocaleDateString(), d.toLocaleTimeString(), nice(x.a), x.dir > 0 ? 'BUY' : 'SELL', x.pct, x.lvl, isStrong(x.pct) ? 'yes' : '', x.res || '', x.en ?? '', x.ex ?? '', x.pay || '', x.skip ? 'yes' : '', (x.fb || []).map(k => SCF[k]).join(' + '), x.gl ? x.gl.s.map(g => GLN[g] || g).join(' + ') : '', x.gl ? x.gl.o.map(g => GLN[g] || g).join(' + ') : '', x.skip ? 'vetoed' : x.nb === 'not best' ? 'not best' : x.nb === 'break' ? 'break' : x.pct >= FIN() ? 'yes (voice call)' : 'under final level', x.rdy == null ? '' : x.rdy ? x.rdy : 'at final', !x.gl || x.gl.fv == null ? '' : x.gl.fv === 1 ? 'gap to fill' : x.gl.fv === -1 ? 'gap other way' : (x.fb || []).includes('fv') ? 'filled' : 'none']; }));
     const u = URL.createObjectURL(new Blob([out.map(r => r.map(q).join(',')).join('\n')], { type: 'text/csv' })), el = document.createElement('a');
     el.href = u; el.download = 'score-alerts-' + new Date().toISOString().slice(0, 10) + '.csv'; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000);
   }
@@ -2515,7 +2522,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
     return `<div class="m" style="margin-top:8px;color:#e6f4f8"><b>📊 Score alerts</b> · ${esc(scAlStats().replace(/^Score alerts,?\s*/, ''))}</div><table>${scl.slice(-10).reverse().map(x => `<tr><td>${hm(x.T)}</td><td>${nice(x.a)}</td><td>${x.pct}%</td><td class="${x.dir > 0 ? 'up' : 'dn'}">${x.dir > 0 ? 'BUY' : 'SELL'}</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'dn' : ''}">${x.skip ? 'skipped · ' : ''}${x.res || (qNow() > x.T + x.exp + 30 ? 'open the pair to measure' : 'running')}${x.src ? ' ·c' : ''}</td></tr>`).join('')}</table>${scl.some(x => x.src) ? '<div class="m">·c = measured from the candle (live prices were missed)</div>' : ''}`;
   }
   // 2.19.3: totals count this setup only (the glance patterns in use when the alert was sent); all time beside it
-  const GVc = () => GL.map(x => x[0] + ':' + glRole(x[0])).join();
+  const GVc = () => GL.filter(x => x[0] !== 'fv').map(x => x[0] + ':' + glRole(x[0])).join();
   // alerts sent by 2.19.2 have no tag: they start at the first alert whose glance used swing-level touch or RSI hook
   setTimeout(() => { try { if (scl.some(x => x.gv)) return; const g2 = scl.filter(x => x.gl && [...x.gl.s, ...x.gl.o].some(g => g === 'sw' || g === 'rh')); if (!g2.length) return;
     const T0 = Math.min(...g2.map(x => x.T)); for (const x of scl) if (x.T >= T0) x.gv = GVc(); scSave(); } catch (e) {} }, 0);
@@ -2789,10 +2796,10 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
       const hits = G.out.filter(x => x.hit), up = hits.filter(x => x.hit.d > 0).length, dn = hits.length - up;
       const chip = x => { const h = x.hit, w = glRole(x.g) === 'w', c = h ? (h.d > 0 ? '#2fd3a0' : '#ff6b70') : '#1b4a5c', ag = h && dir ? (h.d === dir ? ' ✓' : ' ✗') : '';
         return `<div style="display:flex;justify-content:space-between;align-items:center;gap:4px;border:1px solid ${c};border-radius:8px;padding:2px 6px;font-size:12px;background:${h ? c + '1f' : 'transparent'}">
-          <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:${h ? '#e6f4f8' : '#7f9fab'}">${w ? '⚠' : '👍'} ${SH[x.g] || GLN[x.g] || x.g}</span><b style="color:${h ? c : '#4f6f7b'};white-space:nowrap">${h ? (h.d > 0 ? '▲ BUY' : '▼ SELL') + ag : '–'}</b></div>`; };
+          <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:${h ? '#e6f4f8' : '#7f9fab'}">${x.g === 'fv' ? '' : w ? '⚠' : '👍'} ${SH[x.g] || GLN[x.g] || x.g}</span><b style="color:${h ? c : '#4f6f7b'};white-space:nowrap">${h ? (h.d > 0 ? '▲ BUY' : '▼ SELL') + ag : '–'}</b></div>`; };
       const lrB = LIVE() ? '' : spBanner('lr', n, a, dir, G) + spBanner('dr', n, a, dir, G);   // 2.20.14 / 2.20.17 special set-ups (OTC modes only)
       out += `<div style="${cardS}">${lrB}<div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px"><b style="color:#e6f4f8;font-size:13px">Chart glance</b><span class="m">${LIVE() ? '5m · ' : ''}${G.live ? 'forming ' + Math.floor(qNow() % BT()) + 's' : 'just closed'} · <b style="color:#2fd3a0">▲ ${up}</b> · <b style="color:#ff6b70">▼ ${dn}</b></span></div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px">${G.out.filter(x => SH[x.g]).map(chip).join('')}</div><div class="m" style="font-size:11px;margin-top:3px">👍 support (counts in the score) · ⚠ warn (vetoes when against)</div></div>`;
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px">${G.out.filter(x => SH[x.g]).map(chip).join('')}</div><div class="m" style="font-size:11px;margin-top:3px">👍 support (counts in the score) · ⚠ warn (vetoes when against) · ⚡ gap to fill (not in the score: first in the best pick, said in the voice)</div></div>`;
     }
     return out;
   }
@@ -2829,13 +2836,13 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
   function sigBox() {
     const now = qNow(), out = [];
     if (cfg.best && brkUntil > now) out.push(`<div style="border:2px solid #7a8a93;border-radius:12px;padding:8px;margin-bottom:8px;background:#1d2529;text-align:center"><div style="font-size:18px;font-weight:900;color:#ffd84a">☕ ${+cfg.brk ? 'BREAK' : 'TRADE RUNNING'} until ${hms(brkUntil)} · ${Math.ceil(brkUntil - now)}s</div><div class="m">One trade at a time: ${+cfg.brk ? `the trade, then ${cfg.brk} candle${+cfg.brk === 1 ? '' : 's'} of rest` : 'until the trade ends'}.</div></div>`);
-    let top = null; if (cfg.best) for (const n of Object.keys(scPre)) { const p = scPre[n]; if (p.done || now >= p.T) continue; const S = liveScore(n, p.d), G = glTag(n, p.d), v = (S ? S.pct : p.pct) + (G && G.s.includes('fv') ? 100 : 0); if (!top || v > top.v) top = { n, v, T: p.T }; }
+    let top = null; if (cfg.best) for (const n of Object.keys(scPre)) { const p = scPre[n]; if (p.done || now >= p.T) continue; const S = liveScore(n, p.d), G = glTag(n, p.d), v = (S ? S.pct : p.pct) + (G && G.fv === 1 ? 100 : 0); if (!top || v > top.v) top = { n, v, T: p.T }; }
     if (top) SHP[top.T] = top.n;
     for (const n of Object.keys(scPre)) { const p = scPre[n];
       if (cfg.best && SHP[p.T] !== n) continue;
       if (!p.done && now < p.T) { const S = liveScore(n, p.d), up = p.d > 0, low = S && S.pct < +cfg.scAl;
         out.push(`<div style="border:3px dashed #ffd84a;border-radius:12px;padding:8px;margin-bottom:8px;background:#2a2a10;text-align:center">
-          <div style="font-size:15px;font-weight:900;color:#ffd84a">⏳ GET READY · wait for the final alert</div>
+          <div style="font-size:15px;font-weight:900;color:#ffd84a">⏳ GET READY · wait for the final alert</div>${(G0 => G0 && G0.fv === 1 ? `<div style="font-weight:900;color:#ffd84a">⚡ GAP TO FILL ${up ? 'above' : 'below'}</div>` : '')(glTag(n, p.d))}
           <div style="font-size:22px;font-weight:900;color:${up ? '#2fd3a0' : '#ff6b70'}">${up ? '▲ BUY' : '▼ SELL'} ${S ? S.pct + '%' : ''} <span class="pn" style="color:#e6f4f8;font-size:16px">${nice(n)}</span></div>
           <div style="font-size:24px;font-weight:900;color:#fff">ENTER AT ${hms(p.T)} <span style="color:#ffd84a">· in ${Math.max(0, Math.ceil(p.T - now))}s</span></div>
           <div class="m">final alert at ${hms(p.T - scS())}${isBg(n) ? ' · 🛰 scanned pair: open it in Quotex now' : ''}${low ? ' · <b style="color:#ff6b70">score now under your level</b>' : ''}</div></div>`); }
@@ -2848,7 +2855,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
       out.push(`<div class="${now < x.T ? (st ? 'stp' : 'scg') : ''}" style="border:3px solid ${col};border-radius:12px;padding:8px;margin-bottom:8px;background:${st ? '#2a1640' : up ? '#0c3a2e' : '#3a1418'};text-align:center">
           ${st ? `<div style="font-size:18px;font-weight:900;color:${STC}">💎 STRONG ${up ? 'BUY' : 'SELL'}</div>` : ''}
           <div style="font-size:30px;font-weight:900;color:${col}">${up ? '▲ BUY' : '▼ SELL'} ${x.pct}%</div>
-          <div style="font-size:16px;font-weight:800;color:#e6f4f8"><span class="pn">${nice(x.a)}</span> · 1m trade${x.pay ? ' · ' + x.pay + '%' : ''}</div>${x.gl && x.gl.s.includes('fv') ? `<div style="font-weight:900;color:#ffd84a">⚡ ULTRA · untested gap to fill ${up ? 'above' : 'below'}</div>` : ''}${x.pick ? `<div style="font-weight:800;color:#ffd84a">🎯 Best of ${x.of} this candle · ${esc(x.pick)}</div>` : ''}
+          <div style="font-size:16px;font-weight:800;color:#e6f4f8"><span class="pn">${nice(x.a)}</span> · 1m trade${x.pay ? ' · ' + x.pay + '%' : ''}</div>${x.gl && x.gl.fv === 1 ? `<div style="font-weight:900;color:#ffd84a">⚡ ULTRA · untested gap to fill ${up ? 'above' : 'below'}</div>` : ''}${x.pick ? `<div style="font-weight:800;color:#ffd84a">🎯 Best of ${x.of} this candle · ${esc(x.pick)}</div>` : ''}
           <div style="font-size:24px;font-weight:900;color:#fff">${now < x.T ? `ENTER AT ${hms(x.T)} <span style="color:#ffd84a">· in ${Math.max(0, Math.ceil(x.T - now))}s</span>` : `In the trade · entered ${hms(x.T)}`}</div></div>`); }
     return out.join('');
   }
@@ -3050,8 +3057,9 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
       `<div style="font-size:13px"><b class="${x.hit.d > 0 ? 'up' : 'dn'}">${x.hit.d > 0 ? '▲' : '▼'} ${x.nm}</b> ${x.hit.d > 0 ? 'BUY' : 'SELL'}${x.hit.strong ? ' · strong' : ''}${x.hit.ln ? ' · <span class="m">' + x.hit.ln + '</span>' : ''} · ${x.hit.live ? 'forming candle' : 'just-closed candle'}${dir ? (x.hit.d === dir ? ' · <span class="up">same as your signal</span>' : ' · <span class="dn">opposite to your signal</span>') : ''}</div>`).join('');
   }
   // what the glance says about one signal: patterns pointing the same way, and the opposite way (null = not enough candles)
-  function glTag(n, dir) { const G = glance(n); if (!G || G.wait != null) return null; const s = [], o = [];
-    for (const x of G.out) if (x.hit) (x.hit.d === dir ? s : o).push(x.g); return G.lr ? { s, o, lr: G.lr.d === dir ? 1 : -1 } : { s, o }; }
+  // 2.29.0: FVG is kept apart (fv: 1 gap to fill this way, -1 the other way, 0 none): it is not in the score or the glance stats
+  function glTag(n, dir) { const G = glance(n); if (!G || G.wait != null) return null; const s = [], o = []; let fv = 0;
+    for (const x of G.out) if (x.hit) { if (x.g === 'fv') fv = x.hit.d === dir ? 1 : -1; else (x.hit.d === dir ? s : o).push(x.g); } return G.lr ? { s, o, fv, lr: G.lr.d === dir ? 1 : -1 } : { s, o, fv }; }
   const GLN = { fv: 'FVG to fill', rn: 'Round number', sw: 'Swing-level touch', rh: 'RSI hook', pw: 'Long-wick pin bar', dr: 'Double rejection', en: 'Engulfing', ep: 'EMA 20 pullback', bk: 'Break of last candle (retired)', bb: 'Bollinger stretch (retired)', bc: 'Big candle (retired)' };
   const glGrp = gl => !gl ? 'un' : gl.s.length && !gl.o.length ? 'same' : gl.o.length && !gl.s.length ? 'opp' : gl.s.length ? 'mixed' : 'none';
   const glTxt = gl => !gl ? 'not enough 1m candles' : glGrp(gl) === 'none' ? 'no pattern' : [gl.s.length ? 'same way: ' + gl.s.map(g => GLN[g]).join(', ') : '', gl.o.length ? 'opposite: ' + gl.o.map(g => GLN[g]).join(', ') : ''].filter(Boolean).join(' · ');
@@ -3062,7 +3070,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
   // check passed = 1 point; pattern the same way = 1, no pattern = ½, pattern against = 0. As a % of the points possible.
   // 2.19.4 glance roles: a SUPPORT pattern counts in the score (same way 1, none ½, against 0); a WARN pattern adds no
   // points, it only warns (and vetoes, with the "Warn pattern against" filter on) when it points the other way
-  const GLR0 = { rn: 's', sw: 's', rh: 's', ep: 's', pw: 'w', dr: 'w', en: 'w', fv: 's' };
+  const GLR0 = { rn: 's', sw: 's', rh: 's', ep: 's', pw: 'w', dr: 'w', en: 'w', fv: 'i' };   // 2.29.0: fv = info only, never in the score
   const glRole = g => ((cfg.glRole || {})[g] || GLR0[g] || 's');
   function scoreOf(chk, gl) {
     if (!chk || !chk.length || !gl) return null;
@@ -3431,7 +3439,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
     const drawMor = () => { p.classList.toggle('phm', !!cfg.more); $('morb').style.display = cfg.more ? 'grid' : 'none'; $('mor').textContent = cfg.more ? '▲ Hide results, pairs and settings' : '▼ Show results, pairs and settings'; };
     $('mor').addEventListener('click', () => { cfg.more = !cfg.more; put('cfg2', cfg); drawMor(); }); drawMor();
     const drawScf = () => { for (const b of root.querySelectorAll('[data-scf]')) { const on = scOn(b.dataset.scf); b.textContent = (on ? '✅ ' : '◻ ') + SCF[b.dataset.scf]; b.style.opacity = on ? 1 : .7; } const r = $('scfr'); if (r) { const t = scFRep(); r.textContent = t ? 'Measured on this setup\'s alerts:\n' + t : 'Off = warn only (⚠ in the message). On = no alert, still measured. Each filter\'s record shows in /glance.'; } };
-    const drawRoles = () => { const el = $('glroles'); if (el) el.innerHTML = GL.map(([g]) => `<button data-glr="${g}">${glRole(g) === 's' ? '👍 Support' : '⚠ Warn'} · ${esc(GLN[g])}</button>`).join(''); };
+    const drawRoles = () => { const el = $('glroles'); if (el) el.innerHTML = GL.filter(x => x[0] !== 'fv').map(([g]) => `<button data-glr="${g}">${glRole(g) === 's' ? '👍 Support' : '⚠ Warn'} · ${esc(GLN[g])}</button>`).join(''); };
     drawRoles(); $('glroles').addEventListener('click', e => { const b = e.target.closest('[data-glr]'); if (!b) return; const g = b.dataset.glr; cfg.glRole = Object.assign({}, GLR0, cfg.glRole || {}, { [g]: glRole(g) === 's' ? 'w' : 's' }); put('cfg2', cfg); drawRoles(); drawScf(); render(); });
     for (const b of root.querySelectorAll('[data-scf]')) b.addEventListener('click', () => { cfg.scF = Object.assign({}, cfg.scF || {}, { [b.dataset.scf]: !scOn(b.dataset.scf) }); put('cfg2', cfg); drawScf(); });
     drawScf(); setInterval(drawScf, 15000);
