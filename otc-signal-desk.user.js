@@ -2316,11 +2316,12 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
   }
   function pick() {
     const c = POOL.c; clearTimeout(POOL.tm); POOL = { T: 0, c: [], tm: 0 }; if (!c.length) return;
-    for (const x of c) x.r = x.S.pct + (isStrong(x.S.pct) ? 5 : 0) + (x.pay || cfg.pay) / 20 + (x.rec.a === SHP[x.rec.T] ? 0.5 : 0);
+    const fvOf = x => !!(x.rec.gl && x.rec.gl.s.includes('fv'));   // 2.29.0: a pair with an untested gap to fill in the signal's direction always ranks first
+    for (const x of c) x.r = (fvOf(x) ? 100 : 0) + x.S.pct + (isStrong(x.S.pct) ? 5 : 0) + (x.pay || cfg.pay) / 20 + (x.rec.a === SHP[x.rec.T] ? 0.5 : 0);
     c.sort((x, y) => y.r - x.r);
     const w = c[0]; for (const x of c.slice(1)) x.rec.nb = 'not best';
     lastPickT = w.rec.T; brkUntil = w.rec.T + 60 + 60 * (+cfg.brk || 0); put('brk', brkUntil);
-    delete w.rec.nb; w.rec.of = c.length; w.rec.pick = `score ${w.S.pct}%${isStrong(w.S.pct) ? ' · strong' : ''}${w.pay ? ' · payout ' + w.pay + '%' : ''}`;
+    delete w.rec.nb; w.rec.of = c.length; w.rec.pick = `${fvOf(w) ? '⚡ gap to fill · ' : ''}score ${w.S.pct}%${isStrong(w.S.pct) ? ' · strong' : ''}${w.pay ? ' · payout ' + w.pay + '%' : ''}`;
     scSave(); scGo(w.rec, w.S, w.rec.fb || []);
   }
   function scGo(rec, S, fb) {
@@ -2828,7 +2829,7 @@ function pinShape(c,d){const rg=c.h-c.l,body=Math.abs(c.c-c.o),top=Math.max(c.o,
   function sigBox() {
     const now = qNow(), out = [];
     if (cfg.best && brkUntil > now) out.push(`<div style="border:2px solid #7a8a93;border-radius:12px;padding:8px;margin-bottom:8px;background:#1d2529;text-align:center"><div style="font-size:18px;font-weight:900;color:#ffd84a">☕ ${+cfg.brk ? 'BREAK' : 'TRADE RUNNING'} until ${hms(brkUntil)} · ${Math.ceil(brkUntil - now)}s</div><div class="m">One trade at a time: ${+cfg.brk ? `the trade, then ${cfg.brk} candle${+cfg.brk === 1 ? '' : 's'} of rest` : 'until the trade ends'}.</div></div>`);
-    let top = null; if (cfg.best) for (const n of Object.keys(scPre)) { const p = scPre[n]; if (p.done || now >= p.T) continue; const S = liveScore(n, p.d), v = S ? S.pct : p.pct; if (!top || v > top.v) top = { n, v, T: p.T }; }
+    let top = null; if (cfg.best) for (const n of Object.keys(scPre)) { const p = scPre[n]; if (p.done || now >= p.T) continue; const S = liveScore(n, p.d), G = glTag(n, p.d), v = (S ? S.pct : p.pct) + (G && G.s.includes('fv') ? 100 : 0); if (!top || v > top.v) top = { n, v, T: p.T }; }
     if (top) SHP[top.T] = top.n;
     for (const n of Object.keys(scPre)) { const p = scPre[n];
       if (cfg.best && SHP[p.T] !== n) continue;
